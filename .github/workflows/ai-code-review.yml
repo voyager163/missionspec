@@ -27,6 +27,43 @@ jobs:
         working-directory: trusted-base
         run: git fetch origin "${{ github.event.pull_request.head.sha }}" --depth=50
 
+      - name: Verify Trusted Base Policy & Resolve Commit-Bound Human Approval Before Azure Login
+        id: preflight
+        working-directory: trusted-base
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          for required_file in \
+            .github/review-policy/policy.json \
+            .github/review-policy/review-prompt.md \
+            scripts/ai-code-review.mjs \
+            scripts/verify-ai-review-gate.mjs; do
+            if [ ! -f "$required_file" ]; then
+              echo "::error::Trusted base branch ($BASE_SHA) is missing required review governance file: $required_file. Refusing to execute untrusted PR scripts."
+              exit 1
+            fi
+          done
+
+          # Resolve commit-SHA-bound human approval (never from a static PR label)
+          APPROVAL_JSON=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" --jq '
+            map(select(
+              (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") and
+              (.body | contains("/missionspec-approve " + env.HEAD_SHA))
+            )) | last // empty
+          ')
+          if [ -n "$APPROVAL_JSON" ]; then
+            ACTOR=$(echo "$APPROVAL_JSON" | jq -r '.user.login')
+            echo "human_approval_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+            echo "human_approval_actor=$ACTOR" >> "$GITHUB_OUTPUT"
+          else
+            echo "human_approval_sha=" >> "$GITHUB_OUTPUT"
+            echo "human_approval_actor=" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
@@ -47,16 +84,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           AI_REVIEW_ARTIFACT_PATH: ${{ runner.temp }}/ai-review-result.json
-        run: |
-          if [ ! -f .github/review-policy/policy.json ]; then
-            echo "Bootstrap PR detected (base branch has no .github/review-policy/policy.json yet); loading bootstrap policy and scripts."
-            mkdir -p .github/review-policy scripts
-            git show "${{ github.event.pull_request.head.sha }}:.github/review-policy/policy.json" > .github/review-policy/policy.json
-            git show "${{ github.event.pull_request.head.sha }}:.github/review-policy/review-prompt.md" > .github/review-policy/review-prompt.md
-            git show "${{ github.event.pull_request.head.sha }}:scripts/ai-code-review.mjs" > scripts/ai-code-review.mjs
-            git show "${{ github.event.pull_request.head.sha }}:scripts/verify-ai-review-gate.mjs" > scripts/verify-ai-review-gate.mjs
-          fi
-          node scripts/ai-code-review.mjs
+        run: node scripts/ai-code-review.mjs
 
       - name: Upload AI Review Evidence Artifact
         if: always()
@@ -72,8 +100,9 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           AI_REVIEW_ARTIFACT_PATH: ${{ runner.temp }}/ai-review-result.json
-          HUMAN_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'human-approved') && 'true' || 'false' }}
+          HUMAN_APPROVAL_SHA: ${{ steps.preflight.outputs.human_approval_sha }}
+          HUMAN_APPROVAL_ACTOR: ${{ steps.preflight.outputs.human_approval_actor }}
         run: |
-          CHANGED_FILES=$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}" -- . ':(exclude)pnpm-lock.yaml' ':(exclude)assets/*.png' ':(exclude)docs/design/media/*.png')
+          CHANGED_FILES=$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}")
           export CHANGED_FILES
           node scripts/verify-ai-review-gate.mjs

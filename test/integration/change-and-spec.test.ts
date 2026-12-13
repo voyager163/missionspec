@@ -279,4 +279,91 @@ describe('change new & Read-Only Canonical Lookup spec list / spec show (A41, P1
     expect(codePending).toBe(4);
     expect(JSON.parse(ioPending.getStdout()).errors[0]?.code).toBe('RECOVERY_REQUIRED');
   });
+
+  it('writes plan and discovery artifacts transactionally via change write and rejects symlinks (F-004, F-005)', async () => {
+    const repo = makeInitializedRepo();
+    await runCli(['node', 'missionspec', 'init', '--agents', 'copilot', '--yes', '--json'], {
+      cwd: repo,
+      streams: createBufferStreams().streams,
+      prompt: new FakePromptAdapter({ interactive: false }),
+    });
+    await runCli(
+      ['node', 'missionspec', 'change', 'new', 'safe-write', '--title', 'Safe write test', '--json'],
+      { cwd: repo, streams: createBufferStreams().streams },
+    );
+
+    const reqId = 'R-8f42c1a0-4e12-4b9a-9c1d-0a1b2c3d4e5f';
+    const critId = 'AC-934ac85b-9a76-4cc3-aa49-fbe08711a527';
+    const taskId = 'T-31c0e8b2-7d14-4f21-8b55-9e01a2b3c4d5';
+
+    const ioWrite = createBufferStreams();
+    const codeWrite = await runCli(['node', 'missionspec', 'change', 'write', 'safe-write', '--json'], {
+      cwd: repo,
+      streams: ioWrite.streams,
+      stdin: JSON.stringify({
+        discovery: '# Discovery notes\nVerified safe containment.\n',
+        requirements: {
+          schemaVersion: 1,
+          edits: [
+            {
+              op: 'add',
+              capability: 'installer',
+              requirementId: reqId,
+              requirement: {
+                id: reqId,
+                title: 'Safe write',
+                statement: 'Writes are contained.',
+                criteria: [
+                  {
+                    id: critId,
+                    description: 'Rejects symlinks.',
+                    evidenceMode: 'runnable',
+                    checkIds: ['check-1'],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+        tasks: {
+          schemaVersion: 1,
+          tasks: [
+            {
+              id: taskId,
+              title: 'Verify containment',
+              criteria: [critId],
+              dependsOn: [],
+            },
+          ],
+          checks: [
+            {
+              id: 'check-1',
+              runner: 'local',
+              argv: ['node', '--version'],
+              cwd: '.',
+              timeoutSeconds: 30,
+            },
+          ],
+        },
+      }),
+    });
+    expect(codeWrite).toBe(0);
+    const writeData = JSON.parse(ioWrite.getStdout()).data;
+    expect(writeData.valid).toBe(true);
+    expect(writeData.updatedFiles.length).toBe(3);
+
+    // Replace discovery.md with a symlink and verify change write rejects it with INVALID_PATH (exit 1)
+    const discPath = path.join(repo, '.missionspec/changes/safe-write/discovery.md');
+    fs.unlinkSync(discPath);
+    fs.symlinkSync(path.join(repo, 'MISSIONSPEC.md'), discPath);
+
+    const ioSym = createBufferStreams();
+    const codeSym = await runCli(['node', 'missionspec', 'change', 'write', 'safe-write', '--json'], {
+      cwd: repo,
+      streams: ioSym.streams,
+      stdin: JSON.stringify({ discovery: 'Attempted symlink overwrite' }),
+    });
+    expect(codeSym).toBe(1);
+    expect(JSON.parse(ioSym.getStdout()).errors[0]?.code).toBe('INVALID_PATH');
+  });
 });

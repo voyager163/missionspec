@@ -28,7 +28,8 @@ const KNOWN_CLI_SUBCOMMANDS = new Set([
 ]);
 
 function parseFrontmatter(markdown: string): { name?: string; description?: string; body: string } {
-  const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(markdown);
+  const normalized = markdown.replace(/\r\n/g, '\n');
+  const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(normalized);
   if (!match) {
     throw new Error('Missing YAML frontmatter block');
   }
@@ -74,7 +75,7 @@ describe('Canonical Eight Agent Skills Contract (P2-T5, A42, A43, A44)', () => {
   it('forbids any agent skill from invoking missionspec approve and requires Review to stop for developer terminal approval', () => {
     for (const skillName of CANONICAL_SKILL_NAMES) {
       const skillPath = path.join(skillsRoot, skillName, 'SKILL.md');
-      const raw = fs.readFileSync(skillPath, 'utf8');
+      const raw = fs.readFileSync(skillPath, 'utf8').replace(/\r\n/g, '\n');
 
       // Extract the "## CLI Commands Called" section
       const cliSectionMatch = /## CLI Commands Called\n([\s\S]*?)\n## /.exec(raw);

@@ -65,6 +65,7 @@ export async function runAiCodeReview({
   headSha,
   changedFiles,
   diffText,
+  omittedDiffBodies = [],
   bearerToken,
   round = 1,
   callModel = callFoundryResponsesApi,
@@ -87,7 +88,8 @@ export async function runAiCodeReview({
       headSha,
       riskTier: risk.tier,
       changedFiles,
-      diff: diffText.slice(0, 120000),
+      omittedDiffBodies,
+      diff: diffText.slice(0, 220000),
     },
     null,
     2,
@@ -178,6 +180,7 @@ export async function runAiCodeReview({
     summary: reviewResult.summary ?? 'AI review completed.',
     coverage: {
       filesReviewed: [...changedFiles],
+      ...(omittedDiffBodies.length > 0 ? { omittedDiffBodies } : {}),
     },
     findings: verifiedFindings,
   };
@@ -192,31 +195,56 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     execFileSync('git', ['rev-parse', 'HEAD'], { cwd: rootDir, encoding: 'utf8' }).trim();
   const outPath = process.env.AI_REVIEW_ARTIFACT_PATH ?? path.join(rootDir, 'ai-review-result.json');
 
-  const changedFilesOut = execFileSync('git', ['diff', '--name-only', `${baseSha}...${headSha}`], {
-    cwd: rootDir,
-    encoding: 'utf8',
-  });
-  const changedFiles = changedFilesOut
-    .split(/\r?\n/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const diffText = execFileSync(
+  // Complete, unfiltered NUL-delimited file list (F-008)
+  const changedFilesOut = execFileSync(
     'git',
-    [
-      'diff',
-      `${baseSha}...${headSha}`,
-      '--',
-      '.',
-      ':(exclude)pnpm-lock.yaml',
-      ':(exclude)assets/*.png',
-      ':(exclude)docs/design/media/*.png',
-    ],
+    ['diff', '-z', '--name-only', `${baseSha}...${headSha}`],
     {
       cwd: rootDir,
       encoding: 'utf8',
-      maxBuffer: 32 * 1024 * 1024,
     },
   );
+  const changedFiles = changedFilesOut
+    .split('\0')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  // Prioritize source, CLI, scripts, workflows, schemas, skills, and tests before large reference docs/lockfiles
+  const omittedDiffBodies = [];
+  const prioritizedFiles = [...changedFiles].sort((a, b) => {
+    const score = (p) => {
+      if (p.startsWith('src/') || p.startsWith('bin/') || p.startsWith('scripts/')) return 0;
+      if (p.startsWith('.github/') || p.startsWith('schemas/') || p.startsWith('skills/')) return 1;
+      if (p.startsWith('test/')) return 2;
+      if (p.startsWith('docs/design/') || p.startsWith('docs/plan/') || p === 'pnpm-lock.yaml')
+        return 4;
+      return 3;
+    };
+    return score(a) - score(b);
+  });
+
+  const diffChunks = [];
+  let totalChars = 0;
+  const maxBudget = 200000;
+
+  for (const file of prioritizedFiles) {
+    if (file.endsWith('.png') || file.endsWith('.ttf')) {
+      omittedDiffBodies.push(`${file} (binary asset)`);
+      continue;
+    }
+    const fileDiff = execFileSync('git', ['diff', `${baseSha}...${headSha}`, '--', file], {
+      cwd: rootDir,
+      encoding: 'utf8',
+      maxBuffer: 32 * 1024 * 1024,
+    });
+    if (totalChars + fileDiff.length <= maxBudget) {
+      diffChunks.push(fileDiff);
+      totalChars += fileDiff.length;
+    } else {
+      omittedDiffBodies.push(`${file} (${fileDiff.length} chars omitted after budget)`);
+    }
+  }
+  const diffText = diffChunks.join('\n');
 
   // Obtain Azure AD token for Cognitive Services using az CLI (federated OIDC in GitHub Actions)
   const bearerToken =
@@ -243,6 +271,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     headSha,
     changedFiles,
     diffText,
+    omittedDiffBodies,
     bearerToken,
   });
 

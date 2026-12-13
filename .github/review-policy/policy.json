@@ -20,7 +20,8 @@
       "src/hosts/**",
       "src/cli/**",
       "schemas/**",
-      "skills/**"
+      "skills/**",
+      "pnpm-lock.yaml"
     ],
     "lowRiskPaths": [
       "docs/**",

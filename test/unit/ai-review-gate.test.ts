@@ -187,7 +187,7 @@ describe('VERA-Style AI Code Review Gate & rg-starfleet-shared Routing (P5-T1)',
     });
     expect(blockedNoHuman.allowed).toBe(false);
 
-    // Allowed when reviewed by gpt-6-2-astra AND approved by an accountable human
+    // Allowed when reviewed by gpt-6-2-astra AND approved by an accountable human bound to exact headSha
     const allowedWithHuman = verifyAiReviewGate({
       policy,
       expectedRepository: repo,
@@ -199,7 +199,24 @@ describe('VERA-Style AI Code Review Gate & rg-starfleet-shared Routing (P5-T1)',
         coverage: { filesReviewed: ['.github/review-policy/policy.json'] },
       }),
       humanApproved: true,
+      humanApprovalRecord: { headSha, actor: 'voyager163' },
     });
     expect(allowedWithHuman.allowed).toBe(true);
+
+    // Blocked when humanApprovalRecord is bound to an older/different headSha (F-003)
+    const blockedStaleHuman = verifyAiReviewGate({
+      policy,
+      expectedRepository: repo,
+      expectedPrNumber: prNumber,
+      expectedHeadSha: headSha,
+      changedFiles: ['.github/review-policy/policy.json'],
+      artifact: makeCleanArtifact({
+        deployment: 'gpt-6-2-astra',
+        coverage: { filesReviewed: ['.github/review-policy/policy.json'] },
+      }),
+      humanApproved: true,
+      humanApprovalRecord: { headSha: '0'.repeat(40), actor: 'voyager163' },
+    });
+    expect(blockedStaleHuman.allowed).toBe(false);
   });
 });

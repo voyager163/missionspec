@@ -83,9 +83,20 @@ export function verifyAiReviewGate({
   changedFiles,
   artifact,
   humanApproved = false,
+  humanApprovalRecord = null,
   humanDismissals = {},
 }) {
   const reasons = [];
+
+  // A commit-bound humanApprovalRecord is valid only when its headSha matches expectedHeadSha
+  const hasVerifiedHumanApproval =
+    Boolean(humanApproved) &&
+    (humanApprovalRecord === null ||
+      (typeof humanApprovalRecord === 'object' &&
+        typeof humanApprovalRecord.headSha === 'string' &&
+        humanApprovalRecord.headSha.toLowerCase() === expectedHeadSha.toLowerCase() &&
+        typeof humanApprovalRecord.actor === 'string' &&
+        humanApprovalRecord.actor.trim().length > 0));
 
   if (!artifact || typeof artifact !== 'object') {
     return {
@@ -126,7 +137,7 @@ export function verifyAiReviewGate({
   }
   if (typeof artifact.round !== 'number' || artifact.round < 1) {
     reasons.push('Artifact round must be a positive integer.');
-  } else if (artifact.round > policy.maxRounds && !humanApproved) {
+  } else if (artifact.round > policy.maxRounds && !hasVerifiedHumanApproval) {
     reasons.push(
       `Automated fix/review rounds (${artifact.round}) exceeded cap of ${policy.maxRounds}; human escalation required.`,
     );
@@ -196,7 +207,7 @@ export function verifyAiReviewGate({
         f.severity === 'medium' &&
         risk.tier === 'medium' &&
         policy.riskClassification?.escalateMediumOnUnresolvedMediumFinding &&
-        !humanApproved
+        !hasVerifiedHumanApproval
       ) {
         const dismissal = humanDismissals[f.id];
         if (!dismissal || !dismissal.reason?.trim()) {
@@ -208,12 +219,12 @@ export function verifyAiReviewGate({
     }
   }
 
-  // 6. High-risk changes or reviewer policy/workflow edits always require an accountable human approval
-  if (risk.requiresHumanApproval && !humanApproved) {
+  // 6. High-risk changes or reviewer policy/workflow edits always require an accountable human approval bound to headSha
+  if (risk.requiresHumanApproval && !hasVerifiedHumanApproval) {
     reasons.push(
       risk.touchesReviewerPolicyOrWorkflows
-        ? 'Pull request modifies reviewer policy, workflows, or gate scripts; accountable human approval is required.'
-        : `High-risk change (${risk.matchedHigh.join(', ')}) requires accountable human approval in addition to AI review.`,
+        ? 'Pull request modifies reviewer policy, workflows, or gate scripts; accountable human approval bound to the current head SHA is required.'
+        : `High-risk change (${risk.matchedHigh.join(', ')}) requires accountable human approval bound to the current head SHA in addition to AI review.`,
     );
   }
 
@@ -232,17 +243,23 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const expectedPrNumber = Number(process.env.PR_NUMBER ?? '0');
   const expectedHeadSha = process.env.HEAD_SHA ?? '';
   const changedFilesRaw = process.env.CHANGED_FILES ?? '';
-  const humanApproved = process.env.HUMAN_APPROVED === 'true';
+  const humanApprovalSha = process.env.HUMAN_APPROVAL_SHA ?? '';
+  const humanApprovalActor = process.env.HUMAN_APPROVAL_ACTOR ?? '';
 
   const policy = loadReviewPolicy();
   const changedFiles = changedFilesRaw
-    .split(/\r?\n|,/)
+    .split(/\0|\r?\n/)
     .map((s) => s.trim())
     .filter(Boolean);
   const artifact =
     artifactPath && fs.existsSync(artifactPath)
       ? JSON.parse(fs.readFileSync(artifactPath, 'utf8'))
       : null;
+
+  const hasExactShaApproval =
+    Boolean(humanApprovalSha) &&
+    Boolean(humanApprovalActor) &&
+    humanApprovalSha.toLowerCase() === expectedHeadSha.toLowerCase();
 
   const result = verifyAiReviewGate({
     policy,
@@ -251,7 +268,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     expectedHeadSha,
     changedFiles,
     artifact,
-    humanApproved,
+    humanApproved: hasExactShaApproval,
+    humanApprovalRecord: hasExactShaApproval
+      ? { headSha: humanApprovalSha, actor: humanApprovalActor }
+      : { headSha: humanApprovalSha, actor: humanApprovalActor },
   });
 
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

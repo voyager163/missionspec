@@ -89,6 +89,7 @@ export interface ReviewArtifact {
   summary: string;
   coverage: {
     filesReviewed: string[];
+    omittedDiffBodies?: string[];
   };
   findings: ReviewFinding[];
 }
@@ -114,6 +115,7 @@ export function verifyAiReviewGate(input: {
   changedFiles: readonly string[];
   artifact: ReviewArtifact | null;
   humanApproved?: boolean;
+  humanApprovalRecord?: { headSha: string; actor: string } | null;
   humanDismissals?: Record<
     string,
     { headSha: string; actor: string; reason: string }
