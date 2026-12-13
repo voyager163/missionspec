@@ -1,7 +1,10 @@
 import { Command, CommanderError } from 'commander';
 import { registerApproveCommand } from './commands/approve.js';
 import { registerChangeCommand } from './commands/change.js';
+import { registerCheckpointCommand } from './commands/checkpoint.js';
 import { registerInitCommand } from './commands/init.js';
+import { registerPauseCommand } from './commands/pause.js';
+import { registerResumeCommand } from './commands/resume.js';
 import { registerSkillsCommand } from './commands/skills.js';
 import { registerSpecCommand } from './commands/spec.js';
 import { registerStatusCommand } from './commands/status.js';
@@ -132,6 +135,9 @@ export async function runCli(
   registerValidateCommand(program, getContext);
   registerApproveCommand(program, getContext);
   registerTaskCommand(program, getContext);
+  registerPauseCommand(program, getContext);
+  registerResumeCommand(program, getContext);
+  registerCheckpointCommand(program, getContext);
 
   if (options.registerCommands) {
     options.registerCommands(program, getContext);

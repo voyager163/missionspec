@@ -31,6 +31,9 @@ interface PauseCommandFlags {
 }
 
 export function registerPauseCommand(program: Command, getContext: () => CliContext): void {
+  if (program.commands.some((c) => c.name() === 'pause')) {
+    return;
+  }
   program
     .command('pause')
     .description('Pause an active implementation, planning step, or Discovery topic')

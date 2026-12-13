@@ -19,6 +19,9 @@ interface ResumeCommandFlags {
 }
 
 export function registerResumeCommand(program: Command, getContext: () => CliContext): void {
+  if (program.commands.some((c) => c.name() === 'resume')) {
+    return;
+  }
   program
     .command('resume')
     .description('Preview or claim an implementation handoff, planning checkpoint, or Discovery topic')

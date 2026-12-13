@@ -3,9 +3,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { MissionSpecError } from '../cli/errors.js';
 import type { InteractivePromptPort } from '../cli/terminal.js';
-import { canonicalizeJsonRfc8785, computeChangeDigests } from './digest.js';
+import { computeChangeDigests } from './digest.js';
 import { faultInjector } from './fault-injection.js';
 import { resolveGitUserName, resolveHeadSha } from './git-observer.js';
+import { encodeHandoffRef } from './handoff-ref.js';
 import {
   listTransactionJournals,
   retireTransactionJournal,
@@ -57,23 +58,7 @@ export interface ApproveResultData {
   targetCheckpointId?: string;
 }
 
-export function encodeHandoffRef(payload: {
-  checkpointId: string;
-  sourceWorktreeId: string;
-  changeId: string;
-  revision: string;
-  writerGeneration: number;
-}): string {
-  const canonical = canonicalizeJsonRfc8785({
-    schemaVersion: 1,
-    checkpointId: payload.checkpointId,
-    sourceWorktreeId: payload.sourceWorktreeId,
-    changeId: payload.changeId,
-    revision: payload.revision,
-    writerGeneration: payload.writerGeneration,
-  });
-  return `msref1.${Buffer.from(canonical, 'utf8').toString('base64url')}`;
-}
+export { encodeHandoffRef };
 
 function computeEligibleTaskCursor(
   tasksFile: TasksFile,

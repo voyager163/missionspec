@@ -9,6 +9,9 @@ interface CheckpointReconcileFlags {
 }
 
 export function registerCheckpointCommand(program: Command, getContext: () => CliContext): void {
+  if (program.commands.some((c) => c.name() === 'checkpoint')) {
+    return;
+  }
   const checkpointCmd = program
     .command('checkpoint')
     .description('Inspect and reconcile implementation handoff checkpoints');
