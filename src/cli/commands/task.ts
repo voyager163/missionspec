@@ -16,6 +16,9 @@ export {
 };
 
 export function registerTaskCommand(program: Command, getContext: () => CliContext): void {
+  if (program.commands.some((c) => c.name() === 'task')) {
+    return;
+  }
   program
     .command('task')
     .description('Transition a task state (start, done, block, unblock) under writer fencing')

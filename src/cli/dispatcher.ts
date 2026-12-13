@@ -1,9 +1,11 @@
 import { Command, CommanderError } from 'commander';
+import { registerApproveCommand } from './commands/approve.js';
 import { registerChangeCommand } from './commands/change.js';
 import { registerInitCommand } from './commands/init.js';
 import { registerSkillsCommand } from './commands/skills.js';
 import { registerSpecCommand } from './commands/spec.js';
 import { registerStatusCommand } from './commands/status.js';
+import { registerTaskCommand } from './commands/task.js';
 import { registerValidateCommand } from './commands/validate.js';
 import {
   type CliOutputStreams,
@@ -128,6 +130,8 @@ export async function runCli(
   registerSpecCommand(program, getContext);
   registerStatusCommand(program, getContext);
   registerValidateCommand(program, getContext);
+  registerApproveCommand(program, getContext);
+  registerTaskCommand(program, getContext);
 
   if (options.registerCommands) {
     options.registerCommands(program, getContext);

@@ -10,6 +10,9 @@ import {
 export { type ApproveOptions, type ApproveResultData, encodeHandoffRef, executeApprove };
 
 export function registerApproveCommand(program: Command, getContext: () => CliContext): void {
+  if (program.commands.some((c) => c.name() === 'approve')) {
+    return;
+  }
   program
     .command('approve')
     .description('Interactively approve a validated change revision and snapshot its plan')
