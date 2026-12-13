@@ -1,0 +1,61 @@
+name: AI Code Review (VERA Gate)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  id-token: write
+  contents: read
+  pull-requests: read
+
+jobs:
+  ai-code-review:
+    name: VERA AI Code Review Gate
+    runs-on: ubuntu-latest
+    environment: ai-review
+
+    steps:
+      - name: Checkout PR Head
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Azure Login via Keyless OIDC (id-starfleet-ai-review in rg-starfleet-shared)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AI_REVIEW_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AI_REVIEW_AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AI_REVIEW_AZURE_SUBSCRIPTION_ID }}
+
+      - name: Run Fresh-Context AI Review (aif-starfleet-review -> aif-starfleet-review-us)
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          AI_REVIEW_ARTIFACT_PATH: ${{ runner.temp }}/ai-review-result.json
+        run: node scripts/ai-code-review.mjs
+
+      - name: Upload AI Review Evidence Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-code-review-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/ai-review-result.json
+
+      - name: Enforce Deterministic Merge Gate
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          AI_REVIEW_ARTIFACT_PATH: ${{ runner.temp }}/ai-review-result.json
+        run: |
+          CHANGED_FILES=$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}")
+          export CHANGED_FILES
+          node scripts/verify-ai-review-gate.mjs

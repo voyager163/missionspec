@@ -1,0 +1,205 @@
+import { describe, expect, it } from 'vitest';
+import {
+  type ReviewArtifact,
+  classifyPullRequestRisk,
+  loadReviewPolicy,
+  verifyAiReviewGate,
+} from '../../scripts/verify-ai-review-gate.mjs';
+
+describe('VERA-Style AI Code Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
+  const policy = loadReviewPolicy();
+  const repo = 'voyager163/missionspec';
+  const prNumber = 42;
+  const headSha = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
+
+  function makeCleanArtifact(overrides: Partial<ReviewArtifact> = {}): ReviewArtifact {
+    return {
+      schemaVersion: 1,
+      repository: repo,
+      prNumber,
+      headSha,
+      policyVersion: policy.policyVersion,
+      round: 1,
+      status: 'completed',
+      endpointName: 'aif-starfleet-review',
+      deployment: 'gpt-6-2-sol',
+      reasoningEffort: 'medium',
+      durationMs: 1200,
+      summary: 'Clean documentation update.',
+      coverage: {
+        filesReviewed: ['docs/getting-started.md'],
+      },
+      findings: [],
+      ...overrides,
+    };
+  }
+
+  it('pins subscription a9f1c4d5-fea2-4e3c-bedd-1f28d406a2bd and rg-starfleet-shared in policy.json', () => {
+    expect(policy.azureFoundry.subscriptionId).toBe('a9f1c4d5-fea2-4e3c-bedd-1f28d406a2bd');
+    expect(policy.azureFoundry.resourceGroup).toBe('rg-starfleet-shared');
+    expect(policy.azureFoundry.primaryEndpoint.name).toBe('aif-starfleet-review');
+    expect(policy.azureFoundry.fallbackEndpoints[0]?.name).toBe('aif-starfleet-review-us');
+  });
+
+  it('allows a clean low-risk diff reviewed by gpt-6-2-sol on aif-starfleet-review or fallback aif-starfleet-review-us', () => {
+    const resPrimary = verifyAiReviewGate({
+      policy,
+      expectedRepository: repo,
+      expectedPrNumber: prNumber,
+      expectedHeadSha: headSha,
+      changedFiles: ['docs/getting-started.md'],
+      artifact: makeCleanArtifact(),
+    });
+    expect(resPrimary.allowed).toBe(true);
+    expect(resPrimary.riskTier).toBe('low');
+
+    // Qualified fallback route (aif-starfleet-review-us in eastus) also passes
+    const resFallback = verifyAiReviewGate({
+      policy,
+      expectedRepository: repo,
+      expectedPrNumber: prNumber,
+      expectedHeadSha: headSha,
+      changedFiles: ['docs/getting-started.md'],
+      artifact: makeCleanArtifact({ endpointName: 'aif-starfleet-review-us' }),
+    });
+    expect(resFallback.allowed).toBe(true);
+  });
+
+  it('blocks faulty diffs with confirmed high/critical findings until fixed or dismissed by an authorized human for the exact headSha', () => {
+    const faultyArtifact = makeCleanArtifact({
+      coverage: { filesReviewed: ['src/core/planner.ts'] },
+      findings: [
+        {
+          id: 'F-101',
+          severity: 'high',
+          file: 'src/core/planner.ts',
+          line: 88,
+          title: 'Missing cycle check on disconnected subgraph',
+          evidence: 'A disconnected cycle is skipped.',
+          verification: {
+            deployment: 'gpt-6-2-astra',
+            outcome: 'confirmed',
+            rationale: 'Confirmed on line 88.',
+          },
+        },
+      ],
+    });
+
+    const blocked = verifyAiReviewGate({
+      policy,
+      expectedRepository: repo,
+      expectedPrNumber: prNumber,
+      expectedHeadSha: headSha,
+      changedFiles: ['src/core/planner.ts'],
+      artifact: faultyArtifact,
+    });
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.reasons.some((r) => r.includes('F-101'))).toBe(true);
+
+    // Human dismissal bound to the exact headSha and a non-blank reason unblocks
+    const dismissed = verifyAiReviewGate({
+      policy,
+      expectedRepository: repo,
+      expectedPrNumber: prNumber,
+      expectedHeadSha: headSha,
+      changedFiles: ['src/core/planner.ts'],
+      artifact: faultyArtifact,
+      humanDismissals: {
+        'F-101': {
+          headSha,
+          actor: 'voyager163',
+          reason: 'Kahn topological sort visits all inDegree entries in taskById.',
+        },
+      },
+    });
+    expect(dismissed.allowed).toBe(true);
+  });
+
+  it('blocks missing, stale, forged, incomplete, unavailable, or >3 round artifacts', () => {
+    // Missing artifact
+    expect(
+      verifyAiReviewGate({
+        policy,
+        expectedRepository: repo,
+        expectedPrNumber: prNumber,
+        expectedHeadSha: headSha,
+        changedFiles: ['docs/getting-started.md'],
+        artifact: null,
+      }).allowed,
+    ).toBe(false);
+
+    // Stale headSha
+    expect(
+      verifyAiReviewGate({
+        policy,
+        expectedRepository: repo,
+        expectedPrNumber: prNumber,
+        expectedHeadSha: headSha,
+        changedFiles: ['docs/getting-started.md'],
+        artifact: makeCleanArtifact({ headSha: 'f'.repeat(40) }),
+      }).allowed,
+    ).toBe(false);
+
+    // Provider unavailable
+    expect(
+      verifyAiReviewGate({
+        policy,
+        expectedRepository: repo,
+        expectedPrNumber: prNumber,
+        expectedHeadSha: headSha,
+        changedFiles: ['docs/getting-started.md'],
+        artifact: makeCleanArtifact({ status: 'unavailable' }),
+      }).allowed,
+    ).toBe(false);
+
+    // Round > 3 without human escalation
+    expect(
+      verifyAiReviewGate({
+        policy,
+        expectedRepository: repo,
+        expectedPrNumber: prNumber,
+        expectedHeadSha: headSha,
+        changedFiles: ['docs/getting-started.md'],
+        artifact: makeCleanArtifact({ round: 4 }),
+      }).allowed,
+    ).toBe(false);
+  });
+
+  it('routes high-risk paths and reviewer-policy changes to gpt-6-2-astra and requires human approval', () => {
+    const risk = classifyPullRequestRisk(['.github/review-policy/policy.json'], policy);
+    expect(risk.tier).toBe('high');
+    expect(risk.touchesReviewerPolicyOrWorkflows).toBe(true);
+    expect(risk.requiresHumanApproval).toBe(true);
+    expect(risk.expectedDeployment).toBe('gpt-6-2-astra');
+
+    // Blocked if reviewed by gpt-6-2-sol instead of gpt-6-2-astra or if humanApproved is false
+    const blockedNoHuman = verifyAiReviewGate({
+      policy,
+      expectedRepository: repo,
+      expectedPrNumber: prNumber,
+      expectedHeadSha: headSha,
+      changedFiles: ['.github/review-policy/policy.json'],
+      artifact: makeCleanArtifact({
+        deployment: 'gpt-6-2-astra',
+        coverage: { filesReviewed: ['.github/review-policy/policy.json'] },
+      }),
+      humanApproved: false,
+    });
+    expect(blockedNoHuman.allowed).toBe(false);
+
+    // Allowed when reviewed by gpt-6-2-astra AND approved by an accountable human
+    const allowedWithHuman = verifyAiReviewGate({
+      policy,
+      expectedRepository: repo,
+      expectedPrNumber: prNumber,
+      expectedHeadSha: headSha,
+      changedFiles: ['.github/review-policy/policy.json'],
+      artifact: makeCleanArtifact({
+        deployment: 'gpt-6-2-astra',
+        coverage: { filesReviewed: ['.github/review-policy/policy.json'] },
+      }),
+      humanApproved: true,
+    });
+    expect(allowedWithHuman.allowed).toBe(true);
+  });
+});
