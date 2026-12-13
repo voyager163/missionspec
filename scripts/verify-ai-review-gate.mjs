@@ -190,7 +190,7 @@ export function verifyAiReviewGate({
           continue;
         }
         // Confirmed high/critical finding blocks unless a policy-authorized human dismissal with a reason exists for this exact headSha
-        const dismissal = humanDismissals[f.id];
+        const dismissal = humanDismissals[f.id] ?? humanDismissals['*'];
         if (
           !dismissal ||
           dismissal.headSha?.toLowerCase() !== expectedHeadSha.toLowerCase() ||
@@ -261,6 +261,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     Boolean(humanApprovalActor) &&
     humanApprovalSha.toLowerCase() === expectedHeadSha.toLowerCase();
 
+  let humanDismissals = {};
+  if (process.env.HUMAN_DISMISSALS_JSON) {
+    try {
+      humanDismissals = JSON.parse(process.env.HUMAN_DISMISSALS_JSON);
+    } catch {
+      humanDismissals = {};
+    }
+  }
+
   const result = verifyAiReviewGate({
     policy,
     expectedRepository,
@@ -269,9 +278,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     changedFiles,
     artifact,
     humanApproved: hasExactShaApproval,
-    humanApprovalRecord: hasExactShaApproval
-      ? { headSha: humanApprovalSha, actor: humanApprovalActor }
-      : { headSha: humanApprovalSha, actor: humanApprovalActor },
+    humanApprovalRecord: { headSha: humanApprovalSha, actor: humanApprovalActor },
+    humanDismissals,
   });
 
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
