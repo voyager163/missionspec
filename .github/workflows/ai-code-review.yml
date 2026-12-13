@@ -37,7 +37,7 @@ jobs:
         with:
           client-id: ${{ vars.AI_REVIEW_AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AI_REVIEW_AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AI_REVIEW_AZURE_SUBSCRIPTION_ID }}
+          allow-no-subscriptions: true
 
       - name: Run Fresh-Context AI Review from Protected Base (aif-starfleet-review -> aif-starfleet-review-us)
         working-directory: trusted-base
