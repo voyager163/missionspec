@@ -1,0 +1,95 @@
+{
+  "$comment": "MissionSpec v1 VERA-style AI Code Review Policy (§Required AI code review, L86-101). Always loaded from the protected base branch in CI; pull requests modifying this policy or workflow permissions are automatically classified as high-risk and require an accountable human reviewer.",
+  "schemaVersion": 1,
+  "policyVersion": "2026-12-13.1",
+  "repository": "voyager163/missionspec",
+  "maxRounds": 3,
+  "timeoutMinutes": 10,
+  "blockingSeverities": ["critical", "high"],
+  "riskClassification": {
+    "highRiskPaths": [
+      ".github/workflows/**",
+      ".github/review-policy/**",
+      "scripts/ai-code-review.mjs",
+      "scripts/verify-ai-review-gate.mjs",
+      "package.json",
+      "bin/**"
+    ],
+    "mediumRiskPaths": [
+      "src/core/**",
+      "src/hosts/**",
+      "src/cli/**",
+      "schemas/**",
+      "skills/**",
+      "pnpm-lock.yaml"
+    ],
+    "lowRiskPaths": [
+      "docs/**",
+      "test/**",
+      "assets/**",
+      "*.md"
+    ],
+    "requireHumanApprovalOnTiers": ["high"],
+    "escalateMediumOnUnresolvedMediumFinding": true
+  },
+  "azureFoundry": {
+    "subscriptionId": "a9f1c4d5-fea2-4e3c-bedd-1f28d406a2bd",
+    "subscriptionName": "sub-oneunified-liftoff",
+    "resourceGroup": "rg-starfleet-shared",
+    "managedIdentity": {
+      "name": "id-starfleet-ai-review",
+      "clientId": "644153f0-c062-48e5-a2b1-e96997004759",
+      "tenantId": "f687c7cb-43e6-4174-a753-f6a829dc5ef3",
+      "githubEnvironment": "ai-review",
+      "tokenScope": "https://cognitiveservices.azure.com/.default"
+    },
+    "primaryEndpoint": {
+      "name": "aif-starfleet-review",
+      "region": "koreacentral",
+      "baseUrl": "https://aif-starfleet-review.cognitiveservices.azure.com/",
+      "apiPath": "openai/v1/responses"
+    },
+    "fallbackEndpoints": [
+      {
+        "name": "aif-starfleet-review-us",
+        "region": "eastus",
+        "baseUrl": "https://aif-starfleet-review-us.cognitiveservices.azure.com/",
+        "apiPath": "openai/v1/responses"
+      }
+    ],
+    "deployments": {
+      "gpt-6-2-sol": {
+        "modelId": "gpt-6.2-sol",
+        "modelVersion": "2026-11-17",
+        "sku": "DataZoneStandard",
+        "capacity": 250
+      },
+      "gpt-6-2-astra": {
+        "modelId": "gpt-6.2-astra",
+        "modelVersion": "2026-11-17",
+        "sku": "DataZoneStandard",
+        "capacity": 250
+      }
+    },
+    "tierRouting": {
+      "low": {
+        "primaryDeployment": "gpt-6-2-sol",
+        "reasoningEffort": "medium",
+        "verifyDeployment": "gpt-6-2-astra",
+        "verifyEffort": "high"
+      },
+      "medium": {
+        "primaryDeployment": "gpt-6-2-sol",
+        "reasoningEffort": "high",
+        "verifyDeployment": "gpt-6-2-astra",
+        "verifyEffort": "high"
+      },
+      "high": {
+        "primaryDeployment": "gpt-6-2-astra",
+        "reasoningEffort": "high",
+        "verifyDeployment": "gpt-6-2-astra",
+        "verifyEffort": "high"
+      }
+    }
+  }
+}
