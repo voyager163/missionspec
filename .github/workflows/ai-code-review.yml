@@ -84,7 +84,29 @@ jobs:
         with:
           node-version: 22
 
+      - name: Check for Existing Review Artifact for Current HEAD_SHA
+        id: cache_check
+        working-directory: trusted-base
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ARTIFACT_OUT: ${{ runner.temp }}/ai-review-result.json
+        run: |
+          ARTIFACT_ID=$(gh api "repos/$REPO/actions/artifacts?name=ai-code-review-$HEAD_SHA" --jq '.artifacts | map(select(.expired == false)) | first | .id // empty')
+          if [ -n "$ARTIFACT_ID" ]; then
+            echo "Found existing AI review artifact ($ARTIFACT_ID) for HEAD_SHA $HEAD_SHA; reusing for deterministic gate evaluation."
+            mkdir -p "${{ runner.temp }}/cached-artifact"
+            gh api "repos/$REPO/actions/artifacts/$ARTIFACT_ID/zip" > "${{ runner.temp }}/cached-artifact/artifact.zip"
+            unzip -q -o "${{ runner.temp }}/cached-artifact/artifact.zip" -d "${{ runner.temp }}/cached-artifact"
+            cp "${{ runner.temp }}/cached-artifact/ai-review-result.json" "$ARTIFACT_OUT"
+            echo "has_cached_artifact=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_cached_artifact=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Azure Login via Keyless OIDC (id-starfleet-ai-review in rg-starfleet-shared)
+        if: steps.cache_check.outputs.has_cached_artifact != 'true'
         uses: azure/login@v2
         with:
           client-id: ${{ vars.AI_REVIEW_AZURE_CLIENT_ID }}
@@ -92,6 +114,7 @@ jobs:
           allow-no-subscriptions: true
 
       - name: Run Fresh-Context AI Review from Protected Base (aif-starfleet-review -> aif-starfleet-review-us)
+        if: steps.cache_check.outputs.has_cached_artifact != 'true'
         working-directory: trusted-base
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -102,7 +125,7 @@ jobs:
         run: node scripts/ai-code-review.mjs
 
       - name: Upload AI Review Evidence Artifact
-        if: always()
+        if: steps.cache_check.outputs.has_cached_artifact != 'true' && always()
         uses: actions/upload-artifact@v4
         with:
           name: ai-code-review-${{ github.event.pull_request.head.sha }}

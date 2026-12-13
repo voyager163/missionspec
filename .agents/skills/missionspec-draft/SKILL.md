@@ -10,7 +10,6 @@ Invoke this skill when the developer wants to create a new named change or revis
 
 ## CLI Commands Called
 - `missionspec change new <id> --title <text> --json`
-- `missionspec change write <id> [--expected-revision <digest>] --json`
 - `missionspec spec list --json`
 - `missionspec spec show <capability|requirement-id|criterion-id> --json`
 - `missionspec validate <id> --json`
@@ -20,7 +19,7 @@ Invoke this skill when the developer wants to create a new named change or revis
 - `.missionspec/changes/<id>/proposal.md`
 - `.missionspec/changes/<id>/design.md` (optional; omit when not needed)
 - `.missionspec/changes/<id>/requirements.json`
-- Route all plan artifact writes through `missionspec change write <id> [--expected-revision <digest>] --json` so the CLI validates `<id>`, enforces `resolveSafeWorktreePath` containment, rejects symlinks, and journals multi-file updates under ordered locks.
+- Verify all target paths are regular files inside `.missionspec/changes/<id>/` (never symlinks or `..` paths) before writing, and run `missionspec validate <id> --json` immediately after editing.
 - Never write application code, canonical `.missionspec/specs/*`, `approval.json`, or `progress.json`.
 
 ## Drafting Rules & Handoff Contract

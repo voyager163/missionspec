@@ -8,11 +8,11 @@
     },
     {
       "path": ".agents/skills/missionspec-discovery/SKILL.md",
-      "sha256": "c011826b5556e625b00a3f3e15623df4a014f5ff7940319389766c76d8a062c8"
+      "sha256": "b0e225e3fad897571c65002e413f7bc27f7f1cbcaf90c0f08c2afdc38455b8b3"
     },
     {
       "path": ".agents/skills/missionspec-draft/SKILL.md",
-      "sha256": "de662ece33e761fd02731364c37f3db99c72fafc7b6ab61827077f34fdcc9846"
+      "sha256": "7f466589e031d7e11482bf55d48b6c6184c47b7e1382cdaaf0835ecdc47f267b"
     },
     {
       "path": ".agents/skills/missionspec-implement/SKILL.md",
@@ -28,7 +28,7 @@
     },
     {
       "path": ".agents/skills/missionspec-task-breakdown/SKILL.md",
-      "sha256": "ca04f1c1126a6ffac41295be5b227771eb487a7ae14653d9413d5d92b400aa2d"
+      "sha256": "5af0614a1b59dc5f74ed9fe2cd54958e6c279e9421f7b5157e86b2859f6f7971"
     },
     {
       "path": ".agents/skills/missionspec/SKILL.md",
@@ -40,11 +40,11 @@
     },
     {
       "path": ".claude/skills/missionspec-discovery/SKILL.md",
-      "sha256": "c011826b5556e625b00a3f3e15623df4a014f5ff7940319389766c76d8a062c8"
+      "sha256": "b0e225e3fad897571c65002e413f7bc27f7f1cbcaf90c0f08c2afdc38455b8b3"
     },
     {
       "path": ".claude/skills/missionspec-draft/SKILL.md",
-      "sha256": "de662ece33e761fd02731364c37f3db99c72fafc7b6ab61827077f34fdcc9846"
+      "sha256": "7f466589e031d7e11482bf55d48b6c6184c47b7e1382cdaaf0835ecdc47f267b"
     },
     {
       "path": ".claude/skills/missionspec-implement/SKILL.md",
@@ -60,7 +60,7 @@
     },
     {
       "path": ".claude/skills/missionspec-task-breakdown/SKILL.md",
-      "sha256": "ca04f1c1126a6ffac41295be5b227771eb487a7ae14653d9413d5d92b400aa2d"
+      "sha256": "5af0614a1b59dc5f74ed9fe2cd54958e6c279e9421f7b5157e86b2859f6f7971"
     },
     {
       "path": ".claude/skills/missionspec/SKILL.md",
@@ -72,11 +72,11 @@
     },
     {
       "path": ".github/skills/missionspec-discovery/SKILL.md",
-      "sha256": "c011826b5556e625b00a3f3e15623df4a014f5ff7940319389766c76d8a062c8"
+      "sha256": "b0e225e3fad897571c65002e413f7bc27f7f1cbcaf90c0f08c2afdc38455b8b3"
     },
     {
       "path": ".github/skills/missionspec-draft/SKILL.md",
-      "sha256": "de662ece33e761fd02731364c37f3db99c72fafc7b6ab61827077f34fdcc9846"
+      "sha256": "7f466589e031d7e11482bf55d48b6c6184c47b7e1382cdaaf0835ecdc47f267b"
     },
     {
       "path": ".github/skills/missionspec-implement/SKILL.md",
@@ -92,7 +92,7 @@
     },
     {
       "path": ".github/skills/missionspec-task-breakdown/SKILL.md",
-      "sha256": "ca04f1c1126a6ffac41295be5b227771eb487a7ae14653d9413d5d92b400aa2d"
+      "sha256": "5af0614a1b59dc5f74ed9fe2cd54958e6c279e9421f7b5157e86b2859f6f7971"
     },
     {
       "path": ".github/skills/missionspec/SKILL.md",

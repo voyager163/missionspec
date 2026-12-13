@@ -9,14 +9,13 @@ description: Decompose drafted MissionSpec requirements and criteria into indepe
 Invoke this skill after `missionspec-draft` (or during `missionspec-review` when dependencies or check mappings change) to build or revise `.missionspec/changes/<id>/tasks.json`.
 
 ## CLI Commands Called
-- `missionspec change write <id> [--expected-revision <digest>] --json`
 - `missionspec validate <id> --json`
 - `missionspec status <id> --json`
 
 ## Allowed Repository Writes
 - `.missionspec/changes/<id>/tasks.json`
 - `.missionspec/changes/<id>/requirements.json` (only to bind `checkIds` on `runnable` criteria)
-- Always submit updates to `tasks.json` and `requirements.json` together in a single `missionspec change write <id> --expected-revision <digest> --json` call so the CLI acquires `writer -> change -> transaction` locks, verifies `resolveSafeWorktreePath` containment, and flushes a write-ahead journal before replacing either file.
+- Verify target paths are regular files inside `.missionspec/changes/<id>/` (not symlinks) and run `missionspec validate <id> --json` after updating both files so any broken check binding is caught before Review.
 - Never write application code, `approval.json`, or `progress.json`.
 
 ## Task Breakdown Rules & Handoff Contract

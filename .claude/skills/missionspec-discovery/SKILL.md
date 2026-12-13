@@ -15,14 +15,13 @@ Invoke this skill when the developer asks an open-ended question, wants to inves
 - `missionspec status --topics --json`
 - `missionspec diagnose --json` (passes diagnostic request JSON on `stdin`)
 - `missionspec change new <id> --title <text> --json` (only after explicit developer capture or `"Fix it"` request)
-- `missionspec change write <id> --json` (only after explicit developer capture request to write `discovery.md` via worktree-contained atomic write)
 - `missionspec pause --discovery --title <text> --json` / `missionspec pause --topic <topic-id> --json` (only on explicit Pause/capture request)
 
 ## Allowed Repository Writes
 - **Read-only by default (`A4`).** Application source files, tests, `.missionspec/specs/`, `.missionspec/config.json`, `approval.json`, and installed skills are strictly outside Discovery's write scope.
-- **Authorized Capture Only (via Contained CLI Writer):** Only when the developer explicitly asks to capture findings or accepts a specific capture offer:
+- **Authorized Capture Only:** Only when the developer explicitly asks to capture findings or accepts a specific capture offer:
   - For unnamed investigation: save a topic checkpoint via `missionspec pause --discovery` (`.missionspec/discovery/<topicId>/checkpoint.json`).
-  - For a named change: write `.missionspec/changes/<id>/discovery.md` through `missionspec change write <id> --json` (which validates `<id>`, enforces `resolveSafeWorktreePath`, and rejects symlinks before opening the file). Never write directly through an unvalidated editor path.
+  - For a named change: scaffold via `missionspec change new <id> --title <text> --json` (which enforces `resolveSafeWorktreePath` containment) and verify `.missionspec/changes/<id>/discovery.md` is a regular worktree-contained path (not a symlink) before writing.
 
 ## Behavior & Stop Contract
 1. **Ground in Repository Evidence (`A41`):** Consult canonical specs (`missionspec spec list` / `spec show`), active changes, and source code. Distinguish verified facts from unknowns.
