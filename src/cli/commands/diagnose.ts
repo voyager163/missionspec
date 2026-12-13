@@ -16,6 +16,9 @@ function readStdinText(ctx: CliContext): string {
 }
 
 export function registerDiagnoseCommand(program: Command, getContext: () => CliContext): void {
+  if (program.commands.some((c) => c.name() === 'diagnose')) {
+    return;
+  }
   program
     .command('diagnose')
     .description('Run a read-only diagnostic request from stdin without modifying the worktree')

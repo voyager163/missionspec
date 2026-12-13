@@ -58,8 +58,6 @@ export interface ApproveResultData {
   targetCheckpointId?: string;
 }
 
-export { encodeHandoffRef };
-
 function computeEligibleTaskCursor(
   tasksFile: TasksFile,
   progress: ProgressRecord | null,
@@ -309,6 +307,10 @@ export async function executeApprove(options: ApproveOptions): Promise<ApproveRe
         if (fs.existsSync(existingReapprovalPath)) {
           const recorded = readJsonSync<ApprovalRecord>('approval', existingReapprovalPath);
           const targetCpId = recorded.targetCheckpointId;
+          const cpPathForReplay = path.join(changeDirAbs, 'checkpoint.json');
+          const cpForReplay = fs.existsSync(cpPathForReplay)
+            ? readJsonSync<ImplementCheckpointRecord>('checkpoint', cpPathForReplay)
+            : null;
           const handoffRef =
             targetCpId && ws.sourceWorktreeId
               ? encodeHandoffRef({
@@ -316,7 +318,7 @@ export async function executeApprove(options: ApproveOptions): Promise<ApproveRe
                   sourceWorktreeId: ws.sourceWorktreeId,
                   changeId,
                   revision: requestedRevision,
-                  writerGeneration: writer?.generation ?? 1,
+                  writerGeneration: cpForReplay?.writerGeneration ?? Math.max(1, writer?.generation ?? 1),
                 })
               : undefined;
           return {

@@ -1,9 +1,14 @@
 import { Command, CommanderError } from 'commander';
+import { registerAdapterCommand } from './commands/adapter.js';
 import { registerApproveCommand } from './commands/approve.js';
+import { registerArchiveCommand } from './commands/archive.js';
 import { registerChangeCommand } from './commands/change.js';
+import { registerCheckCommand } from './commands/check.js';
 import { registerCheckpointCommand } from './commands/checkpoint.js';
+import { registerDiagnoseCommand } from './commands/diagnose.js';
 import { registerInitCommand } from './commands/init.js';
 import { registerPauseCommand } from './commands/pause.js';
+import { registerRecoverCommand } from './commands/recover.js';
 import { registerResumeCommand } from './commands/resume.js';
 import { registerSkillsCommand } from './commands/skills.js';
 import { registerSpecCommand } from './commands/spec.js';
@@ -138,6 +143,11 @@ export async function runCli(
   registerPauseCommand(program, getContext);
   registerResumeCommand(program, getContext);
   registerCheckpointCommand(program, getContext);
+  registerCheckCommand(program, getContext);
+  registerDiagnoseCommand(program, getContext);
+  registerArchiveCommand(program, getContext);
+  registerRecoverCommand(program, getContext);
+  registerAdapterCommand(program, getContext);
 
   if (options.registerCommands) {
     options.registerCommands(program, getContext);

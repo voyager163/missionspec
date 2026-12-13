@@ -16,6 +16,7 @@ import {
   resolveSourceCheckout,
   runGit,
 } from './git-observer.js';
+import { encodeHandoffRef } from './handoff-ref.js';
 import { parseStrictJson } from './json-strict.js';
 import {
   listTransactionJournals,
@@ -192,23 +193,6 @@ export async function compareGitLayersWithCheckpoint(
     layersMatched,
     liveSnapshot,
   };
-}
-
-export function encodeHandoffRef(params: {
-  sourceWorktreeId: string;
-  changeId: string;
-  revision: string;
-  checkpointId: string;
-  writerGeneration: number;
-}): string {
-  const payload = {
-    sourceWorktreeId: params.sourceWorktreeId,
-    changeId: params.changeId,
-    revision: params.revision,
-    checkpointId: params.checkpointId,
-    writerGeneration: params.writerGeneration,
-  };
-  return Buffer.from(canonicalizeJsonRfc8785(payload), 'utf8').toString('base64url');
 }
 
 interface CompletedRecoveryReceipt {

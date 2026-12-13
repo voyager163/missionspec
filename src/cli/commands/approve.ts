@@ -3,11 +3,10 @@ import type { CliContext } from '../dispatcher.js';
 import {
   type ApproveOptions,
   type ApproveResultData,
-  encodeHandoffRef,
   executeApprove,
 } from '../../core/reapproval.js';
 
-export { type ApproveOptions, type ApproveResultData, encodeHandoffRef, executeApprove };
+export { type ApproveOptions, type ApproveResultData, executeApprove };
 
 export function registerApproveCommand(program: Command, getContext: () => CliContext): void {
   if (program.commands.some((c) => c.name() === 'approve')) {

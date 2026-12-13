@@ -19,6 +19,9 @@ function parseGeneration(raw: string): number {
 }
 
 export function registerAdapterCommand(program: Command, getContext: () => CliContext): void {
+  if (program.commands.some((c) => c.name() === 'adapter')) {
+    return;
+  }
   const adapterCmd = program
     .command('adapter')
     .description('Desktop host adapter verification, write-admission gating, and shutdown proof');

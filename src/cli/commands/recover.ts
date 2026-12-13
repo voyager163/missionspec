@@ -3,6 +3,9 @@ import type { CliContext } from '../dispatcher.js';
 import { executeRecover } from '../../core/recovery.js';
 
 export function registerRecoverCommand(program: Command, getContext: () => CliContext): void {
+  if (program.commands.some((c) => c.name() === 'recover')) {
+    return;
+  }
   program
     .command('recover')
     .description(

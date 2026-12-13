@@ -30,6 +30,9 @@ function readStdinText(ctx: CliContext): string {
 }
 
 export function registerCheckCommand(program: Command, getContext: () => CliContext): void {
+  if (program.commands.some((c) => c.name() === 'check')) {
+    return;
+  }
   const checkCmd = program
     .command('check')
     .description('Run reviewed project checks, record manual attestations, and ingest paired receipts');

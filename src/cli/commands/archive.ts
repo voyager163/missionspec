@@ -15,6 +15,9 @@ function parseOptionalGeneration(raw: string | undefined): number | undefined {
 }
 
 export function registerArchiveCommand(program: Command, getContext: () => CliContext): void {
+  if (program.commands.some((c) => c.name() === 'archive')) {
+    return;
+  }
   const archiveCmd = program
     .command('archive')
     .description(
