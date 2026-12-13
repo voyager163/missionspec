@@ -1,4 +1,6 @@
 import { Command, CommanderError } from 'commander';
+import { registerInitCommand } from './commands/init.js';
+import { registerSkillsCommand } from './commands/skills.js';
 import {
   type CliOutputStreams,
   createErrorEnvelope,
@@ -115,6 +117,9 @@ export async function runCli(
       commandResult = outcome;
     },
   });
+
+  registerInitCommand(program, getContext);
+  registerSkillsCommand(program, getContext);
 
   if (options.registerCommands) {
     options.registerCommands(program, getContext);

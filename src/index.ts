@@ -11,6 +11,13 @@ export * from './core/record-store.js';
 export * from './core/root-resolver.js';
 export * from './core/schemas.js';
 export * from './core/types.js';
+export * from './hosts/claude.js';
+export * from './hosts/codex.js';
+export * from './hosts/copilot.js';
+export * from './hosts/installer.js';
+export * from './hosts/missionspec-map.js';
+export * from './hosts/types.js';
+
 
 
 
