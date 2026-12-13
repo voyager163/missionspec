@@ -200,11 +200,23 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     .split(/\r?\n/)
     .map((s) => s.trim())
     .filter(Boolean);
-  const diffText = execFileSync('git', ['diff', `${baseSha}...${headSha}`], {
-    cwd: rootDir,
-    encoding: 'utf8',
-    maxBuffer: 32 * 1024 * 1024,
-  });
+  const diffText = execFileSync(
+    'git',
+    [
+      'diff',
+      `${baseSha}...${headSha}`,
+      '--',
+      '.',
+      ':(exclude)pnpm-lock.yaml',
+      ':(exclude)assets/*.png',
+      ':(exclude)docs/design/media/*.png',
+    ],
+    {
+      cwd: rootDir,
+      encoding: 'utf8',
+      maxBuffer: 32 * 1024 * 1024,
+    },
+  );
 
   // Obtain Azure AD token for Cognitive Services using az CLI (federated OIDC in GitHub Actions)
   const bearerToken =

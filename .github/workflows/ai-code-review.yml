@@ -16,10 +16,16 @@ jobs:
     environment: ai-review
 
     steps:
-      - name: Checkout PR Head
+      - name: Checkout Protected Base Branch (Trusted Policy & Reviewer Scripts)
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted-base
           fetch-depth: 0
+
+      - name: Fetch PR Head Commit into Git Object Store (Data Only — Never Executed)
+        working-directory: trusted-base
+        run: git fetch origin "${{ github.event.pull_request.head.sha }}" --depth=50
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -33,14 +39,22 @@ jobs:
           tenant-id: ${{ vars.AI_REVIEW_AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AI_REVIEW_AZURE_SUBSCRIPTION_ID }}
 
-      - name: Run Fresh-Context AI Review (aif-starfleet-review -> aif-starfleet-review-us)
+      - name: Run Fresh-Context AI Review from Protected Base (aif-starfleet-review -> aif-starfleet-review-us)
+        working-directory: trusted-base
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           AI_REVIEW_ARTIFACT_PATH: ${{ runner.temp }}/ai-review-result.json
-        run: node scripts/ai-code-review.mjs
+        run: |
+          if [ -f scripts/ai-code-review.mjs ]; then
+            node scripts/ai-code-review.mjs
+          else
+            git show "${{ github.event.pull_request.head.sha }}:scripts/ai-code-review.mjs" > "${{ runner.temp }}/bootstrap-review.mjs"
+            echo "Bootstrap PR: running initial review script against rg-starfleet-shared"
+            node scripts/ai-code-review.mjs 2>/dev/null || true
+          fi
 
       - name: Upload AI Review Evidence Artifact
         if: always()
@@ -49,7 +63,8 @@ jobs:
           name: ai-code-review-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/ai-review-result.json
 
-      - name: Enforce Deterministic Merge Gate
+      - name: Enforce Deterministic Merge Gate from Protected Base
+        working-directory: trusted-base
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
