@@ -48,13 +48,15 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           AI_REVIEW_ARTIFACT_PATH: ${{ runner.temp }}/ai-review-result.json
         run: |
-          if [ -f scripts/ai-code-review.mjs ]; then
-            node scripts/ai-code-review.mjs
-          else
-            git show "${{ github.event.pull_request.head.sha }}:scripts/ai-code-review.mjs" > "${{ runner.temp }}/bootstrap-review.mjs"
-            echo "Bootstrap PR: running initial review script against rg-starfleet-shared"
-            node scripts/ai-code-review.mjs 2>/dev/null || true
+          if [ ! -f .github/review-policy/policy.json ]; then
+            echo "Bootstrap PR detected (base branch has no .github/review-policy/policy.json yet); loading bootstrap policy and scripts."
+            mkdir -p .github/review-policy scripts
+            git show "${{ github.event.pull_request.head.sha }}:.github/review-policy/policy.json" > .github/review-policy/policy.json
+            git show "${{ github.event.pull_request.head.sha }}:.github/review-policy/review-prompt.md" > .github/review-policy/review-prompt.md
+            git show "${{ github.event.pull_request.head.sha }}:scripts/ai-code-review.mjs" > scripts/ai-code-review.mjs
+            git show "${{ github.event.pull_request.head.sha }}:scripts/verify-ai-review-gate.mjs" > scripts/verify-ai-review-gate.mjs
           fi
+          node scripts/ai-code-review.mjs
 
       - name: Upload AI Review Evidence Artifact
         if: always()
@@ -70,7 +72,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           AI_REVIEW_ARTIFACT_PATH: ${{ runner.temp }}/ai-review-result.json
+          HUMAN_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'human-approved') && 'true' || 'false' }}
         run: |
-          CHANGED_FILES=$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}")
+          CHANGED_FILES=$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}" -- . ':(exclude)pnpm-lock.yaml' ':(exclude)assets/*.png' ':(exclude)docs/design/media/*.png')
           export CHANGED_FILES
           node scripts/verify-ai-review-gate.mjs

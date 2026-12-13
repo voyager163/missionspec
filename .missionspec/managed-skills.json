@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "packageVersion": "0.1.0",
+  "files": [
+    {
+      "path": ".agents/skills/missionspec-archive/SKILL.md",
+      "sha256": "374983c75edc2802a62556390707bb166a39ee9ee9efc0983149f1cca2c37f8c"
+    },
+    {
+      "path": ".agents/skills/missionspec-discovery/SKILL.md",
+      "sha256": "9526f2dc7169d96580bfda0780da59d2a24a5d8ff52e2b96ed1de5b84a797827"
+    },
+    {
+      "path": ".agents/skills/missionspec-draft/SKILL.md",
+      "sha256": "d829b6c01a4c84c704c7a13fe34ee77203af4dffd9dc2e6cd1d16b631aa339f6"
+    },
+    {
+      "path": ".agents/skills/missionspec-implement/SKILL.md",
+      "sha256": "b68407460e3b2df910d1c9b0ed1623e93c37affe06f9c583fd0c2317407ba8de"
+    },
+    {
+      "path": ".agents/skills/missionspec-pause-resume/SKILL.md",
+      "sha256": "f10b5f2f0f8f0cd9a8d9a1c8cfb457534b4a0e44bd3af20b0ffd51b06dc04012"
+    },
+    {
+      "path": ".agents/skills/missionspec-review/SKILL.md",
+      "sha256": "dce307beee6daf0122204f813c67dc80995157c749a7bac93e0290ec8747bd3b"
+    },
+    {
+      "path": ".agents/skills/missionspec-task-breakdown/SKILL.md",
+      "sha256": "13736d02a9e96faed4720ccb7a881107dbc4c9375fdad4ca5a1a9cac8af277d9"
+    },
+    {
+      "path": ".agents/skills/missionspec/SKILL.md",
+      "sha256": "522dd821e24cc692be1d24b5313616d90a707765c55de91a8b820b3e643cf8f9"
+    },
+    {
+      "path": ".claude/skills/missionspec-archive/SKILL.md",
+      "sha256": "374983c75edc2802a62556390707bb166a39ee9ee9efc0983149f1cca2c37f8c"
+    },
+    {
+      "path": ".claude/skills/missionspec-discovery/SKILL.md",
+      "sha256": "9526f2dc7169d96580bfda0780da59d2a24a5d8ff52e2b96ed1de5b84a797827"
+    },
+    {
+      "path": ".claude/skills/missionspec-draft/SKILL.md",
+      "sha256": "d829b6c01a4c84c704c7a13fe34ee77203af4dffd9dc2e6cd1d16b631aa339f6"
+    },
+    {
+      "path": ".claude/skills/missionspec-implement/SKILL.md",
+      "sha256": "b68407460e3b2df910d1c9b0ed1623e93c37affe06f9c583fd0c2317407ba8de"
+    },
+    {
+      "path": ".claude/skills/missionspec-pause-resume/SKILL.md",
+      "sha256": "f10b5f2f0f8f0cd9a8d9a1c8cfb457534b4a0e44bd3af20b0ffd51b06dc04012"
+    },
+    {
+      "path": ".claude/skills/missionspec-review/SKILL.md",
+      "sha256": "dce307beee6daf0122204f813c67dc80995157c749a7bac93e0290ec8747bd3b"
+    },
+    {
+      "path": ".claude/skills/missionspec-task-breakdown/SKILL.md",
+      "sha256": "13736d02a9e96faed4720ccb7a881107dbc4c9375fdad4ca5a1a9cac8af277d9"
+    },
+    {
+      "path": ".claude/skills/missionspec/SKILL.md",
+      "sha256": "522dd821e24cc692be1d24b5313616d90a707765c55de91a8b820b3e643cf8f9"
+    },
+    {
+      "path": ".github/skills/missionspec-archive/SKILL.md",
+      "sha256": "374983c75edc2802a62556390707bb166a39ee9ee9efc0983149f1cca2c37f8c"
+    },
+    {
+      "path": ".github/skills/missionspec-discovery/SKILL.md",
+      "sha256": "9526f2dc7169d96580bfda0780da59d2a24a5d8ff52e2b96ed1de5b84a797827"
+    },
+    {
+      "path": ".github/skills/missionspec-draft/SKILL.md",
+      "sha256": "d829b6c01a4c84c704c7a13fe34ee77203af4dffd9dc2e6cd1d16b631aa339f6"
+    },
+    {
+      "path": ".github/skills/missionspec-implement/SKILL.md",
+      "sha256": "b68407460e3b2df910d1c9b0ed1623e93c37affe06f9c583fd0c2317407ba8de"
+    },
+    {
+      "path": ".github/skills/missionspec-pause-resume/SKILL.md",
+      "sha256": "f10b5f2f0f8f0cd9a8d9a1c8cfb457534b4a0e44bd3af20b0ffd51b06dc04012"
+    },
+    {
+      "path": ".github/skills/missionspec-review/SKILL.md",
+      "sha256": "dce307beee6daf0122204f813c67dc80995157c749a7bac93e0290ec8747bd3b"
+    },
+    {
+      "path": ".github/skills/missionspec-task-breakdown/SKILL.md",
+      "sha256": "13736d02a9e96faed4720ccb7a881107dbc4c9375fdad4ca5a1a9cac8af277d9"
+    },
+    {
+      "path": ".github/skills/missionspec/SKILL.md",
+      "sha256": "522dd821e24cc692be1d24b5313616d90a707765c55de91a8b820b3e643cf8f9"
+    },
+    {
+      "path": "MISSIONSPEC.md",
+      "sha256": "1004e28c5395cbc1cbfb3bc53015820cffff735a8456e3ca242beece959a5f1b"
+    }
+  ]
+}
