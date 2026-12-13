@@ -6,11 +6,7 @@ import type { Command } from 'commander';
 import type { CliContext } from '../dispatcher.js';
 import { MissionSpecError } from '../errors.js';
 import { computeChangeDigests } from '../../core/digest.js';
-import {
-  listTransactionJournals,
-  retireTransactionJournal,
-  writeTransactionJournal,
-} from '../../core/journal.js';
+import { listTransactionJournals } from '../../core/journal.js';
 import { parseStrictJson } from '../../core/json-strict.js';
 import { withOrderedLocks } from '../../core/locks.js';
 import { validateChangeDirectory } from '../../core/planner.js';
@@ -25,10 +21,8 @@ import { resolveWorkspace } from '../../core/root-resolver.js';
 import { validateParsedRecord } from '../../core/schemas.js';
 import type {
   ChangeRecord,
-  JournalFileEntry,
   RequirementsFile,
   TasksFile,
-  TransactionJournalRecord,
   ValidationFinding,
 } from '../../core/types.js';
 
@@ -383,29 +377,59 @@ export async function executeChangeWrite(
         stageCandidate('tasks.json', `${JSON.stringify(options.payload.tasks, null, 2)}\n`);
       }
 
+      const planWritesDir = path.join(ws.missionSpecGitDir, 'plan-writes');
+      fs.mkdirSync(planWritesDir, { recursive: true });
+      const planWriteJournalPath = path.join(planWritesDir, `${changeId}.json`);
+
+      // If an interrupted plan-write journal exists from a prior crash, restore its backups before proceeding
+      if (fs.existsSync(planWriteJournalPath)) {
+        try {
+          const prev = parseStrictJson<{
+            entries?: Array<{
+              path: string;
+              absPath: string;
+              priorHash: string | null;
+              backupPath: string | null;
+            }>;
+            stagingDir?: string;
+          }>(fs.readFileSync(planWriteJournalPath, 'utf8'), planWriteJournalPath);
+          for (const e of prev.entries ?? []) {
+            const targetAbs = ws.resolveSafeRelativePath(e.path, relDir);
+            if (e.priorHash === null) {
+              if (fs.existsSync(targetAbs)) fs.unlinkSync(targetAbs);
+            } else if (e.backupPath && fs.existsSync(e.backupPath)) {
+              const bContent = fs.readFileSync(e.backupPath, 'utf8');
+              if (sha256Hex(Buffer.from(bContent, 'utf8')) === e.priorHash) {
+                writeTextAtomicSync(targetAbs, bContent);
+              }
+            }
+          }
+          if (prev.stagingDir && fs.existsSync(prev.stagingDir)) {
+            fs.rmSync(prev.stagingDir, { recursive: true, force: true });
+          }
+          fs.unlinkSync(planWriteJournalPath);
+        } catch {
+          throw new MissionSpecError(
+            'RECOVERY_REQUIRED',
+            `Interrupted plan-write journal at "${planWriteJournalPath}" could not be automatically rolled back.`,
+            { path: planWriteJournalPath, relatedIds: [changeId] },
+          );
+        }
+      }
+
       if (plannedWrites.length > 0) {
-        const entries: JournalFileEntry[] = plannedWrites.map((w) => ({
+        const entries = plannedWrites.map((w) => ({
           path: w.relPath,
+          absPath: w.absPath,
           priorHash: w.priorHash,
           nextHash: w.nextHash,
           stagingPath: w.stagingPath,
           backupPath: w.backupPath,
         }));
-        const journal: TransactionJournalRecord = {
-          schemaVersion: 1,
-          transactionFormatVersion: 1,
-          transactionId: txId,
-          operation: 'reconcile',
-          changeId,
-          revision: beforeDigests.revision ?? '0'.repeat(64),
-          phase: 'prepared',
-          sourceWorktreeId: ws.sourceWorktreeId,
-          sourceCheckout: ws.sourceCheckout,
-          expectedOwner: null,
-          expectedGeneration: 0,
-          entries,
-        };
-        writeTransactionJournal(ws.missionSpecGitDir, ws.missionSpecRoot, journal);
+        writeTextAtomicSync(
+          planWriteJournalPath,
+          `${JSON.stringify({ schemaVersion: 1, transactionId: txId, changeId, stagingDir, entries }, null, 2)}\n`,
+        );
       }
 
       try {
@@ -427,8 +451,6 @@ export async function executeChangeWrite(
           }
         }
       } catch (err) {
-        // Attempt verified rollback from staged backups before retiring journal;
-        // if rollback cannot restore exact prior state, leave journal pending for recovery!
         let rollbackVerified = true;
         for (const w of plannedWrites) {
           try {
@@ -450,14 +472,14 @@ export async function executeChangeWrite(
           }
         }
         if (rollbackVerified && plannedWrites.length > 0) {
-          retireTransactionJournal(ws.missionSpecGitDir, ws.missionSpecRoot, txId);
+          if (fs.existsSync(planWriteJournalPath)) fs.unlinkSync(planWriteJournalPath);
           fs.rmSync(stagingDir, { recursive: true, force: true });
         }
         throw err;
       }
 
-      if (plannedWrites.length > 0) {
-        retireTransactionJournal(ws.missionSpecGitDir, ws.missionSpecRoot, txId);
+      if (plannedWrites.length > 0 && fs.existsSync(planWriteJournalPath)) {
+        fs.unlinkSync(planWriteJournalPath);
       }
       fs.rmSync(stagingDir, { recursive: true, force: true });
 
