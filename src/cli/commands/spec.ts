@@ -1,5 +1,4 @@
 import * as fs from 'node:fs';
-import * as path from 'node:path';
 import type { Command } from 'commander';
 import type { CliContext } from '../dispatcher.js';
 import { MissionSpecError } from '../errors.js';
@@ -40,9 +39,16 @@ export async function loadCanonicalSpecsSnapshot(cwd: string): Promise<LoadedCan
     );
   }
 
-  const specsDir = path.join(ws.missionSpecRoot, 'specs');
+  const specsDir = ws.resolveSafeRelativePath('.missionspec/specs', '.missionspec');
   if (!fs.existsSync(specsDir)) {
     return [];
+  }
+  if (fs.lstatSync(specsDir).isSymbolicLink()) {
+    throw new MissionSpecError(
+      'INVALID_PATH',
+      'Canonical specifications directory ".missionspec/specs" must not be a symbolic link.',
+      { path: '.missionspec/specs' },
+    );
   }
 
   const files = fs
@@ -97,6 +103,22 @@ export async function loadCanonicalSpecsSnapshot(cwd: string): Promise<LoadedCan
       relPath,
       spec,
     });
+  }
+
+  // Re-verify no Archive transaction started or remained pending during the snapshot scan (F-021)
+  const txObsAfter = await observePendingTransactions(ws.missionSpecGitDir);
+  if (
+    (txObsAfter.kind === 'live' || txObsAfter.kind === 'interrupted') &&
+    txObsAfter.journal.operation === 'archive'
+  ) {
+    throw new MissionSpecError(
+      'RECOVERY_REQUIRED',
+      `Cannot read canonical specs while Archive transaction "${txObsAfter.journal.transactionId}" for change "${txObsAfter.journal.changeId}" is pending recovery.`,
+      {
+        path: `.missionspec/specs`,
+        relatedIds: [txObsAfter.journal.changeId, txObsAfter.journal.transactionId],
+      },
+    );
   }
 
   loaded.sort((a, b) => (a.capability < b.capability ? -1 : a.capability > b.capability ? 1 : 0));

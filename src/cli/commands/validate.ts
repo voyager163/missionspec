@@ -1,5 +1,4 @@
 import * as fs from 'node:fs';
-import * as path from 'node:path';
 import type { Command } from 'commander';
 import type { CliContext } from '../dispatcher.js';
 import { MissionSpecError } from '../errors.js';
@@ -38,7 +37,14 @@ export async function executeValidate(
   const canonical = loadCanonicalSpecsMap(ws.missionSpecRoot);
   const findings: ValidationFinding[] = [...canonical.findings];
 
-  const changesDir = path.join(ws.missionSpecRoot, 'changes');
+  const changesDir = ws.resolveSafeRelativePath('.missionspec/changes', '.missionspec');
+  if (fs.existsSync(changesDir) && fs.lstatSync(changesDir).isSymbolicLink()) {
+    throw new MissionSpecError(
+      'INVALID_PATH',
+      'Changes directory ".missionspec/changes" must not be a symbolic link.',
+      { path: '.missionspec/changes' },
+    );
+  }
   const allChangeIds = fs.existsSync(changesDir)
     ? fs
         .readdirSync(changesDir, { withFileTypes: true })

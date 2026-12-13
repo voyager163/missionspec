@@ -283,7 +283,18 @@ function writeBothWriterRecords(ws: ResolvedWorkspace, writer: WriterRecord): vo
   const gitWriterPath = path.join(ws.missionSpecGitDir, 'writer.json');
   writeJsonAtomicSync('writer', gitWriterPath, writer);
   if (fs.existsSync(ws.missionSpecRoot)) {
-    const runtimeWriterPath = path.join(ws.missionSpecRoot, '.runtime', 'writer.json');
+    const runtimeDir = ws.resolveSafeRelativePath('.missionspec/.runtime', '.missionspec');
+    if (fs.existsSync(runtimeDir) && fs.lstatSync(runtimeDir).isSymbolicLink()) {
+      throw new MissionSpecError(
+        'INVALID_PATH',
+        'Runtime directory ".missionspec/.runtime" must not be a symbolic link.',
+        { path: '.missionspec/.runtime' },
+      );
+    }
+    const runtimeWriterPath = ws.resolveSafeRelativePath(
+      '.missionspec/.runtime/writer.json',
+      '.missionspec/.runtime',
+    );
     writeJsonAtomicSync('writer', runtimeWriterPath, writer);
   }
 }
@@ -534,19 +545,19 @@ export async function executeArchive(
       );
     }
 
-    // A11 / A19: If archiving change owns the writer on apply, verify session/generation and clean shutdown
+    // A11 / A19: If archiving change owns the writer on apply, require BOTH session and generation and clean shutdown (F-006, F-007)
     if (!dryRun && writer.owner && writer.owner.changeId === changeId) {
-      if (options.sessionId && options.sessionId.trim() !== writer.owner.sessionId) {
+      if (!options.sessionId || options.sessionId.trim() !== writer.owner.sessionId) {
         throw new MissionSpecError(
           'WRITER_STALE',
-          `Provided --session (${options.sessionId}) does not match active writer owner session (${writer.owner.sessionId}).`,
+          `Provided --session (${options.sessionId ?? 'missing'}) does not match active writer owner session (${writer.owner.sessionId}).`,
           { relatedIds: [changeId] },
         );
       }
-      if (options.generation !== undefined && options.generation !== writer.generation) {
+      if (options.generation === undefined || options.generation !== writer.generation) {
         throw new MissionSpecError(
           'WRITER_STALE',
-          `Provided --generation (${options.generation}) does not match active writer generation (${writer.generation}).`,
+          `Provided --generation (${options.generation ?? 'missing'}) does not match active writer generation (${writer.generation}).`,
           { relatedIds: [changeId] },
         );
       }
@@ -571,6 +582,11 @@ export async function executeArchive(
           }
         } catch (err) {
           if (err instanceof MissionSpecError) throw err;
+          throw new MissionSpecError(
+            'WRITER_SHUTDOWN_UNCONFIRMED',
+            `Unable to verify adapter shutdown state at "${adapterStatePath}": ${(err as Error).message}`,
+            { path: adapterStatePath, relatedIds: [changeId] },
+          );
         }
       }
     }
@@ -1116,6 +1132,20 @@ export async function executeArchiveRecover(
       { kind: 'transaction', targetId: journal.transactionId },
     ],
     async () => {
+      // Reload authoritative journal under reacquired locks to prevent stale pre-prompt replay (F-002)
+      const freshJournals = listTransactionJournals(ws.missionSpecGitDir).filter(
+        (j) => j.operation === 'archive' && j.transactionId === journal.transactionId,
+      );
+      if (freshJournals.length === 0 && action === 'rollback') {
+        throw new MissionSpecError(
+          'RECOVERY_REQUIRED',
+          `Archive transaction "${journal.transactionId}" was already completed or retired while waiting for confirmation.`,
+          { relatedIds: [changeId, journal.transactionId] },
+        );
+      }
+      if (freshJournals[0]) {
+        Object.assign(journal, freshJournals[0]);
+      }
       await validateJournalAndEnvironment();
 
       return await withGitCheckoutExclusionGuard(
@@ -1149,6 +1179,13 @@ export async function executeArchiveRecover(
                   );
                 }
                 const backupContent = fs.readFileSync(entry.backupPath, 'utf8');
+                if (sha256Hex(Buffer.from(backupContent, 'utf8')) !== entry.priorHash) {
+                  throw new MissionSpecError(
+                    'RECOVERY_REQUIRED',
+                    `Backup file hash mismatch for rollback of "${entry.path}".`,
+                    { path: entry.path, relatedIds: [changeId] },
+                  );
+                }
                 writeTextAtomicSync(absPath, backupContent);
               }
             }
@@ -1171,16 +1208,37 @@ export async function executeArchiveRecover(
           }
 
           // action === 'finish'
-          const activeChangeDir = path.join(ws.missionSpecRoot, 'changes', changeId);
-          const archivedChangeDir = path.join(ws.missionSpecRoot, 'archive', changeId);
+          const activeChangeDir = ws.resolveSafeRelativePath(
+            `.missionspec/changes/${changeId}`,
+            '.missionspec/changes',
+          );
+          const archivedChangeDir = ws.resolveSafeRelativePath(
+            `.missionspec/archive/${changeId}`,
+            '.missionspec/archive',
+          );
 
-          // 1. Ensure canonical spec files are written to nextHash
+          if (fs.existsSync(activeChangeDir) && fs.existsSync(archivedChangeDir)) {
+            throw new MissionSpecError(
+              'RECOVERY_REQUIRED',
+              `Both active (.missionspec/changes/${changeId}) and archived (.missionspec/archive/${changeId}) directories exist simultaneously.`,
+              { relatedIds: [changeId] },
+            );
+          }
+
+          // 1. Ensure canonical spec files are written to nextHash (verifying staging hash per F-004)
           for (const entry of journal.entries) {
             const absPath = ws.resolveSafeRelativePath(entry.path, '.missionspec/specs');
             const currentHash = fs.existsSync(absPath) ? sha256File(absPath) : null;
             if (currentHash !== entry.nextHash) {
               if (entry.stagingPath && fs.existsSync(entry.stagingPath)) {
                 const stagedContent = fs.readFileSync(entry.stagingPath, 'utf8');
+                if (sha256Hex(Buffer.from(stagedContent, 'utf8')) !== entry.nextHash) {
+                  throw new MissionSpecError(
+                    'RECOVERY_REQUIRED',
+                    `Staged canonical spec hash mismatch for "${entry.path}".`,
+                    { path: entry.path, relatedIds: [changeId] },
+                  );
+                }
                 writeTextAtomicSync(absPath, stagedContent);
               } else {
                 // Recompute from retained requirements.json

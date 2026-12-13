@@ -64,6 +64,21 @@ jobs:
             echo "human_approval_actor=" >> "$GITHUB_OUTPUT"
           fi
 
+          DISMISSALS_JSON=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" --jq '
+            [
+              .[] | select(
+                (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") and
+                (.body | contains("/missionspec-dismiss "))
+              ) | {
+                actor: .user.login,
+                lines: (.body | split("\n") | map(select(startswith("/missionspec-dismiss "))))
+              } | .actor as $actor | .lines[] | capture("^/missionspec-dismiss\\s+(?<id>\\S+)\\s+(?<sha>[0-9a-fA-F]{40})\\s+(?<reason>.+)$") |
+              select((.sha | ascii_downcase) == (env.HEAD_SHA | ascii_downcase)) |
+              { key: .id, value: { headSha: .sha, actor: $actor, reason: .reason } }
+            ] | from_entries
+          ')
+          echo "human_dismissals_json=$DISMISSALS_JSON" >> "$GITHUB_OUTPUT"
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
@@ -102,6 +117,7 @@ jobs:
           AI_REVIEW_ARTIFACT_PATH: ${{ runner.temp }}/ai-review-result.json
           HUMAN_APPROVAL_SHA: ${{ steps.preflight.outputs.human_approval_sha }}
           HUMAN_APPROVAL_ACTOR: ${{ steps.preflight.outputs.human_approval_actor }}
+          HUMAN_DISMISSALS_JSON: ${{ steps.preflight.outputs.human_dismissals_json }}
         run: |
           CHANGED_FILES=$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}")
           export CHANGED_FILES

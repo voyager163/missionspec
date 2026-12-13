@@ -22,6 +22,7 @@ import {
   writeTextAtomicSync,
 } from '../../core/record-store.js';
 import { resolveWorkspace } from '../../core/root-resolver.js';
+import { validateParsedRecord } from '../../core/schemas.js';
 import type {
   ChangeRecord,
   JournalFileEntry,
@@ -236,12 +237,29 @@ export async function executeChangeWrite(
   return await withOrderedLocks(
     ws.missionSpecGitDir,
     [
+      { kind: 'archive' },
       { kind: 'writer' },
       { kind: 'change', targetId: changeId },
       { kind: 'transaction', targetId: txId },
     ],
     async () => {
       assertWriteCompatibility(ws);
+
+      const pendingJournals = listTransactionJournals(ws.missionSpecGitDir);
+      if (pendingJournals.length > 0) {
+        throw new MissionSpecError(
+          'RECOVERY_REQUIRED',
+          `Pending transaction "${pendingJournals[0]!.transactionId}" must be recovered before editing change "${changeId}".`,
+          { relatedIds: [changeId, pendingJournals[0]!.transactionId] },
+        );
+      }
+
+      if (!ws.sourceWorktreeId) {
+        throw new MissionSpecError(
+          'RECOVERY_REQUIRED',
+          'Missing worktree identity in Git administrative directory.',
+        );
+      }
 
       const relDir = `.missionspec/changes/${changeId}`;
       const absChangeDir = ws.resolveSafeRelativePath(relDir, '.missionspec/changes');
@@ -253,6 +271,23 @@ export async function executeChangeWrite(
         );
       }
       assertNotSymlink(absChangeDir, relDir);
+
+      // Verify none of the existing plan manifest files are symlinks before hashing
+      for (const manifestFile of [
+        'change.json',
+        'design.md',
+        'proposal.md',
+        'requirements.json',
+        'tasks.json',
+        'discovery.md',
+      ]) {
+        const mRel = `${relDir}/${manifestFile}`;
+        const mAbs = path.join(absChangeDir, manifestFile);
+        assertNotSymlink(mAbs, mRel);
+        if (fs.existsSync(mAbs)) {
+          ws.resolveSafeRelativePath(mRel, relDir);
+        }
+      }
 
       const beforeDigests = computeChangeDigests(absChangeDir);
       if (options.expectedRevision) {
@@ -266,90 +301,95 @@ export async function executeChangeWrite(
         }
       }
 
+      // Pre-validate JSON payloads before staging or writing anything
+      if (options.payload.requirements !== undefined) {
+        validateParsedRecord(
+          'requirements',
+          structuredClone(options.payload.requirements),
+          `${relDir}/requirements.json`,
+        );
+      }
+      if (options.payload.tasks !== undefined) {
+        validateParsedRecord(
+          'tasks',
+          structuredClone(options.payload.tasks),
+          `${relDir}/tasks.json`,
+        );
+      }
+
+      const stagingDir = path.join(ws.missionSpecGitDir, 'staging', txId);
+      fs.mkdirSync(stagingDir, { recursive: true });
+
       const plannedWrites: Array<{
         relPath: string;
         absPath: string;
         priorHash: string | null;
         nextHash: string | null;
-        apply: () => void;
+        stagingPath: string | null;
+        backupPath: string | null;
+        content: string | null;
       }> = [];
 
-      const queueTextWrite = (fileName: string, content: string | null | undefined) => {
+      const stageCandidate = (fileName: string, content: string | null | undefined) => {
         if (content === undefined) return;
         const relPath = `${relDir}/${fileName}`;
         const absPath = ws.resolveSafeRelativePath(relPath, relDir);
         assertNotSymlink(absPath, relPath);
-        const priorHash = fs.existsSync(absPath) ? sha256File(absPath) : null;
+        const exists = fs.existsSync(absPath);
+        const priorHash = exists ? sha256File(absPath) : null;
+        const backupPath = exists ? path.join(stagingDir, `backup-${fileName}`) : null;
+        if (exists && backupPath) {
+          fs.copyFileSync(absPath, backupPath);
+        }
+
         if (content === null) {
           plannedWrites.push({
             relPath,
             absPath,
             priorHash,
             nextHash: null,
-            apply: () => {
-              if (fs.existsSync(absPath)) fs.unlinkSync(absPath);
-            },
+            stagingPath: null,
+            backupPath,
+            content: null,
           });
         } else {
           const normalized = content.replace(/\r\n/g, '\n');
           const nextHash = sha256Hex(Buffer.from(normalized, 'utf8'));
+          const stagingPath = path.join(stagingDir, `next-${fileName}`);
+          writeTextAtomicSync(stagingPath, normalized);
           plannedWrites.push({
             relPath,
             absPath,
             priorHash,
             nextHash,
-            apply: () => {
-              writeTextAtomicSync(absPath, normalized);
-            },
+            stagingPath,
+            backupPath,
+            content: normalized,
           });
         }
       };
 
-      queueTextWrite('proposal.md', options.payload.proposal);
-      queueTextWrite('design.md', options.payload.design);
-      queueTextWrite('discovery.md', options.payload.discovery);
+      stageCandidate('proposal.md', options.payload.proposal);
+      stageCandidate('design.md', options.payload.design);
+      stageCandidate('discovery.md', options.payload.discovery);
 
       if (options.payload.requirements !== undefined) {
-        const relPath = `${relDir}/requirements.json`;
-        const absPath = ws.resolveSafeRelativePath(relPath, relDir);
-        assertNotSymlink(absPath, relPath);
-        const priorHash = fs.existsSync(absPath) ? sha256File(absPath) : null;
-        const serialized = `${JSON.stringify(options.payload.requirements, null, 2)}\n`;
-        const nextHash = sha256Hex(Buffer.from(serialized, 'utf8'));
-        plannedWrites.push({
-          relPath,
-          absPath,
-          priorHash,
-          nextHash,
-          apply: () => {
-            writeJsonAtomicSync('requirements', absPath, options.payload.requirements);
-          },
-        });
+        stageCandidate(
+          'requirements.json',
+          `${JSON.stringify(options.payload.requirements, null, 2)}\n`,
+        );
       }
-
       if (options.payload.tasks !== undefined) {
-        const relPath = `${relDir}/tasks.json`;
-        const absPath = ws.resolveSafeRelativePath(relPath, relDir);
-        assertNotSymlink(absPath, relPath);
-        const priorHash = fs.existsSync(absPath) ? sha256File(absPath) : null;
-        const serialized = `${JSON.stringify(options.payload.tasks, null, 2)}\n`;
-        const nextHash = sha256Hex(Buffer.from(serialized, 'utf8'));
-        plannedWrites.push({
-          relPath,
-          absPath,
-          priorHash,
-          nextHash,
-          apply: () => {
-            writeJsonAtomicSync('tasks', absPath, options.payload.tasks);
-          },
-        });
+        stageCandidate('tasks.json', `${JSON.stringify(options.payload.tasks, null, 2)}\n`);
       }
 
-      if (plannedWrites.length > 0 && ws.sourceWorktreeId) {
+      if (plannedWrites.length > 0) {
         const entries: JournalFileEntry[] = plannedWrites.map((w) => ({
           path: w.relPath,
           priorHash: w.priorHash,
           nextHash: w.nextHash,
+          stagingPath: w.stagingPath,
+          backupPath: w.backupPath,
         }));
         const journal: TransactionJournalRecord = {
           schemaVersion: 1,
@@ -370,13 +410,56 @@ export async function executeChangeWrite(
 
       try {
         for (const w of plannedWrites) {
-          w.apply();
+          assertNotSymlink(w.absPath, w.relPath);
+          if (w.content === null) {
+            if (fs.existsSync(w.absPath)) {
+              fs.unlinkSync(w.absPath);
+            }
+          } else {
+            const writtenHash = writeTextAtomicSync(w.absPath, w.content);
+            if (writtenHash !== w.nextHash || sha256File(w.absPath) !== w.nextHash) {
+              throw new MissionSpecError(
+                'OPERATION_FAILED',
+                `Post-write hash verification failed for "${w.relPath}".`,
+                { path: w.relPath },
+              );
+            }
+          }
         }
-      } finally {
-        if (plannedWrites.length > 0 && ws.sourceWorktreeId) {
+      } catch (err) {
+        // Attempt verified rollback from staged backups before retiring journal;
+        // if rollback cannot restore exact prior state, leave journal pending for recovery!
+        let rollbackVerified = true;
+        for (const w of plannedWrites) {
+          try {
+            if (w.priorHash === null) {
+              if (fs.existsSync(w.absPath)) {
+                fs.unlinkSync(w.absPath);
+              }
+            } else if (w.backupPath && fs.existsSync(w.backupPath)) {
+              const backupBytes = fs.readFileSync(w.backupPath, 'utf8');
+              writeTextAtomicSync(w.absPath, backupBytes);
+              if (sha256File(w.absPath) !== w.priorHash) {
+                rollbackVerified = false;
+              }
+            } else {
+              rollbackVerified = false;
+            }
+          } catch {
+            rollbackVerified = false;
+          }
+        }
+        if (rollbackVerified && plannedWrites.length > 0) {
           retireTransactionJournal(ws.missionSpecGitDir, ws.missionSpecRoot, txId);
+          fs.rmSync(stagingDir, { recursive: true, force: true });
         }
+        throw err;
       }
+
+      if (plannedWrites.length > 0) {
+        retireTransactionJournal(ws.missionSpecGitDir, ws.missionSpecRoot, txId);
+      }
+      fs.rmSync(stagingDir, { recursive: true, force: true });
 
       const val = validateChangeDirectory(ws.missionSpecRoot, changeId);
       return {

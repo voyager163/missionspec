@@ -27,6 +27,18 @@ export function canonicalizeJsonRfc8785(value: unknown): string {
     let out = '"';
     for (let i = 0; i < value.length; i++) {
       const code = value.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+        if (next < 0xdc00 || next > 0xdfff) {
+          throw new TypeError('RFC 8785 rejects unpaired high UTF-16 surrogate in JSON string.');
+        }
+        out += value[i]! + value[i + 1]!;
+        i++;
+        continue;
+      }
+      if (code >= 0xdc00 && code <= 0xdfff) {
+        throw new TypeError('RFC 8785 rejects unpaired low UTF-16 surrogate in JSON string.');
+      }
       if (code === 0x08) {
         out += '\\b';
       } else if (code === 0x09) {
@@ -123,6 +135,16 @@ export function computeChangeDigests(changeDirAbs: string): PlanDigestResult {
 
   for (const spec of PLAN_HASHED_FILES) {
     const fileAbs = path.join(changeDirAbs, spec.path);
+    if (fs.existsSync(fileAbs) && fs.lstatSync(fileAbs).isSymbolicLink()) {
+      isCompleteAndValid = false;
+      manifest.push({
+        path: spec.path,
+        state: 'absent',
+        mode: 'none',
+        sha256: null,
+      });
+      continue;
+    }
     if (!fs.existsSync(fileAbs)) {
       manifest.push({
         path: spec.path,
