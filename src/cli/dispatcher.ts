@@ -3,6 +3,8 @@ import { registerChangeCommand } from './commands/change.js';
 import { registerInitCommand } from './commands/init.js';
 import { registerSkillsCommand } from './commands/skills.js';
 import { registerSpecCommand } from './commands/spec.js';
+import { registerStatusCommand } from './commands/status.js';
+import { registerValidateCommand } from './commands/validate.js';
 import {
   type CliOutputStreams,
   createErrorEnvelope,
@@ -124,6 +126,8 @@ export async function runCli(
   registerSkillsCommand(program, getContext);
   registerChangeCommand(program, getContext);
   registerSpecCommand(program, getContext);
+  registerStatusCommand(program, getContext);
+  registerValidateCommand(program, getContext);
 
   if (options.registerCommands) {
     options.registerCommands(program, getContext);
