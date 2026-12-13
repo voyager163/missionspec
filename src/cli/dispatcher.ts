@@ -1,6 +1,8 @@
 import { Command, CommanderError } from 'commander';
+import { registerChangeCommand } from './commands/change.js';
 import { registerInitCommand } from './commands/init.js';
 import { registerSkillsCommand } from './commands/skills.js';
+import { registerSpecCommand } from './commands/spec.js';
 import {
   type CliOutputStreams,
   createErrorEnvelope,
@@ -120,6 +122,8 @@ export async function runCli(
 
   registerInitCommand(program, getContext);
   registerSkillsCommand(program, getContext);
+  registerChangeCommand(program, getContext);
+  registerSpecCommand(program, getContext);
 
   if (options.registerCommands) {
     options.registerCommands(program, getContext);

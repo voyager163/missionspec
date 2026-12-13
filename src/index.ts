@@ -17,6 +17,9 @@ export * from './hosts/copilot.js';
 export * from './hosts/installer.js';
 export * from './hosts/missionspec-map.js';
 export * from './hosts/types.js';
+export * from './cli/commands/change.js';
+export * from './cli/commands/spec.js';
+
 
 
 
