@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://missionspec.dev/schemas/v1/progress.schema.json",
+  "title": "MissionSpec Task Progress Record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "changeId", "revision", "tasks"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "changeId": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+    "revision": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "implementationStarted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "firstGrantId",
+        "sourceWorktreeId",
+        "firstRevision",
+        "firstGeneration",
+        "startedAt"
+      ],
+      "properties": {
+        "firstGrantId": { "type": "string", "format": "uuid" },
+        "sourceWorktreeId": { "type": "string", "format": "uuid" },
+        "firstRevision": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "firstGeneration": { "type": "integer", "minimum": 1 },
+        "startedAt": { "type": "string", "format": "date-time", "pattern": "Z$" }
+      }
+    },
+    "tasks": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^T-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["state", "updatedAt"],
+        "properties": {
+          "state": { "enum": ["pending", "in_progress", "done", "blocked"] },
+          "updatedAt": { "type": "string", "format": "date-time", "pattern": "Z$" },
+          "note": { "type": "string", "minLength": 1, "pattern": "\\S" }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "state": { "const": "blocked" } } },
+            "then": { "required": ["note"] }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://missionspec.dev/schemas/v1/discovery-checkpoint.schema.json",
+  "title": "MissionSpec Unnamed Discovery Topic Checkpoint",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "kind",
+    "topicId",
+    "checkpointId",
+    "title",
+    "updatedAt",
+    "question",
+    "findings",
+    "openQuestions",
+    "evidenceRefs",
+    "nextAction",
+    "receipts"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "kind": { "const": "discovery" },
+    "topicId": { "type": "string", "format": "uuid" },
+    "checkpointId": { "type": "string", "format": "uuid" },
+    "title": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "updatedAt": { "type": "string", "format": "date-time", "pattern": "Z$" },
+    "question": { "type": "string", "minLength": 1 },
+    "findings": { "type": "array", "items": { "type": "string" } },
+    "openQuestions": { "type": "array", "items": { "type": "string" } },
+    "evidenceRefs": { "type": "array", "items": { "type": "string" } },
+    "nextAction": { "type": "string", "minLength": 1 },
+    "observedRevision": { "type": ["string", "null"] },
+    "continuedByChangeId": { "type": ["string", "null"] },
+    "receipts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sourceCheckout", "payloadDigest", "topicId", "checkpointId", "updatedAt"],
+        "properties": {
+          "sourceCheckout": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "ref"],
+                "properties": {
+                  "kind": { "const": "branch" },
+                  "ref": { "type": "string", "pattern": "^refs/heads/.+" }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "oid"],
+                "properties": {
+                  "kind": { "const": "detached" },
+                  "oid": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+                }
+              }
+            ]
+          },
+          "payloadDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "topicId": { "type": "string", "format": "uuid" },
+          "checkpointId": { "type": "string", "format": "uuid" },
+          "updatedAt": { "type": "string", "format": "date-time", "pattern": "Z$" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://missionspec.dev/schemas/v1/approval.schema.json",
+  "title": "MissionSpec Plan Approval Record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "changeId", "revision", "approvedAt", "actorLabel"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "changeId": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+    "revision": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "approvedAt": { "type": "string", "format": "date-time", "pattern": "Z$" },
+    "actorLabel": { "type": "string", "minLength": 1 },
+    "reapprovalKind": { "const": "restored_revision" },
+    "transactionId": { "type": "string", "format": "uuid" },
+    "sourceCheckpointId": { "type": "string", "format": "uuid" },
+    "targetCheckpointId": { "type": "string", "format": "uuid" }
+  }
+}

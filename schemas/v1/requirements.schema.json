@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://missionspec.dev/schemas/v1/requirements.schema.json",
+  "title": "MissionSpec Plan Requirement Amendments",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "edits"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "edits": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["op", "capability", "requirementId", "requirement"],
+            "properties": {
+              "op": { "const": "add" },
+              "capability": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+              "requirementId": {
+                "type": "string",
+                "pattern": "^R-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              "requirement": { "$ref": "#/$defs/planRequirement" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["op", "capability", "requirementId", "expectedDigest", "requirement"],
+            "properties": {
+              "op": { "const": "replace" },
+              "capability": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+              "requirementId": {
+                "type": "string",
+                "pattern": "^R-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              "expectedDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "requirement": { "$ref": "#/$defs/planRequirement" },
+              "removedCriteria": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["criterionId", "reason"],
+                  "properties": {
+                    "criterionId": {
+                      "type": "string",
+                      "pattern": "^AC-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    "reason": { "type": "string", "minLength": 1, "pattern": "\\S" }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["op", "capability", "requirementId", "expectedDigest"],
+            "properties": {
+              "op": { "const": "retire" },
+              "capability": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+              "requirementId": {
+                "type": "string",
+                "pattern": "^R-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              "expectedDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "planRequirement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "statement", "criteria"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^R-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "title": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "statement": { "type": "string", "minLength": 1, "pattern": "\\S" },
+        "criteria": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "description", "evidenceMode"],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^AC-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              "description": { "type": "string", "minLength": 1, "pattern": "\\S" },
+              "evidenceMode": { "enum": ["runnable", "manual", "none"] },
+              "checkIds": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                }
+              },
+              "journeyRefs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["producerId", "journeyId"],
+                  "properties": {
+                    "producerId": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                    },
+                    "journeyId": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://missionspec.dev/schemas/v1/checkpoint.schema.json",
+  "title": "MissionSpec Implement Handoff Checkpoint",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "kind",
+    "checkpointId",
+    "changeId",
+    "revision",
+    "observedDraftDigest",
+    "requiresReapproval",
+    "sourceWorktreeId",
+    "sourceCheckout",
+    "writerGeneration",
+    "taskCursor",
+    "headSha",
+    "indexLayer",
+    "workingLayer",
+    "createdAt"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "kind": { "const": "implement" },
+    "checkpointId": { "type": "string", "format": "uuid" },
+    "parentCheckpointId": { "type": "string", "format": "uuid" },
+    "changeId": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+    "revision": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "observedDraftDigest": { "type": "string", "minLength": 1 },
+    "requiresReapproval": { "type": "boolean" },
+    "reason": { "enum": ["head_changed", "reapproved"] },
+    "sourceWorktreeId": { "type": "string", "format": "uuid" },
+    "sourceCheckout": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "ref"],
+          "properties": {
+            "kind": { "const": "branch" },
+            "ref": { "type": "string", "pattern": "^refs/heads/.+" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "oid"],
+          "properties": {
+            "kind": { "const": "detached" },
+            "oid": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+          }
+        }
+      ]
+    },
+    "writerGeneration": { "type": "integer", "minimum": 1 },
+    "taskCursor": { "type": ["string", "null"] },
+    "headSha": { "type": ["string", "null"] },
+    "previousHead": { "type": ["string", "null"] },
+    "indexLayer": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["present", "entries"],
+        "properties": {
+          "present": { "type": "boolean" },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["stage", "mode", "oid"],
+              "properties": {
+                "stage": { "type": "integer", "minimum": 0, "maximum": 3 },
+                "mode": { "type": "string", "minLength": 1 },
+                "oid": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "intentToAdd": { "type": "boolean" },
+          "unmerged": { "type": "boolean" }
+        }
+      }
+    },
+    "workingLayer": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind"],
+        "properties": {
+          "kind": { "enum": ["absent", "regular", "symlink"] },
+          "mode": { "type": "string" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    },
+    "nextAction": { "type": "string" },
+    "createdAt": { "type": "string", "format": "date-time", "pattern": "Z$" }
+  }
+}

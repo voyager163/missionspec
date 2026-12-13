@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://missionspec.dev/schemas/v1/pending-planning.schema.json",
+  "title": "MissionSpec Worktree-Local Pending Planning Request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "state",
+    "requestId",
+    "operation",
+    "targetId",
+    "sourceWorktreeId",
+    "sourceCheckout",
+    "expectedCheckpointId",
+    "nextAction",
+    "payloadDigest",
+    "rawRequest"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "state": { "enum": ["pending", "acknowledged", "dismissed"] },
+    "requestId": { "type": "string", "format": "uuid" },
+    "operation": {
+      "enum": ["discovery_create", "discovery_update", "draft", "review"]
+    },
+    "targetId": { "type": "string", "minLength": 1 },
+    "sourceWorktreeId": { "type": "string", "format": "uuid" },
+    "sourceCheckout": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "ref"],
+          "properties": {
+            "kind": { "const": "branch" },
+            "ref": { "type": "string", "pattern": "^refs/heads/.+" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "oid"],
+          "properties": {
+            "kind": { "const": "detached" },
+            "oid": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+          }
+        }
+      ]
+    },
+    "expectedCheckpointId": { "type": ["string", "null"] },
+    "draftDigest": { "type": ["string", "null"] },
+    "question": { "type": ["string", "null"] },
+    "nextAction": { "type": "string", "minLength": 1 },
+    "payloadDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "rawRequest": { "type": "object" },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checkpointId", "updatedAt"],
+      "properties": {
+        "topicId": { "type": "string", "format": "uuid" },
+        "checkpointId": { "type": "string", "format": "uuid" },
+        "updatedAt": { "type": "string", "format": "date-time", "pattern": "Z$" }
+      }
+    },
+    "observedWinnerCheckpointId": { "type": ["string", "null"] }
+  }
+}

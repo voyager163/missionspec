@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://missionspec.dev/schemas/v1/transaction-journal.schema.json",
+  "title": "MissionSpec Runtime Recovery Journal",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "transactionFormatVersion",
+    "transactionId",
+    "operation",
+    "changeId",
+    "revision",
+    "phase",
+    "sourceWorktreeId",
+    "sourceCheckout",
+    "expectedOwner",
+    "expectedGeneration",
+    "entries"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "transactionFormatVersion": { "const": 1 },
+    "transactionId": { "type": "string", "format": "uuid" },
+    "operation": {
+      "enum": ["archive", "claim", "pause", "reapproval", "reconcile"]
+    },
+    "claimKind": { "enum": ["first", "handoff", "takeover"] },
+    "pauseKind": { "enum": ["sender", "capture_release"] },
+    "reapprovalKind": { "const": "restored_revision" },
+    "changeId": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+    "fromRevision": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "revision": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "phase": { "type": "string", "minLength": 1 },
+    "sourceWorktreeId": { "type": "string", "format": "uuid" },
+    "sourceCheckout": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "ref"],
+          "properties": {
+            "kind": { "const": "branch" },
+            "ref": { "type": "string", "pattern": "^refs/heads/.+" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "oid"],
+          "properties": {
+            "kind": { "const": "detached" },
+            "oid": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+          }
+        }
+      ]
+    },
+    "expectedOwner": {
+      "oneOf": [
+        { "type": "null" },
+        { "type": "object" }
+      ]
+    },
+    "expectedGeneration": { "type": "integer", "minimum": 0 },
+    "expectedPriorGeneration": { "type": "integer", "minimum": 0 },
+    "previousGrantId": { "type": "string", "format": "uuid" },
+    "grantId": { "type": "string", "format": "uuid" },
+    "receiverHost": { "type": "string" },
+    "receiverSessionId": { "type": "string", "format": "uuid" },
+    "adapterInstanceId": { "type": "string", "format": "uuid" },
+    "sourceCheckpointId": { "type": ["string", "null"] },
+    "targetCheckpointId": { "type": ["string", "null"] },
+    "checkpointPayloadBase64": { "type": "string" },
+    "checkpointSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "observedDraftDigest": { "type": "string" },
+    "requiresReapproval": { "type": "boolean" },
+    "shutdownReceiptId": { "type": "string" },
+    "shutdownProofId": { "type": "string" },
+    "planningRecordDigest": { "type": ["string", "null"] },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "priorHash", "nextHash"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "priorHash": { "type": ["string", "null"] },
+          "nextHash": { "type": ["string", "null"] },
+          "stagingPath": { "type": ["string", "null"] },
+          "backupPath": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "decisionNumber",
+          "priorDecisionNumber",
+          "reviewedGitDigest",
+          "targetCheckpointId",
+          "checkpointBytesBase64"
+        ],
+        "properties": {
+          "decisionNumber": { "type": "integer", "minimum": 1 },
+          "priorDecisionNumber": { "type": "integer", "minimum": 0 },
+          "reviewedGitDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "targetCheckpointId": { "type": "string", "format": "uuid" },
+          "checkpointBytesBase64": { "type": "string" },
+          "reservationEntry": { "type": "object" }
+        }
+      }
+    }
+  }
+}
