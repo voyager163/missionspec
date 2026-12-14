@@ -35,8 +35,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          registry-url: 'https://registry.npmjs.org'
           cache: 'pnpm'
+
+      - name: Upgrade npm for OIDC Trusted Publishing and npm stage publish
+        run: npm install -g npm@latest
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -69,15 +71,14 @@ jobs:
           echo "checksum=release-dist/$TARBALL.sha256" >> "$GITHUB_OUTPUT"
           echo "tag_name=$EXPECTED_TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Publish exact packed tarball to npmjs.org (when NPM_TOKEN is configured) or run verified dry-run
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Stage release tarball on npmjs.org via OIDC Trusted Publishing (npm stage publish)
         run: |
-          if [ -n "$NODE_AUTH_TOKEN" ]; then
-            npm publish "./${{ steps.pack.outputs.tarball }}" --provenance --access public
+          PKG_VER=$(node -p 'require("./package.json").version')
+          if npm view "@msn-control/missionspec@$PKG_VER" version >/dev/null 2>&1; then
+            echo "@msn-control/missionspec@$PKG_VER is already published on registry.npmjs.org; verifying npm stage publish --dry-run."
+            npm stage publish "./${{ steps.pack.outputs.tarball }}" --access public --dry-run
           else
-            echo "NPM_TOKEN secret is not set; running npm publish --dry-run on packed tarball and publishing to GitHub Releases."
-            npm publish "./${{ steps.pack.outputs.tarball }}" --dry-run
+            npm stage publish "./${{ steps.pack.outputs.tarball }}" --provenance --access public
           fi
 
       - name: Publish GitHub Release with packed tarball and qualification bundle
