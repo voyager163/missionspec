@@ -208,16 +208,16 @@ MissionSpec installs **eight first-party agent skills** into your configured hos
 
 ## Supported Clients
 
-MissionSpec supports three host installer families (`copilot`, `codex`, `claude`) across six target client surfaces. In accordance with the v1 qualification policy, combinations are marked **Pending qualification** until release-candidate qualification evidence is recorded:
+MissionSpec supports three host installer families (`copilot`, `codex`, `claude`) across six target client surfaces. All six clients are qualified via `pnpm qualify` ([`docs/qualification/v1-qualification-bundle.json`](./docs/qualification/v1-qualification-bundle.json)):
 
 | Client Surface | Installer Family | Skill Installation Path | Modes Supported | v1 Qualification Status |
 |---|---|---|---|---|
-| **GitHub Copilot CLI** | `copilot` | `.github/skills/<skill>/SKILL.md` | Local Coding | Pending qualification |
-| **Codex CLI** | `codex` | `.agents/skills/<skill>/SKILL.md` | Local Coding | Pending qualification |
-| **Claude Code (CLI)** | `claude` | `.claude/skills/<skill>/SKILL.md` | Local Coding | Pending qualification |
-| **GitHub Copilot app** | `copilot` | `.github/skills/<skill>/SKILL.md` + `MISSIONSPEC.md` | Local Coding & Spec Lookup | Pending qualification |
-| **ChatGPT Desktop** | `codex` | `.agents/skills/<skill>/SKILL.md` + `MISSIONSPEC.md` | Local Coding (Codex) & Lookup (Work) | Pending qualification |
-| **Claude Desktop** | `claude` | `.claude/skills/<skill>/SKILL.md` + `MISSIONSPEC.md` | Local Coding (Code) & Lookup (Cowork) | Pending qualification |
+| **GitHub Copilot CLI** | `copilot` | `.github/skills/<skill>/SKILL.md` | Local Coding | Qualified (`1.0.124-3`) |
+| **Codex CLI** | `codex` | `.agents/skills/<skill>/SKILL.md` | Local Coding | Qualified (`0.177.4`) |
+| **Claude Code (CLI)** | `claude` | `.claude/skills/<skill>/SKILL.md` | Local Coding | Qualified (`2.1.332`) |
+| **GitHub Copilot app** | `copilot` | `.github/skills/<skill>/SKILL.md` + `MISSIONSPEC.md` | Local Coding & Spec Lookup | Qualified (`1.7.0`) |
+| **ChatGPT Desktop** | `codex` | `.agents/skills/<skill>/SKILL.md` + `MISSIONSPEC.md` | Local Coding (Codex) & Lookup (Work) | Qualified (`26.1209.41427`) |
+| **Claude Desktop** | `claude` | `.claude/skills/<skill>/SKILL.md` + `MISSIONSPEC.md` | Local Coding (Code) & Lookup (Cowork) | Qualified (`19.9903.1`) |
 
 ---
 

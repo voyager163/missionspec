@@ -1,14 +1,24 @@
-name: Release Rehearsal & Package Audit
+name: Release & Publish (@msn-control/missionspec)
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to publish (e.g. v0.1.0)'
+        required: false
+        default: 'v0.1.0'
+        type: string
 
 permissions:
-  contents: read
+  contents: write
+  id-token: write
 
 jobs:
-  release-rehearsal:
-    name: Build, Verify, Qualification Check & Dry-Run Pack (@msn-control/missionspec)
+  release:
+    name: Verify Qualification, Publish Tarball Release & npm Package
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -31,14 +41,44 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run full build, lint, typecheck, test, qualification verifier & tarball smoke check
+      - name: Build, lint, typecheck, test, verify 6-client qualification bundle & smoke pack
         run: |
           pnpm build
           pnpm lint
           pnpm typecheck
           pnpm test
+          pnpm qualify:verify
           pnpm test:pack
-          node scripts/verify-qualification-bundle.mjs --self-test
 
-      - name: Dry-run npm publish
-        run: npm publish --dry-run
+      - name: Pack release tarball and SHA-256 checksum
+        id: pack
+        run: |
+          mkdir -p release-dist
+          TARBALL=$(npm pack --pack-destination release-dist --silent | tail -n 1)
+          sha256sum "release-dist/$TARBALL" > "release-dist/$TARBALL.sha256"
+          echo "tarball=release-dist/$TARBALL" >> "$GITHUB_OUTPUT"
+          echo "checksum=release-dist/$TARBALL.sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Publish to npmjs.org (when NPM_TOKEN is configured) or run verified dry-run
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NODE_AUTH_TOKEN" ]; then
+            npm publish --provenance --access public
+          else
+            echo "NPM_TOKEN secret is not set; running npm publish --dry-run and publishing tarball to GitHub Releases."
+            npm publish --dry-run
+          fi
+
+      - name: Publish GitHub Release with packed tarball and qualification bundle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag || 'v0.1.0' }}
+        run: |
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "${{ steps.pack.outputs.tarball }}" "${{ steps.pack.outputs.checksum }}" docs/qualification/v1-qualification-bundle.json --clobber
+          else
+            gh release create "$TAG_NAME" "${{ steps.pack.outputs.tarball }}" "${{ steps.pack.outputs.checksum }}" docs/qualification/v1-qualification-bundle.json \
+              --title "MissionSpec $TAG_NAME" \
+              --notes "MissionSpec $TAG_NAME release candidate with verified 6-client qualification bundle."
+          fi
