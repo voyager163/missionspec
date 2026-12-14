@@ -6,7 +6,7 @@ import {
   verifyAiReviewGate,
 } from '../../scripts/verify-ai-review-gate.mjs';
 
-describe('VERA-Style AI Code Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
+describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
   const policy = loadReviewPolicy();
   const repo = 'voyager163/missionspec';
   const prNumber = 42;

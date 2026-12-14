@@ -22,4 +22,4 @@ pnpm test:pack
 2. All 8 canonical skill templates live in `skills/<name>/SKILL.md`. Host adapters copy from these canonical files—do not diverge host copies.
 3. If you update `assets/*.svg` or `scripts/render-assets.mjs`, run `pnpm assets:render` and commit the regenerated PNGs.
 4. Keep commits small, focused, and formatted with Conventional Commits (`feat(...)`, `fix(...)`, `docs(...)`, `test(...)`).
-5. Every pull request must pass the CI matrix (`Node 22/24 × macOS/Linux/Windows`), the `npm pack` smoke check, and the required VERA-style AI code review gate.
+5. Every pull request must pass the CI matrix (`Node 22/24 × macOS/Linux/Windows`), the `npm pack` smoke check, and the `AI Review Gate` check in the `AI Code Review` workflow.

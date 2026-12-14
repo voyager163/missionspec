@@ -54,7 +54,7 @@ async function callFoundryResponsesApi({
 }
 
 /**
- * Executes the VERA-style fresh-context AI review against `aif-starfleet-review` (koreacentral)
+ * Executes the fresh-context AI review against `aif-starfleet-review` (koreacentral)
  * with automatic qualified failover to `aif-starfleet-review-us` (eastus) in `rg-starfleet-shared`.
  */
 export async function runAiCodeReview({
