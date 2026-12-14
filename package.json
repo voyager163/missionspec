@@ -13,7 +13,7 @@
     "url": "https://github.com/voyager163/missionspec/issues"
   },
   "bin": {
-    "missionspec": "./bin/missionspec.js"
+    "missionspec": "bin/missionspec.js"
   },
   "exports": {
     ".": {
