@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "repositoryFormatVersion": 1,
+  "hosts": ["copilot"],
+  "unknownField": true
+}

@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" width="1280" height="400">
+  <defs>
+    <pattern id="grid-light" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#E2E8F0" stroke-width="1" />
+    </pattern>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1280" height="400" fill="#FAF8F5" />
+  <rect width="1280" height="400" fill="url(#grid-light)" opacity="0.65" />
+  <rect x="16" y="16" width="1248" height="368" rx="12" fill="none" stroke="#CBD5E1" stroke-width="1.5" />
+
+  <!-- Header: Wordmark & Tagline -->
+  <g transform="translate(48, 44)">
+    <rect x="0" y="2" width="12" height="32" rx="3" fill="#047857" />
+    <text x="22" y="28" font-family="Inter" font-weight="700" font-size="30" fill="#0F172A" letter-spacing="-0.5">MissionSpec</text>
+    <rect x="218" y="6" width="54" height="24" rx="6" fill="#F3EFEA" stroke="#475569" stroke-width="1.2" />
+    <text x="245" y="22" text-anchor="middle" font-family="JetBrains Mono" font-weight="500" font-size="13" fill="#0F172A">v1.0</text>
+    <text x="0" y="58" font-family="Inter" font-weight="400" font-size="16" fill="#334155">Agree on behavior, approve the exact revision, and keep verification honest—inside your Git repository.</text>
+  </g>
+
+  <!-- Direction 2: Split Blueprint & Terminal Gate Trajectory -->
+  <!-- Left Panel: Spec Blueprint Card -->
+  <g transform="translate(48, 132)">
+    <rect x="0" y="0" width="320" height="212" rx="10" fill="#FFFFFF" stroke="#334155" stroke-width="1.8" />
+    <rect x="0" y="0" width="320" height="36" rx="10" fill="#F3EFEA" />
+    <line x1="0" y1="36" x2="320" y2="36" stroke="#CBD5E1" stroke-width="1.2" />
+    <text x="16" y="23" font-family="JetBrains Mono" font-weight="500" font-size="12" fill="#0F172A">.missionspec/changes/repeat-init/</text>
+
+    <!-- Waypoints 1 & 2 Badges -->
+    <rect x="16" y="50" width="136" height="30" rx="6" fill="#F8FAFC" stroke="#475569" stroke-width="1.2" />
+    <text x="84" y="69" text-anchor="middle" font-family="Inter" font-weight="600" font-size="13" fill="#0F172A">1 · Discover</text>
+
+    <rect x="168" y="50" width="136" height="30" rx="6" fill="#F8FAFC" stroke="#475569" stroke-width="1.2" />
+    <text x="236" y="69" text-anchor="middle" font-family="Inter" font-weight="600" font-size="13" fill="#0F172A">2 · Draft + Tasks</text>
+
+    <!-- Stable IDs inside Blueprint -->
+    <rect x="16" y="94" width="288" height="30" rx="5" fill="#F3EFEA" />
+    <text x="26" y="114" font-family="JetBrains Mono" font-weight="500" font-size="12" fill="#0F172A">R-8f42…  Preserve edited skills</text>
+
+    <rect x="16" y="132" width="288" height="30" rx="5" fill="#F3EFEA" />
+    <text x="26" y="152" font-family="JetBrains Mono" font-weight="500" font-size="12" fill="#0F172A">AC-934a… Exit 4 &amp; keep user file</text>
+
+    <rect x="16" y="170" width="288" height="30" rx="5" fill="#F3EFEA" />
+    <text x="26" y="190" font-family="JetBrains Mono" font-weight="500" font-size="12" fill="#0F172A">T-31c0…  dependsOn -&gt; check:local</text>
+  </g>
+
+  <!-- Connector: Blueprint -> Review Seal -->
+  <line x1="368" y1="238" x2="432" y2="238" stroke="#475569" stroke-width="2.5" stroke-dasharray="5,4" />
+  <polygon points="432,238 422,232 422,244" fill="#475569" />
+
+  <!-- Center Panel: Waypoint 3 Review & Cryptographic Approval Gate Seal -->
+  <g transform="translate(436, 132)">
+    <rect x="0" y="0" width="368" height="212" rx="12" fill="#ECFDF5" stroke="#059669" stroke-width="2.5" />
+
+    <!-- Seal Header Pill -->
+    <rect x="20" y="18" width="328" height="36" rx="8" fill="#047857" />
+    <text x="184" y="41" text-anchor="middle" font-family="Inter" font-weight="700" font-size="15" fill="#FFFFFF">3 · Review — Developer Approval Gate</text>
+
+    <!-- Terminal Command Box -->
+    <rect x="20" y="68" width="328" height="74" rx="8" fill="#FFFFFF" stroke="#059669" stroke-width="1.5" />
+    <text x="34" y="92" font-family="JetBrains Mono" font-weight="500" font-size="12" fill="#334155">$ missionspec approve repeat-init \</text>
+    <text x="34" y="112" font-family="JetBrains Mono" font-weight="500" font-size="12" fill="#0F172A">    --revision sha256:3f9a8c4e…</text>
+    <text x="34" y="131" font-family="JetBrains Mono" font-weight="500" font-size="11" fill="#065F46">RFC 8785 JCS · Interactive TTY Only</text>
+
+    <!-- Approved Revision Seal Stamp -->
+    <rect x="20" y="156" width="328" height="38" rx="8" fill="#FFFFFF" stroke="#059669" stroke-width="1.5" />
+    <circle cx="42" cy="175" r="7" fill="#047857" />
+    <text x="58" y="180" font-family="JetBrains Mono" font-weight="500" font-size="12.5" fill="#0F172A">APPROVED · history/3f9a8c4e/plan/</text>
+  </g>
+
+  <!-- Verified Solid Connector: Review Seal -> Implement & Archive -->
+  <line x1="804" y1="238" x2="868" y2="238" stroke="#059669" stroke-width="3" />
+  <polygon points="868,238 858,232 858,244" fill="#059669" />
+
+  <!-- Right Panel: Waypoints 4 (Implement) & 5 (Archive) -->
+  <g transform="translate(872, 132)">
+    <!-- Waypoint 4: Implement -->
+    <rect x="0" y="0" width="360" height="98" rx="10" fill="#FFFFFF" stroke="#475569" stroke-width="1.8" />
+    <rect x="16" y="14" width="134" height="28" rx="6" fill="#047857" />
+    <text x="83" y="33" text-anchor="middle" font-family="Inter" font-weight="700" font-size="13" fill="#FFFFFF">4 · Implement</text>
+    <text x="162" y="33" font-family="JetBrains Mono" font-weight="500" font-size="12" fill="#0F172A">writer gen 1 · fenced</text>
+    <text x="16" y="62" font-family="Inter" font-weight="600" font-size="13" fill="#0F172A">Run approved checks &amp; track cursor</text>
+    <text x="16" y="82" font-family="JetBrains Mono" font-weight="500" font-size="11.5" fill="#334155">attempt #1 : passed (tree: 9b1d…)</text>
+
+    <!-- Vertical Arrow 4 -> 5 -->
+    <line x1="180" y1="98" x2="180" y2="114" stroke="#059669" stroke-width="2.5" />
+
+    <!-- Waypoint 5: Archive -->
+    <rect x="0" y="114" width="360" height="98" rx="10" fill="#FFFFFF" stroke="#475569" stroke-width="1.8" />
+    <rect x="16" y="128" width="134" height="28" rx="6" fill="#047857" />
+    <text x="83" y="147" text-anchor="middle" font-family="Inter" font-weight="700" font-size="13" fill="#FFFFFF">5 · Archive</text>
+    <text x="162" y="147" font-family="JetBrains Mono" font-weight="500" font-size="12" fill="#0F172A">.missionspec/specs/</text>
+    <text x="16" y="176" font-family="Inter" font-weight="600" font-size="13" fill="#0F172A">Merge canonical specs &amp; retain history</text>
+    <text x="16" y="196" font-family="JetBrains Mono" font-weight="500" font-size="11.5" fill="#334155">archive/repeat-init/ · writer released</text>
+  </g>
+
+  <!-- Footer Bar: Router + Pause & Resume across all 6 clients -->
+  <g transform="translate(48, 356)">
+    <text x="0" y="16" font-family="JetBrains Mono" font-weight="500" font-size="12" fill="#334155">8 Skills · Router + Pause &amp; Resume at every step · Copilot CLI &amp; App · Codex CLI &amp; ChatGPT · Claude Code &amp; Desktop</text>
+  </g>
+</svg>

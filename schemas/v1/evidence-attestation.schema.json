@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://missionspec.dev/schemas/v1/evidence-attestation.schema.json",
+  "title": "MissionSpec Manual Attestation Evidence Record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "recordId",
+    "sequence",
+    "changeId",
+    "revision",
+    "criterionId",
+    "method",
+    "outcome",
+    "recordedAt",
+    "headSha",
+    "treeDigest",
+    "actorLabel",
+    "reason"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "recordId": { "type": "string", "format": "uuid" },
+    "sequence": { "type": "integer", "minimum": 1 },
+    "changeId": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+    "revision": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "criterionId": {
+      "type": "string",
+      "pattern": "^AC-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "method": { "const": "manual" },
+    "outcome": { "enum": ["passed", "failed"] },
+    "recordedAt": { "type": "string", "format": "date-time", "pattern": "Z$" },
+    "headSha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "treeDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "actorLabel": { "type": "string", "minLength": 1 },
+    "reason": { "type": "string", "minLength": 1, "pattern": "\\S" }
+  }
+}

@@ -1,0 +1,19 @@
+name: Feature or Spec Proposal
+description: Propose an enhancement or specification lifecycle improvement
+title: "[Proposal]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Developer Outcome
+      description: What observable developer outcome does this proposal enable?
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Affected CLI Commands, Schemas, or Skills
+      description: Note that the v1 skill inventory is fixed at eight unless a distinct lifecycle action is proven.
+    validations:
+      required: true

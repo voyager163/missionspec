@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://missionspec.dev/schemas/v1/init-journal.schema.json",
+  "title": "MissionSpec Recoverable Init Journal",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "operation",
+    "transactionFormatVersion",
+    "transactionId",
+    "sourceWorktreeId",
+    "candidateDigest",
+    "selectedFamilies",
+    "entries"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "operation": { "const": "init" },
+    "transactionFormatVersion": { "const": 1 },
+    "transactionId": { "type": "string", "format": "uuid" },
+    "sourceWorktreeId": { "type": "string", "format": "uuid" },
+    "candidateDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "selectedFamilies": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "enum": ["copilot", "codex", "claude"] }
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "operation", "priorOwnership", "priorHash", "targetHash", "state"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "operation": { "enum": ["create", "update", "keep"] },
+          "priorOwnership": { "enum": ["absent", "managed", "unmanaged"] },
+          "priorHash": { "type": ["string", "null"] },
+          "targetHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "state": { "enum": ["planned", "installing", "verified"] }
+        }
+      }
+    }
+  }
+}

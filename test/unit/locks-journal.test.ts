@@ -1,0 +1,153 @@
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { MissionSpecError } from '../../src/cli/errors.js';
+import { SimulatedCrashError, faultInjector } from '../../src/core/fault-injection.js';
+import {
+  observePendingTransactions,
+  retireTransactionJournal,
+  writeTransactionJournal,
+} from '../../src/core/journal.js';
+import { acquireSingleLock, withOrderedLocks } from '../../src/core/locks.js';
+import { readJsonSync, writeJsonAtomicSync } from '../../src/core/record-store.js';
+import type { TransactionJournalRecord } from '../../src/core/types.js';
+
+const tempDirs: string[] = [];
+
+function makeTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-locks-test-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  faultInjector.clearAll();
+  while (tempDirs.length > 0) {
+    const d = tempDirs.pop();
+    if (d) fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () => {
+  it('enforces archive -> writer -> change -> transaction lock ordering', async () => {
+    const gitDir = makeTempDir();
+    const order: string[] = [];
+
+    await withOrderedLocks(
+      gitDir,
+      [
+        { kind: 'archive' },
+        { kind: 'writer' },
+        { kind: 'change', targetId: 'repeat-init' },
+        { kind: 'transaction', targetId: '11111111-1111-4111-8111-111111111111' },
+      ],
+      async () => {
+        order.push('acquired-in-order');
+      },
+    );
+    expect(order).toEqual(['acquired-in-order']);
+
+    // Out-of-order request (change before writer) must throw immediately
+    await expect(
+      withOrderedLocks(
+        gitDir,
+        [{ kind: 'change', targetId: 'repeat-init' }, { kind: 'writer' }],
+        async () => {},
+      ),
+    ).rejects.toThrow(/Lock requests must be ordered/);
+  });
+
+  it('supports fault injection crash points and async barriers', async () => {
+    faultInjector.armCrash('test_point', 1);
+    await expect(faultInjector.hit('test_point')).rejects.toThrowError(SimulatedCrashError);
+    // Second hit passes because times=1 was consumed
+    await expect(faultInjector.hit('test_point')).resolves.toBeUndefined();
+
+    const barrier = faultInjector.armBarrier('hold_here');
+    let finished = false;
+    const worker = (async () => {
+      await faultInjector.hit('hold_here');
+      finished = true;
+    })();
+    await barrier.reached;
+    expect(finished).toBe(false);
+    barrier.release();
+    await worker;
+    expect(finished).toBe(true);
+  });
+
+  it('distinguishes live transactions (A25), interrupted transactions, and unrelated busy locks (A29)', async () => {
+    const baseDir = makeTempDir();
+    const msGitDir = path.join(baseDir, 'git-missionspec');
+    const msRoot = path.join(baseDir, '.missionspec');
+    fs.mkdirSync(msRoot, { recursive: true });
+
+    const txId = '82b2a535-f6e4-41e5-8690-400000000020';
+    const journal: TransactionJournalRecord = {
+      schemaVersion: 1,
+      transactionFormatVersion: 1,
+      transactionId: txId,
+      operation: 'claim',
+      claimKind: 'handoff',
+      changeId: 'repeat-init',
+      revision: 'a'.repeat(64),
+      phase: 'writer_published',
+      sourceWorktreeId: '11111111-1111-4111-8111-111111111111',
+      sourceCheckout: { kind: 'branch', ref: 'refs/heads/main' },
+      expectedOwner: null,
+      expectedGeneration: 1,
+      entries: [],
+    };
+
+    writeTransactionJournal(msGitDir, msRoot, journal);
+
+    // 1. Hold both writer and transaction lock -> live (A25)
+    const writerLock = await acquireSingleLock(msGitDir, { kind: 'writer' });
+    const txLock = await acquireSingleLock(msGitDir, { kind: 'transaction', targetId: txId });
+    const obsLive = await observePendingTransactions(msGitDir);
+    expect(obsLive.kind).toBe('live');
+    txLock.release();
+
+    // 2. Release txLock while keeping writerLock held (simulating unrelated holder in A29) -> STATUS_SNAPSHOT_BUSY (exit 4)
+    await expect(
+      observePendingTransactions(msGitDir, { maxRetries: 2, retryDelayMs: 5 }),
+    ).rejects.toMatchObject({
+      code: 'STATUS_SNAPSHOT_BUSY',
+      exitCode: 4,
+    });
+
+    // 3. Release writerLock -> interrupted
+    writerLock.release();
+    const obsInterrupted = await observePendingTransactions(msGitDir);
+    expect(obsInterrupted.kind).toBe('interrupted');
+
+    // 4. Retire journal -> none
+    retireTransactionJournal(msGitDir, msRoot, txId);
+    const obsNone = await observePendingTransactions(msGitDir);
+    expect(obsNone.kind).toBe('none');
+  });
+
+  it('writes and reads JSON atomically and validates schema before writing', () => {
+    const dir = makeTempDir();
+    const filePath = path.join(dir, 'change.json');
+    const sha = writeJsonAtomicSync('change', filePath, {
+      schemaVersion: 1,
+      id: 'repeat-init',
+      title: 'Repeat init test',
+      createdAt: '2026-12-13T12:00:00Z',
+    });
+    expect(sha).toMatch(/^[0-9a-f]{64}$/);
+    const loaded = readJsonSync<{ id: string }>('change', filePath);
+    expect(loaded.id).toBe('repeat-init');
+
+    expect(() =>
+      writeJsonAtomicSync('change', filePath, {
+        schemaVersion: 1,
+        id: 'INVALID UPPERCASE',
+        title: 'Bad',
+        createdAt: '2026-12-13T12:00:00Z',
+      }),
+    ).toThrowError(MissionSpecError);
+  });
+});

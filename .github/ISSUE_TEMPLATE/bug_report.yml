@@ -1,0 +1,26 @@
+name: Bug Report
+description: Report a defect in the MissionSpec CLI, schemas, or agent skills
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Clear description of the bug and observed behavior.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment (OS, Node version, Client host)
+      placeholder: "macOS 15 / Node 22.13.0 / GitHub Copilot CLI"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction Steps & CLI Output (--json)
+      description: Commands run and exact stdout/stderr or JSON envelope.
+    validations:
+      required: true

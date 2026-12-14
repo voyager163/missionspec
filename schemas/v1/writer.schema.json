@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://missionspec.dev/schemas/v1/writer.schema.json",
+  "title": "MissionSpec Worktree Writer Ownership Record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "sourceWorktreeId", "generation", "owner"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "sourceWorktreeId": { "type": "string", "format": "uuid" },
+    "generation": { "type": "integer", "minimum": 0 },
+    "owner": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "changeId",
+            "sessionId",
+            "host",
+            "revision",
+            "sourceCheckout",
+            "editState",
+            "acquiredAt"
+          ],
+          "properties": {
+            "changeId": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+            "sessionId": { "type": "string", "format": "uuid" },
+            "host": { "type": "string", "minLength": 1 },
+            "revision": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "sourceCheckout": { "$ref": "#/$defs/checkoutIdentity" },
+            "editState": { "enum": ["active", "checkout_stopped"] },
+            "firstObservedCheckout": { "$ref": "#/$defs/checkoutIdentity" },
+            "acquiredAt": { "type": "string", "format": "date-time", "pattern": "Z$" },
+            "adapterInstanceId": { "type": "string", "format": "uuid" }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "checkoutIdentity": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "ref"],
+          "properties": {
+            "kind": { "const": "branch" },
+            "ref": { "type": "string", "pattern": "^refs/heads/.+" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "oid"],
+          "properties": {
+            "kind": { "const": "detached" },
+            "oid": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+          }
+        }
+      ]
+    }
+  }
+}

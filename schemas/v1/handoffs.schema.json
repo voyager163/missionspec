@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://missionspec.dev/schemas/v1/handoffs.schema.json",
+  "title": "MissionSpec Worktree-Local Handoff Reservations",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "sourceWorktreeId", "entries"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "sourceWorktreeId": { "type": "string", "format": "uuid" },
+    "entries": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "checkpointId",
+          "revision",
+          "writerGeneration",
+          "savedHead",
+          "sourceCheckout",
+          "requiresReapproval",
+          "protectedPaths",
+          "taskPaths"
+        ],
+        "properties": {
+          "checkpointId": { "type": "string", "format": "uuid" },
+          "revision": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "writerGeneration": { "type": "integer", "minimum": 1 },
+          "savedHead": { "type": ["string", "null"] },
+          "sourceCheckout": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "ref"],
+                "properties": {
+                  "kind": { "const": "branch" },
+                  "ref": { "type": "string", "pattern": "^refs/heads/.+" }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "oid"],
+                "properties": {
+                  "kind": { "const": "detached" },
+                  "oid": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+                }
+              }
+            ]
+          },
+          "requiresReapproval": { "type": "boolean" },
+          "protectedPaths": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "taskPaths": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    }
+  }
+}

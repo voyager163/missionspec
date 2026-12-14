@@ -1,0 +1,77 @@
+{
+  "name": "@msn-control/missionspec",
+  "version": "0.1.0",
+  "description": "Spec-driven development CLI and eight first-party agent skills with cryptographic plan approval and fenced worktree handoffs.",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/voyager163/missionspec.git"
+  },
+  "homepage": "https://github.com/voyager163/missionspec#readme",
+  "bugs": {
+    "url": "https://github.com/voyager163/missionspec/issues"
+  },
+  "bin": {
+    "missionspec": "./bin/missionspec.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "bin/",
+    "dist/",
+    "schemas/",
+    "skills/",
+    "assets/missionspec-hero-light.png",
+    "assets/missionspec-hero-dark.png",
+    "assets/missionspec-lifecycle-light.png",
+    "assets/missionspec-lifecycle-dark.png",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "packageManager": "pnpm@10.6.1",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint --no-error-on-unmatched-pattern src test scripts",
+    "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.mjs\"",
+    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"scripts/**/*.mjs\"",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:pack": "node scripts/pack-smoke.mjs",
+    "assets:render": "node scripts/render-assets.mjs"
+  },
+  "dependencies": {
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "commander": "^13.1.0"
+  },
+  "devDependencies": {
+    "@changesets/cli": "^2.28.1",
+    "@eslint/js": "^9.21.0",
+    "@resvg/resvg-js": "^2.6.2",
+    "@types/node": "^22.13.5",
+    "eslint": "^9.21.0",
+    "prettier": "^3.5.2",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.25.0",
+    "vitest": "^3.0.7"
+  },
+  "keywords": [
+    "missionspec",
+    "spec-driven-development",
+    "sdd",
+    "ai-agents",
+    "copilot",
+    "codex",
+    "claude-code",
+    "specifications"
+  ]
+}

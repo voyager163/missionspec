@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://missionspec.dev/schemas/v1/canonical-spec.schema.json",
+  "title": "MissionSpec Canonical Capability Specification",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "capability", "requirements"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "capability": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "requirements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "statement", "criteria"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^R-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "title": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "statement": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "criteria": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "description", "evidenceMode"],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^AC-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "description": { "type": "string", "minLength": 1, "pattern": "\\S" },
+                "evidenceMode": { "enum": ["runnable", "manual", "none"] },
+                "journeyRefs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["producerId", "journeyId"],
+                    "properties": {
+                      "producerId": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                      },
+                      "journeyId": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

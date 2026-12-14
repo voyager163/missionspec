@@ -1,0 +1,147 @@
+name: AI Code Review (VERA Gate)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  id-token: write
+  contents: read
+  pull-requests: read
+
+jobs:
+  ai-code-review:
+    name: VERA AI Code Review Gate
+    runs-on: ubuntu-latest
+    environment: ai-review
+
+    steps:
+      - name: Checkout Protected Base Branch (Trusted Policy & Reviewer Scripts)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted-base
+          fetch-depth: 0
+
+      - name: Fetch PR Head Commit into Git Object Store (Data Only — Never Executed)
+        working-directory: trusted-base
+        run: git fetch origin "${{ github.event.pull_request.head.sha }}" --depth=50
+
+      - name: Verify Trusted Base Policy & Resolve Commit-Bound Human Approval Before Azure Login
+        id: preflight
+        working-directory: trusted-base
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          for required_file in \
+            .github/review-policy/policy.json \
+            .github/review-policy/review-prompt.md \
+            scripts/ai-code-review.mjs \
+            scripts/verify-ai-review-gate.mjs; do
+            if [ ! -f "$required_file" ]; then
+              echo "::error::Trusted base branch ($BASE_SHA) is missing required review governance file: $required_file. Refusing to execute untrusted PR scripts."
+              exit 1
+            fi
+          done
+
+          # Resolve commit-SHA-bound human approval (never from a static PR label)
+          APPROVAL_JSON=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" --jq '
+            map(select(
+              (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") and
+              (.body | contains("/missionspec-approve " + env.HEAD_SHA))
+            )) | last // empty
+          ')
+          if [ -n "$APPROVAL_JSON" ]; then
+            ACTOR=$(echo "$APPROVAL_JSON" | jq -r '.user.login')
+            echo "human_approval_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+            echo "human_approval_actor=$ACTOR" >> "$GITHUB_OUTPUT"
+          else
+            echo "human_approval_sha=" >> "$GITHUB_OUTPUT"
+            echo "human_approval_actor=" >> "$GITHUB_OUTPUT"
+          fi
+
+          DISMISSALS_JSON=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" --jq '
+            [
+              .[] | select(
+                (.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") and
+                (.body | contains("/missionspec-dismiss "))
+              ) | {
+                actor: .user.login,
+                lines: (.body | split("\n") | map(select(startswith("/missionspec-dismiss "))))
+              } | .actor as $actor | .lines[] | capture("^/missionspec-dismiss\\s+(?<id>\\S+)\\s+(?<sha>[0-9a-fA-F]{40})\\s+(?<reason>.+)$") |
+              select((.sha | ascii_downcase) == (env.HEAD_SHA | ascii_downcase)) |
+              { key: .id, value: { headSha: .sha, actor: $actor, reason: .reason } }
+            ] | from_entries
+          ')
+          echo "human_dismissals_json=$DISMISSALS_JSON" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check for Existing Review Artifact for Current HEAD_SHA
+        id: cache_check
+        working-directory: trusted-base
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ARTIFACT_OUT: ${{ runner.temp }}/ai-review-result.json
+        run: |
+          ARTIFACT_ID=$(gh api "repos/$REPO/actions/artifacts?name=ai-code-review-$HEAD_SHA" --jq '.artifacts | map(select(.expired == false)) | first | .id // empty')
+          if [ -n "$ARTIFACT_ID" ]; then
+            echo "Found existing AI review artifact ($ARTIFACT_ID) for HEAD_SHA $HEAD_SHA; reusing for deterministic gate evaluation."
+            mkdir -p "${{ runner.temp }}/cached-artifact"
+            gh api "repos/$REPO/actions/artifacts/$ARTIFACT_ID/zip" > "${{ runner.temp }}/cached-artifact/artifact.zip"
+            unzip -q -o "${{ runner.temp }}/cached-artifact/artifact.zip" -d "${{ runner.temp }}/cached-artifact"
+            cp "${{ runner.temp }}/cached-artifact/ai-review-result.json" "$ARTIFACT_OUT"
+            echo "has_cached_artifact=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_cached_artifact=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Azure Login via Keyless OIDC (id-starfleet-ai-review in rg-starfleet-shared)
+        if: steps.cache_check.outputs.has_cached_artifact != 'true'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AI_REVIEW_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AI_REVIEW_AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Run Fresh-Context AI Review from Protected Base (aif-starfleet-review -> aif-starfleet-review-us)
+        if: steps.cache_check.outputs.has_cached_artifact != 'true'
+        working-directory: trusted-base
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          AI_REVIEW_ARTIFACT_PATH: ${{ runner.temp }}/ai-review-result.json
+        run: node scripts/ai-code-review.mjs
+
+      - name: Upload AI Review Evidence Artifact
+        if: steps.cache_check.outputs.has_cached_artifact != 'true' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-code-review-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/ai-review-result.json
+
+      - name: Enforce Deterministic Merge Gate from Protected Base
+        working-directory: trusted-base
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          AI_REVIEW_ARTIFACT_PATH: ${{ runner.temp }}/ai-review-result.json
+          HUMAN_APPROVAL_SHA: ${{ steps.preflight.outputs.human_approval_sha }}
+          HUMAN_APPROVAL_ACTOR: ${{ steps.preflight.outputs.human_approval_actor }}
+          HUMAN_DISMISSALS_JSON: ${{ steps.preflight.outputs.human_dismissals_json }}
+        run: |
+          CHANGED_FILES=$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}")
+          export CHANGED_FILES
+          node scripts/verify-ai-review-gate.mjs

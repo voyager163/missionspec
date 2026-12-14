@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "tasks": [
+    {
+      "id": "T-31c0e8b2-7d14-4f21-8b55-9e01a2b3c4d5",
+      "title": "Verify repeat-init collision preservation and A14 interrupted recovery",
+      "criteria": [
+        "AC-934ac85b-9a76-4cc3-aa49-fbe08711a527"
+      ],
+      "dependsOn": []
+    }
+  ],
+  "checks": [
+    {
+      "id": "repeat-init",
+      "runner": "local",
+      "argv": [
+        "npx",
+        "vitest",
+        "run",
+        "test/integration/init-refresh.test.ts"
+      ],
+      "cwd": ".",
+      "timeoutSeconds": 120
+    }
+  ]
+}

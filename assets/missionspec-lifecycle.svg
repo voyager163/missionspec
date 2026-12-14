@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 820" width="1120" height="820">
+  <rect width="1120" height="820" fill="#FAF8F5" />
+  <rect x="16" y="16" width="1088" height="788" rx="12" fill="none" stroke="#CBD5E1" stroke-width="1.5" />
+
+  <!-- Title Header -->
+  <text x="48" y="52" font-family="Inter" font-weight="700" font-size="22" fill="#0F172A">MissionSpec v1 Lifecycle &amp; Eight First-Party Agent Skills</text>
+  <text x="48" y="76" font-family="Inter" font-weight="400" font-size="14" fill="#334155">Standalone workflow on the left · Optional Liftoff and Mission Context interfaces on the right (dashed)</text>
+
+  <!-- Setup Row -->
+  <g transform="translate(48, 96)">
+    <rect x="0" y="0" width="520" height="58" rx="9" fill="#F3EFEA" stroke="#475569" stroke-width="1.8" />
+    <text x="18" y="25" font-family="Inter" font-weight="700" font-size="15" fill="#0F172A">Direct MissionSpec setup (missionspec init)</text>
+    <text x="18" y="45" font-family="Inter" font-weight="400" font-size="13" fill="#334155">Install CLI, 8 canonical skills, and MISSIONSPEC.md in the worktree.</text>
+  </g>
+  
+    <g transform="translate(632, 96)">
+      <rect x="0" y="0" width="440" height="62" rx="9" fill="#F8FAFC" stroke="#64748B" stroke-width="1.8" stroke-dasharray="7,5" />
+      <rect x="292" y="10" width="134" height="20" rx="4" fill="#F3EFEA" />
+      <text x="359" y="24" text-anchor="middle" font-family="JetBrains Mono" font-weight="500" font-size="10.5" fill="#334155">POST-V1</text>
+      <text x="18" y="27" font-family="Inter" font-weight="700" font-size="15" fill="#0F172A">Liftoff project setup</text>
+      <text x="18" y="47" font-family="Inter" font-weight="400" font-size="13" fill="#334155">Provision MissionSpec; add engineering skills.</text>
+    </g>
+  
+    <line x1="308" y1="154" x2="308" y2="174" stroke="#475569" stroke-width="2" />
+    <polygon points="308,174 303,166 313,166" fill="#475569" />
+  <path d="M 852 158 L 852 164 L 322 164 L 322 174" fill="none" stroke="#64748B" stroke-width="1.8" stroke-dasharray="6,4" />
+
+  <!-- 1 Router -->
+  
+    <g transform="translate(48, 174)">
+      <rect x="0" y="0" width="520" height="62" rx="9" fill="#FFFFFF" stroke="#475569" stroke-width="1.8" />
+      <rect x="14" y="14" width="34" height="34" rx="7" fill="#F3EFEA" stroke="#475569" stroke-width="1.2" />
+      <text x="31" y="36" text-anchor="middle" font-family="JetBrains Mono" font-weight="500" font-size="15" fill="#0F172A">1</text>
+      <text x="62" y="28" font-family="Inter" font-weight="700" font-size="15.5" fill="#0F172A">Router (missionspec)</text>
+      <text x="62" y="48" font-family="Inter" font-weight="400" font-size="13" fill="#334155">Resolve natural-language request, status, and change or topic ID.</text>
+    </g>
+  
+    <line x1="308" y1="236" x2="308" y2="254" stroke="#475569" stroke-width="2" />
+    <polygon points="308,254 303,246 313,246" fill="#475569" />
+
+  <!-- 2 Discovery -->
+  
+    <g transform="translate(48, 254)">
+      <rect x="0" y="0" width="520" height="62" rx="9" fill="#FFFFFF" stroke="#475569" stroke-width="1.8" />
+      <rect x="14" y="14" width="34" height="34" rx="7" fill="#F3EFEA" stroke="#475569" stroke-width="1.2" />
+      <text x="31" y="36" text-anchor="middle" font-family="JetBrains Mono" font-weight="500" font-size="15" fill="#0F172A">2</text>
+      <text x="62" y="28" font-family="Inter" font-weight="700" font-size="15.5" fill="#0F172A">Discovery (missionspec-discovery)</text>
+      <text x="62" y="48" font-family="Inter" font-weight="400" font-size="13" fill="#334155">Investigate code &amp; specs read-only; stop here or capture findings.</text>
+    </g>
+  
+    <line x1="568" y1="285" x2="632" y2="285" stroke="#64748B" stroke-width="2" stroke-dasharray="6,4" />
+    <polygon points="568,285 576,280 576,290" fill="#64748B" />
+    <polygon points="632,285 624,280 624,290" fill="#64748B" />
+  
+    <g transform="translate(632, 254)">
+      <rect x="0" y="0" width="440" height="62" rx="9" fill="#F8FAFC" stroke="#64748B" stroke-width="1.8" stroke-dasharray="7,5" />
+      <rect x="292" y="10" width="134" height="20" rx="4" fill="#F3EFEA" />
+      <text x="359" y="24" text-anchor="middle" font-family="JetBrains Mono" font-weight="500" font-size="10.5" fill="#334155">POST-V1</text>
+      <text x="18" y="27" font-family="Inter" font-weight="700" font-size="15" fill="#0F172A">Liftoff diagnosis</text>
+      <text x="18" y="47" font-family="Inter" font-weight="400" font-size="13" fill="#334155">Read-only scratch investigation; no change ID.</text>
+    </g>
+  
+    <line x1="308" y1="316" x2="308" y2="334" stroke="#475569" stroke-width="2" />
+    <polygon points="308,334 303,326 313,326" fill="#475569" />
+
+  <!-- 3 Draft -->
+  
+    <g transform="translate(48, 334)">
+      <rect x="0" y="0" width="520" height="62" rx="9" fill="#FFFFFF" stroke="#475569" stroke-width="1.8" />
+      <rect x="14" y="14" width="34" height="34" rx="7" fill="#F3EFEA" stroke="#475569" stroke-width="1.2" />
+      <text x="31" y="36" text-anchor="middle" font-family="JetBrains Mono" font-weight="500" font-size="15" fill="#0F172A">3</text>
+      <text x="62" y="28" font-family="Inter" font-weight="700" font-size="15.5" fill="#0F172A">Draft (missionspec-draft)</text>
+      <text x="62" y="48" font-family="Inter" font-weight="400" font-size="13" fill="#334155">Name change, prioritize first outcome, and set R- / AC- criteria.</text>
+    </g>
+  
+    <line x1="308" y1="396" x2="308" y2="414" stroke="#475569" stroke-width="2" />
+    <polygon points="308,414 303,406 313,406" fill="#475569" />
+
+  <!-- 4 Task Breakdown -->
+  
+    <g transform="translate(48, 414)">
+      <rect x="0" y="0" width="520" height="62" rx="9" fill="#FFFFFF" stroke="#475569" stroke-width="1.8" />
+      <rect x="14" y="14" width="34" height="34" rx="7" fill="#F3EFEA" stroke="#475569" stroke-width="1.2" />
+      <text x="31" y="36" text-anchor="middle" font-family="JetBrains Mono" font-weight="500" font-size="15" fill="#0F172A">4</text>
+      <text x="62" y="28" font-family="Inter" font-weight="700" font-size="15.5" fill="#0F172A">Task Breakdown (missionspec-task-breakdown)</text>
+      <text x="62" y="48" font-family="Inter" font-weight="400" font-size="13" fill="#334155">Map verifiable T- slices to criteria, checks, and DAG dependencies.</text>
+    </g>
+  
+    <line x1="308" y1="476" x2="308" y2="494" stroke="#475569" stroke-width="2" />
+    <polygon points="308,494 303,486 313,486" fill="#475569" />
+
+  <!-- 5 Review (Approval Gate Highlighted) -->
+  <g transform="translate(48, 494)">
+    <rect x="0" y="0" width="520" height="66" rx="9" fill="#ECFDF5" stroke="#059669" stroke-width="2.4" />
+    <rect x="14" y="15" width="34" height="34" rx="7" fill="#047857" />
+    <text x="31" y="37" text-anchor="middle" font-family="JetBrains Mono" font-weight="500" font-size="15" fill="#FFFFFF">5</text>
+    <text x="62" y="28" font-family="Inter" font-weight="700" font-size="15.5" fill="#0F172A">Review (missionspec-review) · Approval Gate</text>
+    <text x="62" y="49" font-family="JetBrains Mono" font-weight="500" font-size="11.5" fill="#065F46">Terminal: missionspec approve &lt;id&gt; --revision &lt;sha256&gt;</text>
+  </g>
+  
+    <line x1="308" y1="560" x2="308" y2="578" stroke="#475569" stroke-width="2" />
+    <polygon points="308,578 303,570 313,570" fill="#475569" />
+
+  <!-- 6 Implement -->
+  
+    <g transform="translate(48, 578)">
+      <rect x="0" y="0" width="520" height="62" rx="9" fill="#FFFFFF" stroke="#475569" stroke-width="1.8" />
+      <rect x="14" y="14" width="34" height="34" rx="7" fill="#F3EFEA" stroke="#475569" stroke-width="1.2" />
+      <text x="31" y="36" text-anchor="middle" font-family="JetBrains Mono" font-weight="500" font-size="15" fill="#0F172A">6</text>
+      <text x="62" y="28" font-family="Inter" font-weight="700" font-size="15.5" fill="#0F172A">Implement (missionspec-implement)</text>
+      <text x="62" y="48" font-family="Inter" font-weight="400" font-size="13" fill="#334155">Claim fenced worktree writer; advance tasks &amp; record check attempts.</text>
+    </g>
+  
+    <line x1="568" y1="609" x2="632" y2="609" stroke="#64748B" stroke-width="2" stroke-dasharray="6,4" />
+    <polygon points="568,609 576,604 576,614" fill="#64748B" />
+    <polygon points="632,609 624,604 624,614" fill="#64748B" />
+  
+    <g transform="translate(632, 578)">
+      <rect x="0" y="0" width="440" height="62" rx="9" fill="#F8FAFC" stroke="#64748B" stroke-width="1.8" stroke-dasharray="7,5" />
+      <rect x="292" y="10" width="134" height="20" rx="4" fill="#F3EFEA" />
+      <text x="359" y="24" text-anchor="middle" font-family="JetBrains Mono" font-weight="500" font-size="10.5" fill="#334155">V1 + LATER</text>
+      <text x="18" y="27" font-family="Inter" font-weight="700" font-size="15" fill="#0F172A">Assigned runner</text>
+      <text x="18" y="47" font-family="Inter" font-weight="400" font-size="13" fill="#334155">Local project check (v1) or Liftoff workflow (later).</text>
+    </g>
+  
+    <line x1="308" y1="640" x2="308" y2="658" stroke="#475569" stroke-width="2" />
+    <polygon points="308,658 303,650 313,650" fill="#475569" />
+
+  <!-- 7 Archive -->
+  
+    <g transform="translate(48, 658)">
+      <rect x="0" y="0" width="520" height="62" rx="9" fill="#FFFFFF" stroke="#475569" stroke-width="1.8" />
+      <rect x="14" y="14" width="34" height="34" rx="7" fill="#F3EFEA" stroke="#475569" stroke-width="1.2" />
+      <text x="31" y="36" text-anchor="middle" font-family="JetBrains Mono" font-weight="500" font-size="15" fill="#0F172A">7</text>
+      <text x="62" y="28" font-family="Inter" font-weight="700" font-size="15.5" fill="#0F172A">Archive (missionspec-archive)</text>
+      <text x="62" y="48" font-family="Inter" font-weight="400" font-size="13" fill="#334155">Verify fresh evidence, merge into canonical specs, release writer.</text>
+    </g>
+
+  <!-- Divider for Pause and Resume -->
+  <line x1="48" y1="734" x2="1072" y2="734" stroke="#CBD5E1" stroke-width="1.5" />
+  <text x="48" y="752" font-family="Inter" font-weight="600" font-size="12.5" fill="#475569">AVAILABLE AT EVERY STEP ACROSS ALL SIX CLI &amp; DESKTOP CLIENTS</text>
+
+  <!-- 8 Pause and Resume -->
+  <g transform="translate(48, 762)">
+    <rect x="0" y="0" width="520" height="42" rx="8" fill="#FFFFFF" stroke="#475569" stroke-width="1.8" />
+    <rect x="12" y="8" width="26" height="26" rx="5" fill="#047857" />
+    <text x="25" y="26" text-anchor="middle" font-family="JetBrains Mono" font-weight="500" font-size="13" fill="#FFFFFF">8</text>
+    <text x="48" y="26" font-family="Inter" font-weight="700" font-size="13.5" fill="#0F172A">Pause &amp; Resume · Snapshot Git index &amp; files · Resume via Router</text>
+  </g>
+  
+    <line x1="568" y1="783" x2="632" y2="783" stroke="#64748B" stroke-width="2" stroke-dasharray="6,4" />
+    <polygon points="568,783 576,778 576,788" fill="#64748B" />
+    <polygon points="632,783 624,778 624,788" fill="#64748B" />
+  <g transform="translate(632, 762)">
+    <rect x="0" y="0" width="440" height="42" rx="8" fill="#F8FAFC" stroke="#64748B" stroke-width="1.8" stroke-dasharray="7,5" />
+    <text x="18" y="26" font-family="Inter" font-weight="600" font-size="13.5" fill="#0F172A">Mission Context · later — publish &amp; retrieve decisions</text>
+  </g>
+</svg>

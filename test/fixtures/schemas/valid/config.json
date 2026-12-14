@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "repositoryFormatVersion": 1,
+  "hosts": ["copilot", "codex", "claude"],
+  "contextRefs": [
+    {
+      "id": "security-baseline",
+      "uri": "docs/security/rules.md",
+      "version": "1.0.0"
+    }
+  ]
+}

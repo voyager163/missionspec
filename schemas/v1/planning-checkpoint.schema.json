@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://missionspec.dev/schemas/v1/planning-checkpoint.schema.json",
+  "title": "MissionSpec Named Change Planning Checkpoint",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "kind",
+    "checkpointId",
+    "changeId",
+    "step",
+    "draftDigest",
+    "openQuestion",
+    "nextAction",
+    "updatedAt",
+    "receipts"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "kind": { "const": "planning" },
+    "checkpointId": { "type": "string", "format": "uuid" },
+    "changeId": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+    "step": { "enum": ["draft", "review"] },
+    "draftDigest": { "type": "string", "minLength": 1 },
+    "openQuestion": { "type": ["string", "null"] },
+    "nextAction": { "type": "string", "minLength": 1 },
+    "updatedAt": { "type": "string", "format": "date-time", "pattern": "Z$" },
+    "receipts": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sourceCheckout", "payloadDigest", "checkpointId", "updatedAt"],
+        "properties": {
+          "sourceCheckout": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "ref"],
+                "properties": {
+                  "kind": { "const": "branch" },
+                  "ref": { "type": "string", "pattern": "^refs/heads/.+" }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "oid"],
+                "properties": {
+                  "kind": { "const": "detached" },
+                  "oid": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+                }
+              }
+            ]
+          },
+          "payloadDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "checkpointId": { "type": "string", "format": "uuid" },
+          "updatedAt": { "type": "string", "format": "date-time", "pattern": "Z$" }
+        }
+      }
+    }
+  }
+}

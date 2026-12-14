@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "repositoryFormatVersion": 1,
+  "hosts": [
+    "copilot",
+    "codex",
+    "claude"
+  ]
+}

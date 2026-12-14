@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://missionspec.dev/schemas/v1/tasks.schema.json",
+  "title": "MissionSpec Tasks and Checks",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "tasks", "checks"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "criteria", "dependsOn"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^T-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "title": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "criteria": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^AC-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          "dependsOn": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^T-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          "infrastructureReason": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        }
+      }
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "argv", "cwd", "timeoutSeconds"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+              "runner": { "const": "local" },
+              "argv": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "minLength": 1 }
+              },
+              "cwd": { "type": "string", "minLength": 1 },
+              "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 900 }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "runner", "timeoutSeconds", "journeyRef"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+              "runner": { "const": "liftoff" },
+              "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 900 },
+              "journeyRef": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["producerId", "journeyId"],
+                "properties": {
+                  "producerId": { "const": "liftoff" },
+                  "journeyId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

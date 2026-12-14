@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "attemptId": "432a6b76-de57-485a-8435-1c6037afc967",
+  "attemptNumber": 1,
+  "changeId": "repeat-init",
+  "revision": "5954e0cf78a85828859046b726d152bac64b9ee8a1f0f09a40f30fc309010bd6",
+  "checkId": "repeat-init",
+  "criterionIds": [
+    "AC-934ac85b-9a76-4cc3-aa49-fbe08711a527"
+  ],
+  "runner": "local",
+  "headSha": "a260f7af6870e2b29e4c94725c2bdfab92549cf4",
+  "treeDigest": "7b11021262767c70159be6c4c541d580290ebbafe78a74f6b2cdc8df2dca4f31",
+  "startedAt": "2026-12-13T17:42:01.626Z",
+  "state": "passed",
+  "finishedAt": "2026-12-13T17:42:05.185Z",
+  "result": {
+    "elapsedMs": 3540,
+    "exitCode": 0,
+    "logDigest": "316a870642472cf162d50beed10d5362f91e9dea1688ab38623a8cc2c0bca72c"
+  }
+}
