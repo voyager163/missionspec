@@ -64,7 +64,13 @@
     "prettier": "^3.5.2",
     "typescript": "^5.8.2",
     "typescript-eslint": "^8.25.0",
-    "vitest": "^3.0.7"
+    "vitest": "^4.1.12"
+  },
+  "pnpm": {
+    "overrides": {
+      "@vitest/mocker": ">=4.1.12",
+      "tinypool": ">=2.1.2"
+    }
   },
   "keywords": [
     "missionspec",
