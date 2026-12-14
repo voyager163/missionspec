@@ -50,30 +50,40 @@ jobs:
           pnpm qualify:verify
           pnpm test:pack
 
-      - name: Pack release tarball and SHA-256 checksum
+      - name: Pack release tarball and verify qualification bundle
         id: pack
         run: |
+          PKG_VER=$(node -p 'require("./package.json").version')
+          EXPECTED_TAG="v$PKG_VER"
+          REQUESTED_TAG="${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag || 'v0.1.0' }}"
+          if [ "$REQUESTED_TAG" != "$EXPECTED_TAG" ]; then
+            echo "::error::Release tag ($REQUESTED_TAG) must match package.json version ($EXPECTED_TAG)."
+            exit 1
+          fi
           mkdir -p release-dist
+          pnpm qualify
+          pnpm qualify:verify
           TARBALL=$(npm pack --pack-destination release-dist --silent | tail -n 1)
           sha256sum "release-dist/$TARBALL" > "release-dist/$TARBALL.sha256"
           echo "tarball=release-dist/$TARBALL" >> "$GITHUB_OUTPUT"
           echo "checksum=release-dist/$TARBALL.sha256" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$EXPECTED_TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Publish to npmjs.org (when NPM_TOKEN is configured) or run verified dry-run
+      - name: Publish exact packed tarball to npmjs.org (when NPM_TOKEN is configured) or run verified dry-run
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if [ -n "$NODE_AUTH_TOKEN" ]; then
-            npm publish --provenance --access public
+            npm publish "${{ steps.pack.outputs.tarball }}" --provenance --access public
           else
-            echo "NPM_TOKEN secret is not set; running npm publish --dry-run and publishing tarball to GitHub Releases."
-            npm publish --dry-run
+            echo "NPM_TOKEN secret is not set; running npm publish --dry-run on packed tarball and publishing to GitHub Releases."
+            npm publish "${{ steps.pack.outputs.tarball }}" --dry-run
           fi
 
       - name: Publish GitHub Release with packed tarball and qualification bundle
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag || 'v0.1.0' }}
+          TAG_NAME: ${{ steps.pack.outputs.tag_name }}
         run: |
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" "${{ steps.pack.outputs.tarball }}" "${{ steps.pack.outputs.checksum }}" docs/qualification/v1-qualification-bundle.json --clobber

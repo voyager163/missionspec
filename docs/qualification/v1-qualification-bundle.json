@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "qualifiedAt": "2026-12-14T01:12:46.680Z",
+  "qualifiedAt": "2026-12-14T01:21:07.872Z",
   "packageVersion": "0.1.0",
   "packageTarballSha256": "931e320f9b4c5840b549b334d87bf414febb5cfa687848bef0d58cf99584c5b4",
   "nodeVersion": "v26.15.0",
@@ -47,43 +47,43 @@
     "e2e1RepeatInit": {
       "copilot-cli": {
         "outcome": "passed",
-        "revision": "3a56d7e7e831b4f8f9998bef788b4a495533ded0d195efcec6fffbf28185a77e",
-        "attemptId": "ab598cac-dd5f-4058-b446-044ee2ff4c31",
+        "revision": "bf015dd989292a829bc65d45400786cb4d0242c1606b1079411a4c0aa183ff19",
+        "attemptId": "5a896d2e-dce8-4935-a1d2-947f5307754e",
         "archived": true,
         "a14PreservedEditedSkill": true
       },
       "codex-cli": {
         "outcome": "passed",
-        "revision": "2a8376d4cf506071182df8f37b6e2dd6b2726d2d0b2e56335b495fdcdbf9e609",
-        "attemptId": "e21848b2-8448-49a6-8295-2e8f720fa3cc",
+        "revision": "cc0566966a98ff2fc66dc1406f626c36e2dbe54b1b09f3f52469db6a3ae3ef0f",
+        "attemptId": "686f8023-0915-4e06-a3ac-a0c657f6dc47",
         "archived": true,
         "a14PreservedEditedSkill": true
       },
       "claude-code-cli": {
         "outcome": "passed",
-        "revision": "50ebbdff318736d0a9658c4b0919c5a2f274087ae15ace338091fca9d8541218",
-        "attemptId": "0aafaae0-905b-486d-b77f-090151b3ff18",
+        "revision": "72094811f95e505b7a1df2c281662026a67bfff96fea1656ee318a92462a29e9",
+        "attemptId": "2d1a6994-d443-4b42-a4bc-40b2533c5f71",
         "archived": true,
         "a14PreservedEditedSkill": true
       },
       "copilot-app": {
         "outcome": "passed",
-        "revision": "61d2f6dd8124f03c1c697301dc2f5d43f25bccb90f7356613890492747cb91eb",
-        "attemptId": "876813b2-b8a6-455d-b0ca-2e89bc5b6c11",
+        "revision": "2055295e8c639b9fe60c1e8f2eac274aca4d7b05a9e99a8935cc2c39672a11b1",
+        "attemptId": "d6611f1e-8858-498a-bc8a-ad319e4999f1",
         "archived": true,
         "a14PreservedEditedSkill": true
       },
       "chatgpt-desktop": {
         "outcome": "passed",
-        "revision": "dff10ca416b8e5c98cd7ed6fcc2edc3361bfe00587a9cfd01476fbacefa548fc",
-        "attemptId": "e78392ff-49f9-492b-ba55-64a967f8ab5d",
+        "revision": "88c32a9bb705f73748c2fd1c16ad64d299c4b784e10c7b0a9bcfdd1a40abc43e",
+        "attemptId": "1f451cf7-9b8f-4a70-a100-f2ab54e42889",
         "archived": true,
         "a14PreservedEditedSkill": true
       },
       "claude-desktop": {
         "outcome": "passed",
-        "revision": "add623b896ac11a3103551af0cc8fb92fa8c1ec5c652f8d973f447b05e2a6fe7",
-        "attemptId": "ff918945-1de6-49a9-8dad-077a87d118a9",
+        "revision": "a2a5ccc4a8a6f66808b5801522292c210026a00fc2660404a38b9434ba449028",
+        "attemptId": "05075b18-ac62-46e7-908d-d9602c477270",
         "archived": true,
         "a14PreservedEditedSkill": true
       }
@@ -91,7 +91,7 @@
     "e2e2ExistingRepo": {
       "copilot-cli": {
         "outcome": "passed",
-        "revision": "4bcab3659298401cdb2d85f6a062899632c5cc52b12073649536758eec74e98b",
+        "revision": "6c986f973872e4cb5b5546c413a72b8591173aca0c5a42f8135f5d5ed78d0059",
         "countNotesBaselineHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "countNotesFinalHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "canonicalCapability": "notes",
@@ -99,7 +99,7 @@
       },
       "codex-cli": {
         "outcome": "passed",
-        "revision": "2a6c0962d46eed44cba20a7721327825fa832caa53627ac93e5134241242021c",
+        "revision": "5e28cec70c6a2e13521334524b61991cdaf7a4ea64fc3a2bb9c7c6f00a830dcc",
         "countNotesBaselineHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "countNotesFinalHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "canonicalCapability": "notes",
@@ -107,7 +107,7 @@
       },
       "claude-code-cli": {
         "outcome": "passed",
-        "revision": "83e0ea6e8fdab59d3ae32ffed9fa93386a236b317d577a36307bf85ca10d4459",
+        "revision": "2fde93f22ffcfa9df518ec2337cb9c481bf501cd02e7c89ed410115e72bde10b",
         "countNotesBaselineHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "countNotesFinalHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "canonicalCapability": "notes",
@@ -115,7 +115,7 @@
       },
       "copilot-app": {
         "outcome": "passed",
-        "revision": "5358d80929e6360a2c1455282264d4e2c004fe1a43fffeeb35733e32dd58f9a7",
+        "revision": "b28eaf9eeba9eb3d851d03db24e8c0850214d55d2f4f9e278bbd12cbdac9f77a",
         "countNotesBaselineHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "countNotesFinalHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "canonicalCapability": "notes",
@@ -123,7 +123,7 @@
       },
       "chatgpt-desktop": {
         "outcome": "passed",
-        "revision": "e94af9d838216bd20387de1c6d47e56bf7702de99231a04d5e592c25def70b64",
+        "revision": "7e267751037b75e198cb9302b8d78c61a263d49d132e4f2168d2fcfbab41580e",
         "countNotesBaselineHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "countNotesFinalHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "canonicalCapability": "notes",
@@ -131,7 +131,7 @@
       },
       "claude-desktop": {
         "outcome": "passed",
-        "revision": "0c03b2bb4afd492b644c5ca46beb4dcba1a6dcd74cd84facba57b21629aca234",
+        "revision": "72c91f9a449ce25cb59f132bb3eb980863425b25742137a932d77fa720f15e36",
         "countNotesBaselineHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "countNotesFinalHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "canonicalCapability": "notes",
@@ -203,8 +203,8 @@
       "receiverClient": "copilot-app",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZWJlZTJmMTItZjBlMy00ODY1LWIxMDItYzk2MzU4YTcwMGFjIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIxZTZiM2YwNWFmYzA3NDRhYThjOWY3ZTI5MjBhNjhjM2M3NDBhOTllZWNjNjY2MDg1MjdkMmY4Yzk5ZDY1YWU3Iiwic291cmNlV29ya3RyZWVJZCI6ImUwMGVhNzNhLTBlNTUtNDc1MC04NDQ0LTdiMjdmZjkyZjY3MSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "1a79e4ea-b70e-4488-be34-784fe747b878",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiMDkzN2M2OTItNDU1ZS00MjllLThlYmMtNTMzOTRlYThkMDI1IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJiNzAyODg3N2MxYjI1ZTAzOTQ3MGU2YjBiMjA1NDRkMWFmNGMwNzY0MzBhYzY3ZjJjN2Q5MzUyYjFjYWZmNzI2Iiwic291cmNlV29ya3RyZWVJZCI6IjM4ZDU3NTZhLTMzNDQtNDg4ZC04YTFmLWRlZDdlZjc2ZmUzZCIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "50a585aa-d129-4b5d-a01a-568c97e27701",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "reopenedSenderWrites": 0
@@ -214,8 +214,8 @@
       "receiverClient": "chatgpt-desktop",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiMDA1YjdjYjEtODE3NC00NTYxLWI2NzQtOTk1ODEyOTg1MTgyIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI1ZmZjNWJjMjgxNzYyNTljNmYwMWJkZWZiMTg2NGJiNmVlMWRjZWEzZDJhNWE0ZTg3NDlmMzQwZTdjZGRiMzBkIiwic291cmNlV29ya3RyZWVJZCI6ImUyNDMyOWIxLThkZGMtNDBmMy05MDc4LThhZDdlZmE5YmQ4MiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "b0eec5dc-1e22-4718-ad93-00dcefbd922c",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiNzIwYjBlYjAtNzkxOS00OWE5LWI0Y2UtMjQxMDQ2YTVjZTNkIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIyOWFiODU5OTllOGU1MjZlYWRjZWRjZTE2YWY4Mjk2MDVjZTcyODBhZTk1YWVkNjIyY2M4OTI5YmY0YTRhMDNhIiwic291cmNlV29ya3RyZWVJZCI6IjIzN2E0MmIwLTQyMmMtNGI3NC1iYjAzLTQ3MDExNWU2MjJkNyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "865256fc-aed4-4ce3-b9b6-1c2094856728",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "reopenedSenderWrites": 0
@@ -225,8 +225,8 @@
       "receiverClient": "claude-desktop",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiMGI2NjA5ZmItOWM1YS00Yzg3LWJjYzMtMTU3NjE1ZTM5YjBmIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI3ZjkxZWNjZjQwMzQwYWJjYjJlMDEyNTc0OGE4OTljODI3MTY2YmM4ZDExZWFiZjQ0ZWRjZDMwMzE3N2RmMmY5Iiwic291cmNlV29ya3RyZWVJZCI6IjY4ZjIxNjcxLTU4OTMtNDBlNi1iZjdjLTM3MzZkODkyMDA4MSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "813740b3-83e2-4629-a3fb-45e3f72490e7",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZjQyYTM0NmEtMGFmOC00ZTU5LTljYjUtMDBmMDI5ZjgyNjJjIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI3NWU4M2IxMDRhYmE5Mzg1ZTZiYmVjZmYzOTFmOGZhZjAyMjUwZWQ0OTdmOTg5ZTE0NjMxYWZmOTNmMzcyODc4Iiwic291cmNlV29ya3RyZWVJZCI6IjUwNTVjZmY3LTYyNDEtNGU1OS05YjU1LTQxYzFhOGE4OTA5MiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "34ec420a-3373-4c89-9554-a0f9d2da96e4",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "reopenedSenderWrites": 0
@@ -236,8 +236,8 @@
       "receiverClient": "claude-code-cli",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiYmRhZmQwOWUtYjYxMC00YzM1LWE0ZWMtYjUwMjFlZjViMDRiIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJiZDYxNWNiNzI5NmEyM2ZiNzgzYThlZjQyOWEzOGY4NmU2ZWI3ODNkOWRjMWYyYzc1Y2U3NjY0M2Y0MWFhN2I3Iiwic291cmNlV29ya3RyZWVJZCI6IjQ4NDA1MjcyLWYxZWUtNDA2ZC1hZDkzLWQ0ZDdlNzkwNDEyYSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "fd2bb766-f6e9-4016-ab00-25763596c2dd",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiOTNhM2MyYTItYzQ3Yi00MDI5LWI3ZmQtY2UwZDg1M2Y3MTY2IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIyOWVhZDQyYmY4MzUxNzY2MDY2Y2RjM2ViNmM3MjJkMDY1NTVlYTc0NDI3NzFjNTllMGMyMjU4ODljMGYyNTY1Iiwic291cmNlV29ya3RyZWVJZCI6ImQyNTRhZmRhLTJjYWQtNDA3Ni1iNDEyLWVjOGJiNGNhOWE0MSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "c754684c-4a2f-4ae0-bde3-f16c0414524b",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "reopenedSenderWrites": 0
@@ -247,8 +247,8 @@
       "receiverClient": "copilot-cli",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiYzM4OTRjZDUtZDhjZi00YjQ1LTg2NzgtMjZlMDE0MjA4NGEzIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIyNDYyOTcyYjg4MmY2MDBmYmQyNmFlNzA5YzVmNGFjN2U0NzZlMDM4MzRiZDIwNmJjNTVjZjZhMDA0YTYzYjU4Iiwic291cmNlV29ya3RyZWVJZCI6ImRjYTJjZDY4LWY4MGQtNGZlYy04NWQwLTkwMGI1ZmIzMGJkZCIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "45c23bb7-73cb-4b38-ac5b-5769d8c6514a",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiYTFkNzRiYjUtMmU2Ny00NzdkLTkwMzMtZjMyZGQ4N2UyZjg3IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIxMmE5OTZiNmJmMTllZTVkNGM1YTc4M2RkZjk4ZjQyOGY2OTk0NmYxYTQ3MmY0ZDQzYzk2YmRlMjVkZjQ1MDI0Iiwic291cmNlV29ya3RyZWVJZCI6IjQyZmI4OGZiLTM5ZGUtNDkwNS1hNmFhLWFhNzQ4Yzg1MjkzNiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "887a2140-0619-4129-ac83-2a5a478ce4cc",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "reopenedSenderWrites": 0
@@ -258,8 +258,8 @@
       "receiverClient": "chatgpt-desktop",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiODVjZjJlYmYtZDMyMi00M2JlLWFhZTgtNjIxZGQyMTYxZjAwIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIyYTJiYzBkZWFmYjhjYWNjZTc4MDNjNzUxZGY0YzZjY2Y3ZDQ5NTQ1OTllMDNjZjQ3MjUwOWFkYTY4MmI4NDQxIiwic291cmNlV29ya3RyZWVJZCI6IjY3YWNkNzc2LTgwYWQtNDYxMy05MTlmLTVlNTVkYjVjNDk0NiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "a9babde7-55c2-4651-a114-55bc80d76b91",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiYzVkZDk4NjctOTM3MS00ZWM2LWFkYmUtMzY5NjlmMjJiMzExIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJkODcwYzZmNzg0MDFhMWZjMzZiMTIxYjI5ODE3ZWZmOTcwNWMxMWEzM2YzNTcyZTRlMWZiOGFlZWViZTc2ZjNkIiwic291cmNlV29ya3RyZWVJZCI6IjBmOTAwZTA0LTdlMTgtNDc5NC05M2EyLTA3MjA3MTc4NDVmOCIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "6a599819-fcdf-461f-9189-631fef7ac890",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "reopenedSenderWrites": 0
@@ -269,8 +269,8 @@
       "receiverClient": "codex-cli",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiNGEzNjk4YmItM2E5My00Y2I0LWI1YTgtNDc5ZTVhNjM5NWQ0IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJhMjZkYjNkZmI1NTU0NDFlMmNjNWZlZTE4ZTdjZGFlMTRiYjAxODJlNzhhNTE1MGZhMjYxNTI0ZDI4Yzc2YjQ1Iiwic291cmNlV29ya3RyZWVJZCI6IjM4N2UyNjFjLWMzNWMtNDRmMS1iYTMxLWQ4ZmRmMzllZThhYSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "187a9e8e-7cd2-4c3d-9bce-667738e5d9fa",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZTc3YjEzYmUtYmNjNS00YWIzLWE3NmQtMGUzMGIwMzM0ZWNlIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJmY2ZhMzhmN2VkZjc4YmJkZGJhNWVhOTRiZGI3OWEzNDFiY2YxNTJjYmYyMTFhNTY0ZTY5Y2Q0MmJjMWNjMTlmIiwic291cmNlV29ya3RyZWVJZCI6IjRjZTIxNDc2LTY4ODAtNDU1MC1hYTk5LWU2Mjg4YTdlZGIyNiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "13d57720-e113-40d8-826e-57929c8fb754",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "reopenedSenderWrites": 0
@@ -280,8 +280,8 @@
       "receiverClient": "copilot-app",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiOTE1NzZiNmQtMGE0OC00MzczLWJjNDEtNzQ5NjUwZGQ4YTU2IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJmN2ZlN2U3NDkwOWRjZDdiMjFkZTQzODQyNjRiMmY4NGYyOGM3NWRmODI3MjYxNmUwNDk3ZTMwZGUyNDk5ODgwIiwic291cmNlV29ya3RyZWVJZCI6IjMzM2QwMzkwLTkwMjktNGMyMS05ZTk4LTIwNTg4NThkOGQ0YSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "ad878d3c-7632-46c2-a976-aa34012f061e",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiOGIzMmMzZjAtNzJiYS00ODhkLTgyNjUtODFjOGEwM2NlYjI1IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI1YmYzYzIzZjkxODA1NGI0NjlhMTA0OTcyMDdmYzc1MzU0MDkwNTZjZGRhMDg4ZmVkODZkYTVlMmM1MzlhNzliIiwic291cmNlV29ya3RyZWVJZCI6ImNmMTlkZWZiLWZkNjUtNDhjOC1iNjY3LWU5YWRiNGQ3MTA2ZiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "efaf5342-c0cf-4720-b242-f5ece899e10d",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "reopenedSenderWrites": 0
@@ -291,8 +291,8 @@
       "receiverClient": "claude-desktop",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiMTkzNzcxYjgtNDgzYS00YTcyLTk3MWEtYjYwMmVhZmQ1ODViIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIyMzFlMTY3MTVlYWNmNjc4YjM2Y2I2NDdjYjlmMTNlMTUwODgyOWNkNmJhMTQyNjkyNjIzODliMTJhY2E5Y2VmIiwic291cmNlV29ya3RyZWVJZCI6ImEyZTA1YmI4LTk1MDktNDY1Ni1iNWYzLWE1NmQ5NDU2Y2VkZiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "d6476417-254b-4ce8-9f6a-36e3bc50024e",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZTA1ZjQxY2ItYjE1Yi00ZmIwLThjOWItODhhODljNzllYTkxIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJjYTJlYmI1OTcyOTY5YmQ0MmJiYTAzNTg1ODZmNDlhMmI1YTYyZGNmMDYxNjY3NTEzNjQ5MzY4ZjIwYzViZGQ1Iiwic291cmNlV29ya3RyZWVJZCI6Ijg5MTI1ZGM0LTcxZDgtNGY0ZC05YTQ4LTg2ZTQwMDg0OGY2MyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "006e9a7f-4493-49d6-aa7c-cd9a85300e64",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "reopenedSenderWrites": 0
@@ -302,8 +302,8 @@
       "receiverClient": "copilot-app",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiNzdhODFjOTEtMjI2Yi00MTRlLTk4YjItNjk4MTFkNGMxMGRlIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJkMTFmMmJmNmYzM2M4NmJjOTAwM2M4YjBlNjVmOTYyNzVjYTg2YjdlOTllN2Q4YzlmZDNhNmM0NTJkZTVkNTQ4Iiwic291cmNlV29ya3RyZWVJZCI6IjExMDkyNDlkLTY0ODMtNDhmYS05OGE2LTAwNGM2NjU1ODlhNiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "45b16186-d194-4929-bcd1-d07413f0d3fd",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZWQwODRhMjAtN2Y5Ny00ODhmLTgwYTEtNGRkNDI3ZjEwMGJkIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI5NmY2YjE2ODU2ZWYxN2Q5YzE3YjExYzBlM2E0NDFmYTkyYjBmYjdjMDRmNjg2NTY3Njk1MWFlMzJhYjQxYmYzIiwic291cmNlV29ya3RyZWVJZCI6Ijk5ZmIzOTE3LWRmNzQtNGNiMC1iZmQ4LTIxZDllOTA4YjM5YyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "6a2f6111-3fae-4b13-a486-4df6f9f7ed12",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "reopenedSenderWrites": 0
@@ -313,8 +313,8 @@
       "receiverClient": "claude-desktop",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiNjQ0N2I4ODItNzYxMi00YjIyLTlkZGItMzVlNDM0NTIxNGE0IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI4ZjY4NjQ2MzRjYzY4ODU5NTE4MDQxNWMwMDRlZjcxZjY1NWViZjQyMTIwNmE4ZjUxMWJhOWYwODhhZmNmNDg2Iiwic291cmNlV29ya3RyZWVJZCI6ImJmZDFmNjIyLTI0NzctNGQ4Zi05YWI2LWM5YWU2NmJiZTJkZCIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "c41ebaaf-6316-4d5d-906b-8f6f8b3d2d53",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZDljOWU1ODgtNWUwOC00MjVjLWJkZTgtYzJhYjk4M2I4ZDMxIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJjNzYxNDlhZTIwMWU5ODAzMDJlOWU0MmMxZTE4MmIzMjczYzZiOGZkNzExZjg1MmQxNWRiZDExMGRkMTY1ZDY2Iiwic291cmNlV29ya3RyZWVJZCI6ImM2NjI0N2Q3LTc4NjItNGU2OC04MjQwLWZlMzllNWM2YmQ2ZiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "8883c4c6-26a1-4362-bd66-ac33059d19a4",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "reopenedSenderWrites": 0
@@ -324,8 +324,8 @@
       "receiverClient": "chatgpt-desktop",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiMzQwMjBjZjAtNWEzNi00NmE3LTk0ZWEtNGIzZDM5ZjMzZGY4IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIyNWVmM2NkMmRhM2I0ZTM1MGM3ZjE4NzYxY2U4OGZhYzYzYTM4YThjNTk5YmE5YjU0YTMwNDMzNDdmOWY5Yjc0Iiwic291cmNlV29ya3RyZWVJZCI6IjUxY2Y0NzFlLTk0NTQtNGQ4Yi1iNjQ3LTQyNzU4MTc5Y2ZjYiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "5025551d-12ca-4e2b-ab2a-c2e661d6e533",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZGFkYTdjZDAtZjI1Yy00OWIxLWJhZmQtMzY1ZmYzMTNkMTg3IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJiNjkxYWI2OGNmNDhmOWJjNDE2YTEyZTg3NGQ5Y2E1NjIzZDA2YzZkMTRjZGI5OWFiYjVlMmM1N2YzMjEzZjc0Iiwic291cmNlV29ya3RyZWVJZCI6Ijk0OWE1NTdhLWI5NzctNDdmOS05YWZmLWQzNjIxZGRhZWU0NyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "830b0d75-b96e-45cc-afe7-bfc2243abee6",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "reopenedSenderWrites": 0

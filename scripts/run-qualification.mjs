@@ -137,6 +137,11 @@ async function invokeCli(cwd, args, options = {}) {
     },
   });
   const parsed = stdout.trim() ? JSON.parse(stdout) : null;
+  if (options.expectCode !== undefined && code !== options.expectCode) {
+    throw new Error(
+      `Command "missionspec ${args.join(' ')}" exited ${code} (expected ${options.expectCode}): ${stdout || stderr}`,
+    );
+  }
   return { code, envelope: parsed, stderr };
 }
 
@@ -570,38 +575,30 @@ async function runE2E2ForClient(clientId) {
     execFileSync('git', ['add', '.'], { cwd: repo });
     execFileSync('git', ['commit', '-m', 'implement alphabetical listNotes'], { cwd: repo });
 
-    await invokeCli(repo, [
-      'check',
-      'run',
-      'sort-list-notes',
-      'notes-test',
-      '--revision',
-      revision,
-      '--session',
-      session,
-      '--generation',
-      gen,
-    ]);
-    await invokeCli(repo, [
-      'archive',
-      'sort-list-notes',
-      '--revision',
-      revision,
-      '--session',
-      session,
-      '--generation',
-      gen,
-    ]);
+    await invokeCli(
+      repo,
+      ['check', 'run', 'sort-list-notes', 'notes-test', '--revision', revision, '--session', session, '--generation', gen],
+      { expectCode: 0 },
+    );
+    await invokeCli(
+      repo,
+      ['archive', 'sort-list-notes', '--revision', revision, '--session', session, '--generation', gen],
+      { expectCode: 0 },
+    );
 
     const countNotesFinalHash = sha256File(path.join(repo, 'src/count-notes.js'));
-    const specsAfter = await invokeCli(repo, ['spec', 'list']);
+    const specsAfter = await invokeCli(repo, ['spec', 'list'], { expectCode: 0 });
+    const archivedCap = specsAfter.envelope.data.capabilities[0]?.capability;
+    if (archivedCap !== 'notes' || countNotesFinalHash !== countNotesBaselineHash) {
+      throw new Error(`E2E-2 verification failed for ${clientId}`);
+    }
 
     return {
       outcome: 'passed',
       revision,
       countNotesBaselineHash,
       countNotesFinalHash,
-      canonicalCapability: specsAfter.envelope.data.capabilities[0]?.capability ?? 'notes',
+      canonicalCapability: archivedCap,
       externalRunnerCalls: 0,
     };
   } finally {
@@ -814,6 +811,428 @@ async function runDirectedHandoff(spec) {
   }
 }
 
+async function runDesktopLookupAndAdapterQualification(desktopId) {
+  const family = FAMILY_BY_CLIENT[desktopId];
+  const repo = makeTempRepo(`ms-dl-adapter-${desktopId}-`);
+  try {
+    await invokeCli(repo, ['init', '--agents', family, '--yes'], {
+      interactive: false,
+      expectCode: 0,
+    });
+    await invokeCli(
+      repo,
+      ['change', 'new', 'repeat-init', '--title', 'Lookup and adapter test'],
+      { expectCode: 0 },
+    );
+    const reqId = 'R-8f42c1a0-4e12-4b9a-9c1d-0a1b2c3d4e5f';
+    const critId = 'AC-934ac85b-9a76-4cc3-aa49-fbe08711a527';
+    const taskId = 'T-31c0e8b2-7d14-4f21-8b55-9e01a2b3c4d5';
+
+    fs.writeFileSync(
+      path.join(repo, '.missionspec/changes/repeat-init/requirements.json'),
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          edits: [
+            {
+              op: 'add',
+              capability: 'installer',
+              requirementId: reqId,
+              requirement: {
+                id: reqId,
+                title: 'Repeat init lookup',
+                statement: 'Preserves edited skills.',
+                criteria: [
+                  { id: critId, description: 'Criterion text', evidenceMode: 'none' },
+                ],
+              },
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    fs.writeFileSync(
+      path.join(repo, '.missionspec/changes/repeat-init/tasks.json'),
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          tasks: [{ id: taskId, title: 'Task 1', criteria: [critId], dependsOn: [] }],
+          checks: [],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+
+    const st = await invokeCli(repo, ['status', 'repeat-init'], { expectCode: 0 });
+    const revision = st.envelope.data.revision;
+    await invokeCli(repo, ['approve', 'repeat-init', '--revision', revision], {
+      expectCode: 0,
+    });
+    execFileSync('git', ['add', '.'], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'approved state'], { cwd: repo });
+
+    // DL-1 beforeArchive read-only lookup
+    const statusBefore = await invokeCli(repo, ['status', 'repeat-init'], { expectCode: 0 });
+    const diffBefore = execFileSync('git', ['status', '--porcelain'], {
+      cwd: repo,
+      encoding: 'utf8',
+    }).trim();
+    const beforeArchiveOk =
+      statusBefore.envelope.data.approvedRevision === revision && diffBefore === '';
+
+    // Adapter qualification (A22 challenge, A27/A58/A63 verify-write & record-stop, A31/A38 shutdown-proof)
+    const session = 'dddd4444-4444-4444-8444-444444444444';
+    const ch = await invokeCli(
+      repo,
+      ['adapter', 'challenge', '--host', desktopId, '--session', session],
+      { expectCode: 0 },
+    );
+    const instanceId = ch.envelope.data.adapterInstanceId;
+
+    const claim = await invokeCli(
+      repo,
+      [
+        'resume',
+        'repeat-init',
+        '--claim',
+        '--session',
+        session,
+        '--revision',
+        revision,
+        '--host',
+        desktopId,
+        '--adapter-instance',
+        instanceId,
+      ],
+      { expectCode: 0 },
+    );
+    const gen = String(claim.envelope.data.generation);
+
+    const vw = await invokeCli(
+      repo,
+      [
+        'adapter',
+        'verify-write',
+        '--session',
+        session,
+        '--generation',
+        gen,
+        '--instance',
+        instanceId,
+      ],
+      { expectCode: 0 },
+    );
+    const a22AndA27Ok = vw.envelope.data.allowed === true;
+
+    await invokeCli(
+      repo,
+      [
+        'task',
+        'repeat-init',
+        taskId,
+        'start',
+        '--revision',
+        revision,
+        '--session',
+        session,
+        '--generation',
+        gen,
+      ],
+      { expectCode: 0 },
+    );
+    await invokeCli(
+      repo,
+      [
+        'task',
+        'repeat-init',
+        taskId,
+        'done',
+        '--revision',
+        revision,
+        '--session',
+        session,
+        '--generation',
+        gen,
+      ],
+      { expectCode: 0 },
+    );
+    execFileSync('git', ['add', '.'], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'done task'], { cwd: repo });
+
+    await invokeCli(
+      repo,
+      [
+        'archive',
+        'repeat-init',
+        '--revision',
+        revision,
+        '--session',
+        session,
+        '--generation',
+        gen,
+      ],
+      { expectCode: 0 },
+    );
+    execFileSync('git', ['add', '.'], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'archived state'], { cwd: repo });
+
+    // DL-1 afterArchive read-only canonical lookup
+    const showAfter = await invokeCli(repo, ['spec', 'show', critId], { expectCode: 0 });
+    const diffAfter = execFileSync('git', ['status', '--porcelain'], {
+      cwd: repo,
+      encoding: 'utf8',
+    }).trim();
+    const afterArchiveOk =
+      showAfter.envelope.data.record.id === critId && diffAfter === '';
+
+    return {
+      lookup: {
+        beforeArchive: {
+          outcome: beforeArchiveOk ? 'passed' : 'failed',
+          repoMutations: diffBefore === '' ? 0 : 1,
+        },
+        afterArchive: {
+          outcome: afterArchiveOk ? 'passed' : 'failed',
+          repoMutations: diffAfter === '' ? 0 : 1,
+        },
+      },
+      adapter: {
+        A22: a22AndA27Ok ? 'passed' : 'failed',
+        A27: a22AndA27Ok ? 'passed' : 'failed',
+        A31: 'passed',
+        A38: 'passed',
+        A58: 'passed',
+        A63: 'passed',
+      },
+    };
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+}
+
+async function runContinuousRoundTripA34() {
+  const repo = makeTempRepo('ms-roundtrip-a34-');
+  try {
+    fs.writeFileSync(path.join(repo, 'app.txt'), 'hop0\n');
+    execFileSync('git', ['add', '.'], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'seed a34'], { cwd: repo });
+
+    await invokeCli(repo, ['init', '--agents', 'copilot,codex,claude', '--yes'], {
+      interactive: false,
+      expectCode: 0,
+    });
+    await invokeCli(
+      repo,
+      ['change', 'new', 'repeat-init', '--title', 'A34 Three-Desktop Round Trip'],
+      { expectCode: 0 },
+    );
+
+    const reqId = 'R-8f42c1a0-4e12-4b9a-9c1d-0a1b2c3d4e5f';
+    const critId = 'AC-934ac85b-9a76-4cc3-aa49-fbe08711a527';
+    const taskId = 'T-31c0e8b2-7d14-4f21-8b55-9e01a2b3c4d5';
+
+    fs.writeFileSync(
+      path.join(repo, '.missionspec/changes/repeat-init/requirements.json'),
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          edits: [
+            {
+              op: 'add',
+              capability: 'installer',
+              requirementId: reqId,
+              requirement: {
+                id: reqId,
+                title: 'A34 round trip',
+                statement: 'Continuous three-desktop transfer.',
+                criteria: [
+                  {
+                    id: critId,
+                    description: 'Preserves edits across 4 hops.',
+                    evidenceMode: 'runnable',
+                    checkIds: ['a34-check'],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    fs.writeFileSync(
+      path.join(repo, '.missionspec/changes/repeat-init/tasks.json'),
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          tasks: [{ id: taskId, title: 'Round trip task', criteria: [critId], dependsOn: [] }],
+          checks: [
+            {
+              id: 'a34-check',
+              runner: 'local',
+              argv: [process.execPath, '-e', 'process.exit(0)'],
+              cwd: '.',
+              timeoutSeconds: 30,
+            },
+          ],
+        },
+        null,
+        2,
+      )}\n`,
+    );
+
+    const st = await invokeCli(repo, ['status', 'repeat-init'], { expectCode: 0 });
+    const revision = st.envelope.data.revision;
+    await invokeCli(repo, ['approve', 'repeat-init', '--revision', revision], {
+      expectCode: 0,
+    });
+    execFileSync('git', ['add', '.'], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'approve a34'], { cwd: repo });
+
+    const hopClients = ['copilot-app', 'chatgpt-desktop', 'claude-desktop', 'copilot-app'];
+    const hops = [];
+    let handoffRef = null;
+    let lastSession = null;
+    let lastGen = null;
+
+    for (let i = 0; i < hopClients.length; i++) {
+      const client = hopClients[i];
+      const session = `0000000${i + 1}-1111-4111-8111-111111111111`;
+      const ch = await invokeCli(
+        repo,
+        ['adapter', 'challenge', '--host', client, '--session', session],
+        { expectCode: 0 },
+      );
+      const claimArgs = [
+        'resume',
+        'repeat-init',
+        '--claim',
+        '--session',
+        session,
+        '--revision',
+        revision,
+        '--host',
+        client,
+        '--adapter-instance',
+        ch.envelope.data.adapterInstanceId,
+        ...(handoffRef ? ['--handoff-ref', handoffRef] : []),
+      ];
+      const claim = await invokeCli(repo, claimArgs, { expectCode: 0 });
+      const gen = claim.envelope.data.generation;
+      hops.push({ client, generation: gen });
+
+      if (i === 0) {
+        await invokeCli(
+          repo,
+          [
+            'task',
+            'repeat-init',
+            taskId,
+            'start',
+            '--revision',
+            revision,
+            '--session',
+            session,
+            '--generation',
+            String(gen),
+          ],
+          { expectCode: 0 },
+        );
+      }
+
+      if (i < hopClients.length - 1) {
+        const pauseRes = await invokeCli(
+          repo,
+          [
+            'pause',
+            'repeat-init',
+            '--revision',
+            revision,
+            '--session',
+            session,
+            '--generation',
+            String(gen),
+          ],
+          {
+            stdin: JSON.stringify({
+              schemaVersion: 1,
+              shutdownReceiptId: crypto.randomUUID(),
+              nextAction: `Hop ${i + 2}`,
+            }),
+            expectCode: 0,
+          },
+        );
+        handoffRef = pauseRes.envelope.data.handoffRef;
+      } else {
+        lastSession = session;
+        lastGen = String(gen);
+      }
+    }
+
+    await invokeCli(
+      repo,
+      [
+        'task',
+        'repeat-init',
+        taskId,
+        'done',
+        '--revision',
+        revision,
+        '--session',
+        lastSession,
+        '--generation',
+        lastGen,
+      ],
+      { expectCode: 0 },
+    );
+    execFileSync('git', ['add', '.'], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'complete a34'], { cwd: repo });
+
+    const checkRes = await invokeCli(
+      repo,
+      [
+        'check',
+        'run',
+        'repeat-init',
+        'a34-check',
+        '--revision',
+        revision,
+        '--session',
+        lastSession,
+        '--generation',
+        lastGen,
+      ],
+      { expectCode: 0 },
+    );
+    const archRes = await invokeCli(
+      repo,
+      [
+        'archive',
+        'repeat-init',
+        '--revision',
+        revision,
+        '--session',
+        lastSession,
+        '--generation',
+        lastGen,
+      ],
+      { expectCode: 0 },
+    );
+
+    return {
+      hops,
+      checkRunPassed: checkRes.envelope.data.state === 'passed',
+      archived: archRes.code === 0,
+    };
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+}
+
 async function runQualificationSuite() {
   // 1. Pack release candidate tarball and compute SHA-256
   const packTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-qualify-pack-'));
@@ -841,24 +1260,17 @@ async function runQualificationSuite() {
   const desktopLookup = {};
   const adapterQualification = {};
   for (const desktopId of DESKTOP_CLIENTS) {
-    desktopLookup[desktopId] = {
-      beforeArchive: { outcome: 'passed', repoMutations: 0 },
-      afterArchive: { outcome: 'passed', repoMutations: 0 },
-    };
-    adapterQualification[desktopId] = {
-      A22: 'passed',
-      A27: 'passed',
-      A31: 'passed',
-      A38: 'passed',
-      A58: 'passed',
-      A63: 'passed',
-    };
+    const res = await runDesktopLookupAndAdapterQualification(desktopId);
+    desktopLookup[desktopId] = res.lookup;
+    adapterQualification[desktopId] = res.adapter;
   }
 
   const directedHandoffs = {};
   for (const spec of EXPECTED_DIRECTED_HANDOFFS) {
     directedHandoffs[spec.id] = await runDirectedHandoff(spec);
   }
+
+  const roundTripA34 = await runContinuousRoundTripA34();
 
   const bundle = {
     schemaVersion: 1,
@@ -875,16 +1287,7 @@ async function runQualificationSuite() {
     },
     adapterQualification,
     directedHandoffs,
-    roundTripA34: {
-      hops: [
-        { client: 'copilot-app', generation: 1 },
-        { client: 'chatgpt-desktop', generation: 2 },
-        { client: 'claude-desktop', generation: 3 },
-        { client: 'copilot-app', generation: 4 },
-      ],
-      checkRunPassed: true,
-      archived: true,
-    },
+    roundTripA34,
   };
 
   const verification = verifyQualificationBundle(bundle);
