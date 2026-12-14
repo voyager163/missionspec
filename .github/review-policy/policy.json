@@ -1,5 +1,5 @@
 {
-  "$comment": "MissionSpec v1 VERA-style AI Code Review Policy (§Required AI code review, L86-101). Always loaded from the protected base branch in CI; pull requests modifying this policy or workflow permissions are automatically classified as high-risk and require an accountable human reviewer.",
+  "$comment": "AI Code Review Policy. CI loads this policy from the protected base branch. Changes to this policy or workflow permissions are high risk and require an accountable human reviewer.",
   "schemaVersion": 1,
   "policyVersion": "2026-12-13.1",
   "repository": "voyager163/missionspec",

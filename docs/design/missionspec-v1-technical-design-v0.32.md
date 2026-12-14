@@ -3,7 +3,7 @@
 _CLI, specification lifecycle, Liftoff integration and AI code review — design draft v0.32. Converted from `MissionSpec_v1_Technical_Design_-_v0.32.docx`; the Word file remains the edited original._
 
 
-Every developer uses MissionSpec as the development workflow. Direct npm installation and Liftoff project setup both lead to the same MissionSpec workspace. It records what the developer approved, gives a fresh agent session enough state to implement the change, and carries the completed requirements into canonical specs. The v1 release uses ordinary project checks. A later Liftoff integration can add runnable verification and evidence. MissionSpec’s own pull requests require a VERA-style AI code review gate.
+Every developer uses MissionSpec as the development workflow. Direct npm installation and Liftoff project setup both lead to the same MissionSpec workspace. It records what the developer approved, gives a fresh agent session enough state to implement the change, and carries the completed requirements into canonical specs. The v1 release uses ordinary project checks. A later Liftoff integration can add runnable verification and evidence. MissionSpec pull requests must pass the AI Review Gate.
 
 ## Product ownership
 
@@ -85,7 +85,7 @@ On each supported agent host, start a fresh session and invoke Implement for the
 
 # Required AI code review
 
-Apply the VERA pattern to the MissionSpec repository. Use a fresh-context PR reviewer, risk-based human attention, independent verification of serious findings, and a protected deterministic merge check. Qualification precedes required-check activation.
+The AI Code Review workflow runs the AI Review Gate check on MissionSpec pull requests. Use a fresh-context reviewer, risk-based human review, independent verification of serious findings and a deterministic merge decision. Qualify the check before making it required.
 
 **Before the PR.** Run lint, type checks, tests and package smoke checks. Attach actual results. A local AI review is developer assistance. CI performs the required review separately.
 
@@ -97,7 +97,7 @@ Apply the VERA pattern to the MissionSpec repository. Use a fresh-context PR rev
 
 **Audit and qualification.** Record the route, actual provider/model when available, coverage, findings, verification, dispositions, retries, duration and result. Test clean and faulty diffs, forged and stale artifacts, provider failure, high-risk routing, and a PR that changes reviewer rules. Verify the protected required check on an actual PR before activating it.
 
-Design reference: VERA v4.54 Technical Design, §§0.7, 28 and 79.21–79.24. MissionSpec adopts the review pattern. Provider selection, author/reviewer independence rules, and credentials are MissionSpec release decisions.
+MissionSpec maintainers select the review provider, define reviewer independence and manage credentials as part of release planning.
 
 # Eight default agent skills
 
@@ -451,7 +451,7 @@ At proposal review, answer one question: what distinct action must a developer t
 
 **Negative cases.** Edit an approved criterion and verify dispatch stops until reapproval. Return evidence for the previous tree or revision and verify Archive stays blocked. Make an approved check unavailable and verify the reason remains visible. Exercise a code-review finding that proposes a scope change and confirm only a developer-reviewed MissionSpec revision changes the specification.
 
-**Liftoff release scope.** The handoff places new-project engineering workflows in Liftoff v1 and supported existing-project adoption in v1.1, starting with VERA. Liftoff’s foundation and required AI review may proceed in parallel. Those are Liftoff delivery decisions. The paired qualification results remain pending until executed.
+**Liftoff release scope.** The handoff places new-project engineering workflows in Liftoff v1 and supported existing-project adoption in v1.1, starting with a pilot project. Liftoff’s foundation and required AI review may proceed in parallel. Those are Liftoff delivery decisions. The paired qualification results remain pending until executed.
 
 **Design source.** User-supplied “MissionSpec × Liftoff CLI — roadmap handoff”. This revision uses the agreed MissionSpec lifecycle names and its own setup fixture throughout.
 

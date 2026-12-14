@@ -11,7 +11,7 @@
 7. **Honest Verification & Attempt Ordering:** Required checks run approved `argv` directly via `execFile` (never a shell), reserve a monotonic `attemptNumber` before dispatch, bind results to the approved revision and non-`.missionspec` Git tree digest, distinguish `passed`, `failed`, `unavailable`, `pending`, `stale`, and `missing`, and evaluate readiness solely from the latest attempt for the current revision and tree.
 8. **Pure Planner & Atomic Journaled Mutations:** A single pure planner drives `validate`, Review diffs, `approve`, and `archive` preview/apply (including explicit criterion removal via `removedCriteria`); every multi-file mutation acquires ordered locks (`archive → worktree writer → change`), flushes a durable recovery journal before modifying targets, and supports deterministic crash recovery (`missionspec recover`, `missionspec archive recover`).
 9. **Multi-Host Qualification Across Six Clients:** Three host installer families (`copilot` → `.github/skills`, `codex` → `.agents/skills`, `claude` → `.claude/skills`) serve six qualification targets (GitHub Copilot CLI, Codex CLI, Claude Code CLI, GitHub Copilot app, ChatGPT Desktop, Claude Desktop) for both local coding and read-only desktop spec lookup via `MISSIONSPEC.md`.
-10. **Standalone v1 with Clean Extension Seams:** v1 operates standalone using ordinary project checks and local repository records with zero runtime dependency on Liftoff or Mission Context, while shipping the schema/CLI contracts (`diagnose`, `runner: "liftoff"`, `journeyRefs`, `contextRefs`) and VERA-style required AI code review governance for MissionSpec's own pull requests.
+10. **Standalone v1 with Clean Extension Seams:** v1 operates standalone using ordinary project checks and local repository records with zero runtime dependency on Liftoff or Mission Context, while shipping the schema/CLI contracts (`diagnose`, `runner: "liftoff"`, `journeyRefs`, `contextRefs`) and requiring the AI Review Gate on MissionSpec pull requests.
 
 ---
 
@@ -117,7 +117,7 @@ Where `missionspec-copilot-plan-prompt.md` or OpenSpec conventions conflict with
 10. **AI Code Review Azure Subscription & Shared Resource Group (`P5-T1`):**
     - **Confirmed Subscription:** `sub-oneunified-liftoff` (`a9f1c4d5-fea2-4e3c-bedd-1f28d406a2bd`).
     - **Shared Resource Group:** `rg-starfleet-shared` (`koreacentral`, created with tags `project=starfleet`, `purpose=ai-code-review`) to house the AI Code Review models for MissionSpec and all sibling Starfleet/Liftoff components.
-    - **Shared AI Review Resources (mirroring VERA `rg-v365-shared`):**
+    - **Shared AI Review Resources:**
       - `aif-starfleet-review` (`Microsoft.CognitiveServices/accounts`, `kind: AIServices`, `sku: S0`, `location: koreacentral`, `disableLocalAuth: true`) with deployments `gpt-6-2-sol` (`gpt-6.2-sol` `2026-11-17`, `DataZoneStandard`, capacity `250`, low/medium-risk primary) and `gpt-6-2-astra` (`gpt-6.2-astra` `2026-11-17`, `DataZoneStandard`, capacity `250`, high-risk & independent finding verification).
       - `aif-starfleet-review-us` (`Microsoft.CognitiveServices/accounts`, `kind: AIServices`, `sku: S0`, `location: eastus`, `disableLocalAuth: true`) with identical `gpt-6-2-sol` and `gpt-6-2-astra` deployments as the qualified cross-region fallback route.
       - `id-starfleet-ai-review` (`Microsoft.ManagedIdentity/userAssignedIdentities`, `location: koreacentral`) granted least-privilege `Cognitive Services OpenAI User` on both accounts, federated via GitHub Actions OIDC (`https://token.actions.githubusercontent.com`, `environment:ai-review`) with zero stored API keys.
@@ -889,14 +889,14 @@ Every task is small, independently verifiable, and leaves lint, typecheck, and t
 
 ---
 
-### Phase 5: Release (`@msn-control/missionspec`, VERA AI Review Gate, Compatibility Matrix)
-*Goal: Qualify the required VERA-style AI code review gate on MissionSpec PRs, finalize Changesets & npm provenance publishing workflow, and publish the qualified compatibility matrix.*
+### Phase 5: Release (`@msn-control/missionspec`, AI Review Gate, Compatibility Matrix)
+*Goal: Qualify the required AI Review Gate on MissionSpec PRs, finalize Changesets & npm provenance publishing workflow, and publish the qualified compatibility matrix.*
 
-- **`P5-T1`: Required VERA-Style AI Code Review Gate, `rg-starfleet-shared` Model Provisioning & Policy Enforcement**
+- **`P5-T1`: Required AI Review Gate, `rg-starfleet-shared` Model Provisioning & Policy Enforcement**
   - **Files:** `.github/workflows/ai-code-review.yml`, `.github/review-policy/policy.json`, `scripts/verify-ai-review-gate.mjs`, `test/unit/ai-review-gate.test.ts`
   - **Azure Target:** Subscription `sub-oneunified-liftoff` (`a9f1c4d5-fea2-4e3c-bedd-1f28d406a2bd`), Resource Group `rg-starfleet-shared` (`koreacentral`), AI Services accounts `aif-starfleet-review` (`koreacentral`) and `aif-starfleet-review-us` (`eastus`) with `disableLocalAuth: true`, model deployments `gpt-6-2-sol` (`gpt-6.2-sol` `2026-11-17`, `DataZoneStandard`, capacity `250`) and `gpt-6-2-astra` (`gpt-6.2-astra` `2026-11-17`, `DataZoneStandard`, capacity `250`), and keyless OIDC managed identity `id-starfleet-ai-review`.
   - **Design Sections:** §"Required AI code review" (L86–101), §"Agent qualification and release tests: Publication and AI review" (L224–226)
-  - **Acceptance IDs:** VERA PR review qualification (clean diff, faulty diff, forged/stale artifact, provider failure fallback from `aif-starfleet-review` to `aif-starfleet-review-us`, high-risk path escalation to `gpt-6-2-astra` + accountable human, reviewer-rule modification escalation)
+  - **Acceptance IDs:** AI code review qualification (clean diff, faulty diff, forged/stale artifact, provider failure fallback from `aif-starfleet-review` to `aif-starfleet-review-us`, high-risk path escalation to `gpt-6-2-astra` + accountable human, reviewer-rule modification escalation)
   - **Tests:** Unit and fixture tests verifying binding of review disposition to `(repository, prNumber, headSha, policyVersion)`, blocking on stale/missing/malformed/unavailable results, 3-round automated fix/review cap, qualified fallback routing (`koreacentral` → `eastus`), and mandatory human approval on high-risk paths (`.github/workflows/**`, `.github/review-policy/**`, `package.json` publish config).
   - **Done when:** `rg-starfleet-shared` review models and `id-starfleet-ai-review` are provisioned/qualified and the deterministic merge-gate verifier passes all positive, negative, forged-SHA, provider-fallback, and high-risk routing tests.
 
