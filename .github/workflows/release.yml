@@ -74,10 +74,10 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if [ -n "$NODE_AUTH_TOKEN" ]; then
-            npm publish "${{ steps.pack.outputs.tarball }}" --provenance --access public
+            npm publish "./${{ steps.pack.outputs.tarball }}" --provenance --access public
           else
             echo "NPM_TOKEN secret is not set; running npm publish --dry-run on packed tarball and publishing to GitHub Releases."
-            npm publish "${{ steps.pack.outputs.tarball }}" --dry-run
+            npm publish "./${{ steps.pack.outputs.tarball }}" --dry-run
           fi
 
       - name: Publish GitHub Release with packed tarball and qualification bundle
