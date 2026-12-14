@@ -72,11 +72,14 @@ jobs:
           echo "tag_name=$EXPECTED_TAG" >> "$GITHUB_OUTPUT"
 
       - name: Stage release tarball on npmjs.org via OIDC Trusted Publishing (npm stage publish)
+        id: npm_stage
         run: |
           PKG_VER=$(node -p 'require("./package.json").version')
           if npm view "@msn-control/missionspec@$PKG_VER" version >/dev/null 2>&1; then
-            echo "@msn-control/missionspec@$PKG_VER is already published on registry.npmjs.org; verifying npm stage publish --dry-run."
-            npm stage publish "./${{ steps.pack.outputs.tarball }}" --access public --dry-run
+            echo "@msn-control/missionspec@$PKG_VER is already published on registry.npmjs.org; fetching canonical registry tarball."
+            rm -f "${{ steps.pack.outputs.tarball }}" "${{ steps.pack.outputs.checksum }}"
+            TARBALL=$(npm pack "@msn-control/missionspec@$PKG_VER" --pack-destination release-dist --silent | tail -n 1)
+            sha256sum "release-dist/$TARBALL" > "release-dist/$TARBALL.sha256"
           else
             npm stage publish "./${{ steps.pack.outputs.tarball }}" --provenance --access public
           fi
