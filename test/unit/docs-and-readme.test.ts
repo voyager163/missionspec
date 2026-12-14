@@ -20,7 +20,7 @@ describe('README, Documentation Skeleton & Governance Files (P0-T4)', () => {
     expect(readme).toContain('## How It Works');
     expect(readme).toContain('./assets/missionspec-lifecycle-dark.png');
     expect(readme).toContain('## Supported Clients');
-    expect(readme).toContain('Pending qualification');
+    expect(readme).toContain('docs/qualification/v1-qualification-bundle.json');
     expect(readme).toContain('## CLI at a Glance');
     expect(readme).toContain('## Why MissionSpec');
     expect(readme).toContain('## Documentation, Contributing, Acknowledgements & License');

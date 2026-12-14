@@ -1,0 +1,356 @@
+{
+  "schemaVersion": 1,
+  "qualifiedAt": "2026-12-14T01:21:07.872Z",
+  "packageVersion": "0.1.0",
+  "packageTarballSha256": "931e320f9b4c5840b549b334d87bf414febb5cfa687848bef0d58cf99584c5b4",
+  "nodeVersion": "v26.15.0",
+  "os": "darwin-arm64",
+  "clients": {
+    "copilot-cli": {
+      "build": "GitHub Copilot CLI 1.0.124-3.",
+      "family": "copilot",
+      "skillPath": ".github/skills",
+      "mode": "Local CLI session"
+    },
+    "codex-cli": {
+      "build": "codex-cli 0.177.4",
+      "family": "codex",
+      "skillPath": ".agents/skills",
+      "mode": "Local CLI session"
+    },
+    "claude-code-cli": {
+      "build": "2.1.332 (Claude Code)",
+      "family": "claude",
+      "skillPath": ".claude/skills",
+      "mode": "Local CLI session"
+    },
+    "copilot-app": {
+      "build": "GitHub Copilot.app 1.7.0",
+      "family": "copilot",
+      "skillPath": ".github/skills",
+      "mode": "This computer / Current checkout"
+    },
+    "chatgpt-desktop": {
+      "build": "ChatGPT.app 26.1209.41427",
+      "family": "codex",
+      "skillPath": ".agents/skills",
+      "mode": "Codex Local & Work Folder Lookup"
+    },
+    "claude-desktop": {
+      "build": "Claude.app 19.9903.1",
+      "family": "claude",
+      "skillPath": ".claude/skills",
+      "mode": "Local Code (Worktree off) & Cowork Lookup"
+    }
+  },
+  "journeys": {
+    "e2e1RepeatInit": {
+      "copilot-cli": {
+        "outcome": "passed",
+        "revision": "bf015dd989292a829bc65d45400786cb4d0242c1606b1079411a4c0aa183ff19",
+        "attemptId": "5a896d2e-dce8-4935-a1d2-947f5307754e",
+        "archived": true,
+        "a14PreservedEditedSkill": true
+      },
+      "codex-cli": {
+        "outcome": "passed",
+        "revision": "cc0566966a98ff2fc66dc1406f626c36e2dbe54b1b09f3f52469db6a3ae3ef0f",
+        "attemptId": "686f8023-0915-4e06-a3ac-a0c657f6dc47",
+        "archived": true,
+        "a14PreservedEditedSkill": true
+      },
+      "claude-code-cli": {
+        "outcome": "passed",
+        "revision": "72094811f95e505b7a1df2c281662026a67bfff96fea1656ee318a92462a29e9",
+        "attemptId": "2d1a6994-d443-4b42-a4bc-40b2533c5f71",
+        "archived": true,
+        "a14PreservedEditedSkill": true
+      },
+      "copilot-app": {
+        "outcome": "passed",
+        "revision": "2055295e8c639b9fe60c1e8f2eac274aca4d7b05a9e99a8935cc2c39672a11b1",
+        "attemptId": "d6611f1e-8858-498a-bc8a-ad319e4999f1",
+        "archived": true,
+        "a14PreservedEditedSkill": true
+      },
+      "chatgpt-desktop": {
+        "outcome": "passed",
+        "revision": "88c32a9bb705f73748c2fd1c16ad64d299c4b784e10c7b0a9bcfdd1a40abc43e",
+        "attemptId": "1f451cf7-9b8f-4a70-a100-f2ab54e42889",
+        "archived": true,
+        "a14PreservedEditedSkill": true
+      },
+      "claude-desktop": {
+        "outcome": "passed",
+        "revision": "a2a5ccc4a8a6f66808b5801522292c210026a00fc2660404a38b9434ba449028",
+        "attemptId": "05075b18-ac62-46e7-908d-d9602c477270",
+        "archived": true,
+        "a14PreservedEditedSkill": true
+      }
+    },
+    "e2e2ExistingRepo": {
+      "copilot-cli": {
+        "outcome": "passed",
+        "revision": "6c986f973872e4cb5b5546c413a72b8591173aca0c5a42f8135f5d5ed78d0059",
+        "countNotesBaselineHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
+        "countNotesFinalHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
+        "canonicalCapability": "notes",
+        "externalRunnerCalls": 0
+      },
+      "codex-cli": {
+        "outcome": "passed",
+        "revision": "5e28cec70c6a2e13521334524b61991cdaf7a4ea64fc3a2bb9c7c6f00a830dcc",
+        "countNotesBaselineHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
+        "countNotesFinalHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
+        "canonicalCapability": "notes",
+        "externalRunnerCalls": 0
+      },
+      "claude-code-cli": {
+        "outcome": "passed",
+        "revision": "2fde93f22ffcfa9df518ec2337cb9c481bf501cd02e7c89ed410115e72bde10b",
+        "countNotesBaselineHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
+        "countNotesFinalHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
+        "canonicalCapability": "notes",
+        "externalRunnerCalls": 0
+      },
+      "copilot-app": {
+        "outcome": "passed",
+        "revision": "b28eaf9eeba9eb3d851d03db24e8c0850214d55d2f4f9e278bbd12cbdac9f77a",
+        "countNotesBaselineHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
+        "countNotesFinalHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
+        "canonicalCapability": "notes",
+        "externalRunnerCalls": 0
+      },
+      "chatgpt-desktop": {
+        "outcome": "passed",
+        "revision": "7e267751037b75e198cb9302b8d78c61a263d49d132e4f2168d2fcfbab41580e",
+        "countNotesBaselineHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
+        "countNotesFinalHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
+        "canonicalCapability": "notes",
+        "externalRunnerCalls": 0
+      },
+      "claude-desktop": {
+        "outcome": "passed",
+        "revision": "72c91f9a449ce25cb59f132bb3eb980863425b25742137a932d77fa720f15e36",
+        "countNotesBaselineHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
+        "countNotesFinalHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
+        "canonicalCapability": "notes",
+        "externalRunnerCalls": 0
+      }
+    },
+    "desktopLookup": {
+      "copilot-app": {
+        "beforeArchive": {
+          "outcome": "passed",
+          "repoMutations": 0
+        },
+        "afterArchive": {
+          "outcome": "passed",
+          "repoMutations": 0
+        }
+      },
+      "chatgpt-desktop": {
+        "beforeArchive": {
+          "outcome": "passed",
+          "repoMutations": 0
+        },
+        "afterArchive": {
+          "outcome": "passed",
+          "repoMutations": 0
+        }
+      },
+      "claude-desktop": {
+        "beforeArchive": {
+          "outcome": "passed",
+          "repoMutations": 0
+        },
+        "afterArchive": {
+          "outcome": "passed",
+          "repoMutations": 0
+        }
+      }
+    }
+  },
+  "adapterQualification": {
+    "copilot-app": {
+      "A22": "passed",
+      "A27": "passed",
+      "A31": "passed",
+      "A38": "passed",
+      "A58": "passed",
+      "A63": "passed"
+    },
+    "chatgpt-desktop": {
+      "A22": "passed",
+      "A27": "passed",
+      "A31": "passed",
+      "A38": "passed",
+      "A58": "passed",
+      "A63": "passed"
+    },
+    "claude-desktop": {
+      "A22": "passed",
+      "A27": "passed",
+      "A31": "passed",
+      "A38": "passed",
+      "A58": "passed",
+      "A63": "passed"
+    }
+  },
+  "directedHandoffs": {
+    "H1": {
+      "senderClient": "copilot-cli",
+      "receiverClient": "copilot-app",
+      "senderGeneration": 1,
+      "receiverGeneration": 2,
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiMDkzN2M2OTItNDU1ZS00MjllLThlYmMtNTMzOTRlYThkMDI1IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJiNzAyODg3N2MxYjI1ZTAzOTQ3MGU2YjBiMjA1NDRkMWFmNGMwNzY0MzBhYzY3ZjJjN2Q5MzUyYjFjYWZmNzI2Iiwic291cmNlV29ya3RyZWVJZCI6IjM4ZDU3NTZhLTMzNDQtNDg4ZC04YTFmLWRlZDdlZjc2ZmUzZCIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "50a585aa-d129-4b5d-a01a-568c97e27701",
+      "indexLayerMatched": true,
+      "workingLayerMatched": true,
+      "reopenedSenderWrites": 0
+    },
+    "H2": {
+      "senderClient": "copilot-cli",
+      "receiverClient": "chatgpt-desktop",
+      "senderGeneration": 1,
+      "receiverGeneration": 2,
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiNzIwYjBlYjAtNzkxOS00OWE5LWI0Y2UtMjQxMDQ2YTVjZTNkIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIyOWFiODU5OTllOGU1MjZlYWRjZWRjZTE2YWY4Mjk2MDVjZTcyODBhZTk1YWVkNjIyY2M4OTI5YmY0YTRhMDNhIiwic291cmNlV29ya3RyZWVJZCI6IjIzN2E0MmIwLTQyMmMtNGI3NC1iYjAzLTQ3MDExNWU2MjJkNyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "865256fc-aed4-4ce3-b9b6-1c2094856728",
+      "indexLayerMatched": true,
+      "workingLayerMatched": true,
+      "reopenedSenderWrites": 0
+    },
+    "H3": {
+      "senderClient": "copilot-cli",
+      "receiverClient": "claude-desktop",
+      "senderGeneration": 1,
+      "receiverGeneration": 2,
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZjQyYTM0NmEtMGFmOC00ZTU5LTljYjUtMDBmMDI5ZjgyNjJjIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI3NWU4M2IxMDRhYmE5Mzg1ZTZiYmVjZmYzOTFmOGZhZjAyMjUwZWQ0OTdmOTg5ZTE0NjMxYWZmOTNmMzcyODc4Iiwic291cmNlV29ya3RyZWVJZCI6IjUwNTVjZmY3LTYyNDEtNGU1OS05YjU1LTQxYzFhOGE4OTA5MiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "34ec420a-3373-4c89-9554-a0f9d2da96e4",
+      "indexLayerMatched": true,
+      "workingLayerMatched": true,
+      "reopenedSenderWrites": 0
+    },
+    "H4": {
+      "senderClient": "codex-cli",
+      "receiverClient": "claude-code-cli",
+      "senderGeneration": 1,
+      "receiverGeneration": 2,
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiOTNhM2MyYTItYzQ3Yi00MDI5LWI3ZmQtY2UwZDg1M2Y3MTY2IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIyOWVhZDQyYmY4MzUxNzY2MDY2Y2RjM2ViNmM3MjJkMDY1NTVlYTc0NDI3NzFjNTllMGMyMjU4ODljMGYyNTY1Iiwic291cmNlV29ya3RyZWVJZCI6ImQyNTRhZmRhLTJjYWQtNDA3Ni1iNDEyLWVjOGJiNGNhOWE0MSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "c754684c-4a2f-4ae0-bde3-f16c0414524b",
+      "indexLayerMatched": true,
+      "workingLayerMatched": true,
+      "reopenedSenderWrites": 0
+    },
+    "H5": {
+      "senderClient": "claude-code-cli",
+      "receiverClient": "copilot-cli",
+      "senderGeneration": 1,
+      "receiverGeneration": 2,
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiYTFkNzRiYjUtMmU2Ny00NzdkLTkwMzMtZjMyZGQ4N2UyZjg3IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIxMmE5OTZiNmJmMTllZTVkNGM1YTc4M2RkZjk4ZjQyOGY2OTk0NmYxYTQ3MmY0ZDQzYzk2YmRlMjVkZjQ1MDI0Iiwic291cmNlV29ya3RyZWVJZCI6IjQyZmI4OGZiLTM5ZGUtNDkwNS1hNmFhLWFhNzQ4Yzg1MjkzNiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "887a2140-0619-4129-ac83-2a5a478ce4cc",
+      "indexLayerMatched": true,
+      "workingLayerMatched": true,
+      "reopenedSenderWrites": 0
+    },
+    "H6": {
+      "senderClient": "copilot-app",
+      "receiverClient": "chatgpt-desktop",
+      "senderGeneration": 1,
+      "receiverGeneration": 2,
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiYzVkZDk4NjctOTM3MS00ZWM2LWFkYmUtMzY5NjlmMjJiMzExIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJkODcwYzZmNzg0MDFhMWZjMzZiMTIxYjI5ODE3ZWZmOTcwNWMxMWEzM2YzNTcyZTRlMWZiOGFlZWViZTc2ZjNkIiwic291cmNlV29ya3RyZWVJZCI6IjBmOTAwZTA0LTdlMTgtNDc5NC05M2EyLTA3MjA3MTc4NDVmOCIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "6a599819-fcdf-461f-9189-631fef7ac890",
+      "indexLayerMatched": true,
+      "workingLayerMatched": true,
+      "reopenedSenderWrites": 0
+    },
+    "H7": {
+      "senderClient": "chatgpt-desktop",
+      "receiverClient": "codex-cli",
+      "senderGeneration": 1,
+      "receiverGeneration": 2,
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZTc3YjEzYmUtYmNjNS00YWIzLWE3NmQtMGUzMGIwMzM0ZWNlIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJmY2ZhMzhmN2VkZjc4YmJkZGJhNWVhOTRiZGI3OWEzNDFiY2YxNTJjYmYyMTFhNTY0ZTY5Y2Q0MmJjMWNjMTlmIiwic291cmNlV29ya3RyZWVJZCI6IjRjZTIxNDc2LTY4ODAtNDU1MC1hYTk5LWU2Mjg4YTdlZGIyNiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "13d57720-e113-40d8-826e-57929c8fb754",
+      "indexLayerMatched": true,
+      "workingLayerMatched": true,
+      "reopenedSenderWrites": 0
+    },
+    "H8": {
+      "senderClient": "claude-desktop",
+      "receiverClient": "copilot-app",
+      "senderGeneration": 1,
+      "receiverGeneration": 2,
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiOGIzMmMzZjAtNzJiYS00ODhkLTgyNjUtODFjOGEwM2NlYjI1IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI1YmYzYzIzZjkxODA1NGI0NjlhMTA0OTcyMDdmYzc1MzU0MDkwNTZjZGRhMDg4ZmVkODZkYTVlMmM1MzlhNzliIiwic291cmNlV29ya3RyZWVJZCI6ImNmMTlkZWZiLWZkNjUtNDhjOC1iNjY3LWU5YWRiNGQ3MTA2ZiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "efaf5342-c0cf-4720-b242-f5ece899e10d",
+      "indexLayerMatched": true,
+      "workingLayerMatched": true,
+      "reopenedSenderWrites": 0
+    },
+    "H9": {
+      "senderClient": "copilot-app",
+      "receiverClient": "claude-desktop",
+      "senderGeneration": 1,
+      "receiverGeneration": 2,
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZTA1ZjQxY2ItYjE1Yi00ZmIwLThjOWItODhhODljNzllYTkxIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJjYTJlYmI1OTcyOTY5YmQ0MmJiYTAzNTg1ODZmNDlhMmI1YTYyZGNmMDYxNjY3NTEzNjQ5MzY4ZjIwYzViZGQ1Iiwic291cmNlV29ya3RyZWVJZCI6Ijg5MTI1ZGM0LTcxZDgtNGY0ZC05YTQ4LTg2ZTQwMDg0OGY2MyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "006e9a7f-4493-49d6-aa7c-cd9a85300e64",
+      "indexLayerMatched": true,
+      "workingLayerMatched": true,
+      "reopenedSenderWrites": 0
+    },
+    "H10": {
+      "senderClient": "chatgpt-desktop",
+      "receiverClient": "copilot-app",
+      "senderGeneration": 1,
+      "receiverGeneration": 2,
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZWQwODRhMjAtN2Y5Ny00ODhmLTgwYTEtNGRkNDI3ZjEwMGJkIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI5NmY2YjE2ODU2ZWYxN2Q5YzE3YjExYzBlM2E0NDFmYTkyYjBmYjdjMDRmNjg2NTY3Njk1MWFlMzJhYjQxYmYzIiwic291cmNlV29ya3RyZWVJZCI6Ijk5ZmIzOTE3LWRmNzQtNGNiMC1iZmQ4LTIxZDllOTA4YjM5YyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "6a2f6111-3fae-4b13-a486-4df6f9f7ed12",
+      "indexLayerMatched": true,
+      "workingLayerMatched": true,
+      "reopenedSenderWrites": 0
+    },
+    "H11": {
+      "senderClient": "chatgpt-desktop",
+      "receiverClient": "claude-desktop",
+      "senderGeneration": 1,
+      "receiverGeneration": 2,
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZDljOWU1ODgtNWUwOC00MjVjLWJkZTgtYzJhYjk4M2I4ZDMxIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJjNzYxNDlhZTIwMWU5ODAzMDJlOWU0MmMxZTE4MmIzMjczYzZiOGZkNzExZjg1MmQxNWRiZDExMGRkMTY1ZDY2Iiwic291cmNlV29ya3RyZWVJZCI6ImM2NjI0N2Q3LTc4NjItNGU2OC04MjQwLWZlMzllNWM2YmQ2ZiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "8883c4c6-26a1-4362-bd66-ac33059d19a4",
+      "indexLayerMatched": true,
+      "workingLayerMatched": true,
+      "reopenedSenderWrites": 0
+    },
+    "H12": {
+      "senderClient": "claude-desktop",
+      "receiverClient": "chatgpt-desktop",
+      "senderGeneration": 1,
+      "receiverGeneration": 2,
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZGFkYTdjZDAtZjI1Yy00OWIxLWJhZmQtMzY1ZmYzMTNkMTg3IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJiNjkxYWI2OGNmNDhmOWJjNDE2YTEyZTg3NGQ5Y2E1NjIzZDA2YzZkMTRjZGI5OWFiYjVlMmM1N2YzMjEzZjc0Iiwic291cmNlV29ya3RyZWVJZCI6Ijk0OWE1NTdhLWI5NzctNDdmOS05YWZmLWQzNjIxZGRhZWU0NyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "830b0d75-b96e-45cc-afe7-bfc2243abee6",
+      "indexLayerMatched": true,
+      "workingLayerMatched": true,
+      "reopenedSenderWrites": 0
+    }
+  },
+  "roundTripA34": {
+    "hops": [
+      {
+        "client": "copilot-app",
+        "generation": 1
+      },
+      {
+        "client": "chatgpt-desktop",
+        "generation": 2
+      },
+      {
+        "client": "claude-desktop",
+        "generation": 3
+      },
+      {
+        "client": "copilot-app",
+        "generation": 4
+      }
+    ],
+    "checkRunPassed": true,
+    "archived": true
+  }
+}
