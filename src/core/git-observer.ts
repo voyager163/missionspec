@@ -285,10 +285,10 @@ export function parseAndAssertSupportedGitVersion(rawVersionText: string): {
   const m = /git version (\d+)\.(\d+)/i.exec(rawVersionText.trim());
   const major = m?.[1] ? Number.parseInt(m[1], 10) : NaN;
   const minor = m?.[2] ? Number.parseInt(m[2], 10) : NaN;
-  if (!Number.isInteger(major) || !Number.isInteger(minor) || major < 2 || (major === 2 && minor < 36)) {
+  if (!Number.isInteger(major) || !Number.isInteger(minor) || major < 2 || (major === 2 && minor < 42)) {
     throw new MissionSpecError(
       'OPERATION_FAILED',
-      `MissionSpec requires Git >= 2.36.0 for --no-lazy-fetch read-only observation (found "${rawVersionText.trim() || 'unknown'}").`,
+      `MissionSpec requires Git >= 2.42.0 with --no-lazy-fetch support for read-only observation (found "${rawVersionText.trim() || 'unknown'}").`,
     );
   }
   return { major, minor };
@@ -360,7 +360,7 @@ function resolveTrustedGitExecutableSync(
     const probeEnv = createObservationalGitEnv({ ...sourceEnv, PATH: safePathEnv });
     let versionOut = '';
     try {
-      versionOut = execFileSync(chosenGitReal, ['--version'], {
+      versionOut = execFileSync(chosenGitReal, ['--no-optional-locks', '--no-lazy-fetch', '--version'], {
         encoding: 'utf8',
         windowsHide: true,
         env: probeEnv,
@@ -368,7 +368,7 @@ function resolveTrustedGitExecutableSync(
     } catch (err: unknown) {
       throw new MissionSpecError(
         'OPERATION_FAILED',
-        `Failed to query Git version from "${chosenGitReal}": ${err instanceof Error ? err.message : String(err)}`,
+        `Git binary "${chosenGitReal}" lacks required --no-lazy-fetch capability (MissionSpec requires Git >= 2.42.0): ${err instanceof Error ? err.message : String(err)}`,
       );
     }
     parseAndAssertSupportedGitVersion(versionOut);
@@ -630,12 +630,20 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
   return { worktreeRoot, gitAdminDir, gitCommonDir };
 }
 
+interface InspectedConfigStamp {
+  absPath: string;
+  dev: number;
+  ino: number;
+  size: number;
+  mtimeMs: number;
+}
+
 interface InspectedRepoGitState {
   worktreeRoot: string;
   gitAdminDir: string;
   gitCommonDir: string;
   neutralizationArgs: string[];
-  sanitizedConfigText: string;
+  configStamps: InspectedConfigStamp[];
   userName: string | null;
 }
 
@@ -643,15 +651,47 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
   const { worktreeRoot, gitAdminDir, gitCommonDir } = resolveVerifiedGitConfigRootsSync(startCwd);
   const filterNames = new Set<string>();
   const diffNames = new Set<string>();
-  const coreSettings = new Map<string, string>();
-  let objectFormat = null as string | null;
+  const configStamps: InspectedConfigStamp[] = [];
+  let hasLocalAutoCrlf = false;
   let userName = null as string | null;
 
   const validDriverName = (name: string): boolean =>
     name.length > 0 && !/[\0\r\n=]/.test(name) && !name.startsWith('-');
 
   const allowedRoots = Array.from(new Set([gitAdminDir, gitCommonDir, worktreeRoot]));
-  const findContainingRoot = (candidateAbs: string): { root: string; relPosix: string } => {
+  const resolveRawIncludePath = (
+    configDirAbs: string,
+    rawIncludeTarget: string,
+  ): { root: string; relPosix: string } => {
+    const normalizedTarget = rawIncludeTarget.startsWith('./')
+      ? rawIncludeTarget.slice(2)
+      : rawIncludeTarget;
+    if (
+      !normalizedTarget ||
+      normalizedTarget.includes('\0') ||
+      normalizedTarget.includes('\\') ||
+      normalizedTarget.startsWith('~') ||
+      normalizedTarget.includes('%(') ||
+      normalizedTarget.includes('*') ||
+      normalizedTarget.includes('?') ||
+      path.isAbsolute(normalizedTarget) ||
+      /^[A-Za-z]:/.test(normalizedTarget)
+    ) {
+      throw new MissionSpecError(
+        'OPERATION_FAILED',
+        'Uninspectable Git config include path encountered during read-only observation.',
+      );
+    }
+    const rawParts = normalizedTarget.split('/');
+    if (rawParts.some((p) => p === '' || p === '.' || p === '..')) {
+      throw new MissionSpecError(
+        'OPERATION_FAILED',
+        'Parent or dot traversal is not permitted in Git config include paths.',
+      );
+    }
+    for (const seg of rawParts) assertSingleBasename(seg, 'git-config include');
+    resolveSafeWorktreePath(configDirAbs, normalizedTarget);
+    const candidateAbs = path.join(configDirAbs, ...rawParts);
     for (const root of allowedRoots) {
       const rel = path.relative(root, candidateAbs);
       if (rel && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) {
@@ -662,95 +702,8 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
     }
     throw new MissionSpecError(
       'OPERATION_FAILED',
-      'Git config path escapes verified worktree and administrative roots.',
+      'Git config include path escapes verified worktree and administrative roots.',
     );
-  };
-
-  const resolveRawIncludePath = (
-    configDirAbs: string,
-    rawIncludeTarget: string,
-  ): { root: string; relPosix: string } | null => {
-    if (
-      !rawIncludeTarget ||
-      rawIncludeTarget.includes('\0') ||
-      rawIncludeTarget.includes('\\') ||
-      rawIncludeTarget.startsWith('~') ||
-      rawIncludeTarget.includes('%(') ||
-      rawIncludeTarget.includes('*') ||
-      rawIncludeTarget.includes('?') ||
-      path.isAbsolute(rawIncludeTarget) ||
-      /^[A-Za-z]:/.test(rawIncludeTarget)
-    ) {
-      throw new MissionSpecError(
-        'OPERATION_FAILED',
-        'Uninspectable Git config include path encountered during read-only observation.',
-      );
-    }
-    const rawParts = rawIncludeTarget.split('/');
-    if (rawParts.some((p) => p === '') || rawParts[rawParts.length - 1] === '.' || rawParts[rawParts.length - 1] === '..') {
-      throw new MissionSpecError(
-        'OPERATION_FAILED',
-        'Malformed Git config include path encountered during read-only observation.',
-      );
-    }
-
-    let curDir = configDirAbs;
-    for (let i = 0; i < rawParts.length - 1; i++) {
-      const seg = rawParts[i]!;
-      if (seg === '.') continue;
-      if (seg === '..') {
-        const curStat = fs.lstatSync(curDir);
-        if (curStat.isSymbolicLink() || !curStat.isDirectory()) {
-          throw new MissionSpecError('OPERATION_FAILED', 'Invalid parent directory in Git config include.');
-        }
-        const parentDir = path.dirname(curDir);
-        if (parentDir === curDir || !allowedRoots.some((r) => isInsideOrEqualDir(r, parentDir))) {
-          throw new MissionSpecError(
-            'OPERATION_FAILED',
-            'Git config include traversal escapes verified roots.',
-          );
-        }
-        curDir = parentDir;
-        continue;
-      }
-      assertSingleBasename(seg, 'git-config include');
-      const nextDir = path.join(curDir, seg);
-      if (!allowedRoots.some((r) => isInsideOrEqualDir(r, nextDir))) {
-        throw new MissionSpecError(
-          'OPERATION_FAILED',
-          'Git config include directory escapes verified roots.',
-        );
-      }
-      let st: fs.Stats;
-      try {
-        st = fs.lstatSync(nextDir);
-      } catch (err: unknown) {
-        const code = err && typeof err === 'object' && 'code' in err ? err.code : '';
-        if (code === 'ENOENT') {
-          for (let j = i + 1; j < rawParts.length - 1; j++) {
-            if (rawParts[j] === '..') {
-              throw new MissionSpecError(
-                'OPERATION_FAILED',
-                'Git config include cannot traverse ".." across missing directory.',
-              );
-            }
-          }
-          return null;
-        }
-        throw new MissionSpecError('OPERATION_FAILED', 'Unable to inspect Git config include directory.');
-      }
-      if (st.isSymbolicLink() || !st.isDirectory()) {
-        throw new MissionSpecError(
-          'OPERATION_FAILED',
-          'Symlink or non-directory encountered in Git config include path.',
-        );
-      }
-      curDir = nextDir;
-    }
-
-    const leaf = rawParts[rawParts.length - 1]!;
-    assertSingleBasename(leaf, 'git-config include');
-    return findContainingRoot(path.join(curDir, leaf));
   };
 
   const inspectConfigAt = (
@@ -768,6 +721,13 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
       label: `git-config:${relPosix}`,
     });
     if (!readRes) return;
+    configStamps.push({
+      absPath: readRes.absPath,
+      dev: readRes.stat.dev,
+      ino: readRes.stat.ino,
+      size: readRes.stat.size,
+      mtimeMs: readRes.stat.mtimeMs,
+    });
     const fileIdentity = `${readRes.stat.dev}:${readRes.stat.ino}`;
     if (activeStack.has(fileIdentity)) {
       throw new MissionSpecError('OPERATION_FAILED', 'Cyclic Git config include detected.');
@@ -801,14 +761,10 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
         currentSub = secSub;
         if (hasSub && secSub !== null) {
           if (secType === 'filter') {
-            if (!validDriverName(secSub)) {
-              throw new MissionSpecError('OPERATION_FAILED', 'Invalid Git filter driver name.');
-            }
+            if (!validDriverName(secSub)) throw new MissionSpecError('OPERATION_FAILED', 'Invalid Git filter driver name.');
             filterNames.add(secSub);
           } else if (secType === 'diff') {
-            if (!validDriverName(secSub)) {
-              throw new MissionSpecError('OPERATION_FAILED', 'Invalid Git diff driver name.');
-            }
+            if (!validDriverName(secSub)) throw new MissionSpecError('OPERATION_FAILED', 'Invalid Git diff driver name.');
             diffNames.add(secSub);
           }
         }
@@ -828,25 +784,14 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
         const wtTarget = path.resolve(gitCommonDir, rawVal);
         assertNoSymlinkInAbsoluteChainSync(wtTarget, 'core.worktree');
         if (fs.realpathSync.native(wtTarget) !== worktreeRoot) {
-          throw new MissionSpecError(
-            'OPERATION_FAILED',
-            'Conflicting core.worktree configuration escapes verified worktree root.',
-          );
+          throw new MissionSpecError('OPERATION_FAILED', 'Conflicting core.worktree configuration escapes verified worktree root.');
         }
       } else if (qualifiedKey === 'core.bare' && rawVal.trim().toLowerCase() === 'true') {
         throw new MissionSpecError('OPERATION_FAILED', 'Bare Git repositories are not supported.');
-      } else if (qualifiedKey === 'core.filemode' && /^(true|false)$/i.test(rawVal.trim())) {
-        coreSettings.set('filemode', rawVal.trim().toLowerCase());
-      } else if (qualifiedKey === 'core.ignorecase' && /^(true|false)$/i.test(rawVal.trim())) {
-        coreSettings.set('ignorecase', rawVal.trim().toLowerCase());
-      } else if (qualifiedKey === 'core.precomposeunicode' && /^(true|false)$/i.test(rawVal.trim())) {
-        coreSettings.set('precomposeunicode', rawVal.trim().toLowerCase());
-      } else if (qualifiedKey === 'core.autocrlf' && /^(true|false|input)$/i.test(rawVal.trim())) {
-        coreSettings.set('autocrlf', rawVal.trim().toLowerCase());
-      } else if (qualifiedKey === 'core.eol' && /^(lf|crlf|native)$/i.test(rawVal.trim())) {
-        coreSettings.set('eol', rawVal.trim().toLowerCase());
-      } else if (qualifiedKey === 'extensions.objectformat' && /^(sha1|sha256)$/i.test(rawVal.trim())) {
-        objectFormat = rawVal.trim().toLowerCase();
+      } else if (qualifiedKey === 'extensions.refstorage' && rawVal.trim().toLowerCase() !== 'files') {
+        throw new MissionSpecError('OPERATION_FAILED', `Unsupported Git extensions.refStorage "${rawVal.trim()}"; MissionSpec v1 requires files ref storage.`);
+      } else if (qualifiedKey === 'core.autocrlf') {
+        hasLocalAutoCrlf = true;
       } else if (qualifiedKey === 'user.name' && !/[\0\r\n]/.test(rawVal)) {
         userName = rawVal.trim() || null;
       }
@@ -861,9 +806,7 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
       if (inlineDriverMatch?.[1] && inlineDriverMatch[2]) {
         const kind = inlineDriverMatch[1].toLowerCase();
         const drvName = inlineDriverMatch[2];
-        if (!validDriverName(drvName)) {
-          throw new MissionSpecError('OPERATION_FAILED', `Invalid Git ${kind} driver name.`);
-        }
+        if (!validDriverName(drvName)) throw new MissionSpecError('OPERATION_FAILED', `Invalid Git ${kind} driver name.`);
         if (kind === 'filter') filterNames.add(drvName);
         else diffNames.add(drvName);
       }
@@ -874,9 +817,7 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
         /^includeif\..+\.path$/i.test(rawKey);
       if (isIncludePath) {
         const contained = resolveRawIncludePath(configDirAbs, rawVal);
-        if (contained) {
-          inspectConfigAt(contained.root, contained.relPosix, false, depth + 1, nextStack);
-        }
+        inspectConfigAt(contained.root, contained.relPosix, false, depth + 1, nextStack);
       }
     }
   };
@@ -886,60 +827,71 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
   inspectConfigAt(gitCommonDir, 'config.worktree', false, 0, new Set());
   if (gitAdminDir !== gitCommonDir) inspectConfigAt(gitAdminDir, 'config.worktree', false, 0, new Set());
 
-  if (!coreSettings.has('autocrlf')) {
-    const winAutoCrlf = readWin32SystemAutoCrlfPureFsSync();
-    if (winAutoCrlf) coreSettings.set('autocrlf', winAutoCrlf);
-  }
-
   const neutralizationArgs: string[] = [];
-  if (coreSettings.has('autocrlf')) {
-    neutralizationArgs.push('-c', `core.autocrlf=${coreSettings.get('autocrlf')!}`);
+  if (!hasLocalAutoCrlf) {
+    const winAutoCrlf = readWin32SystemAutoCrlfPureFsSync();
+    if (winAutoCrlf) neutralizationArgs.push('-c', `core.autocrlf=${winAutoCrlf}`);
   }
   for (const name of [...filterNames].sort()) {
     neutralizationArgs.push(
-      '-c',
-      `filter.${name}.clean=`,
-      '-c',
-      `filter.${name}.smudge=`,
-      '-c',
-      `filter.${name}.process=`,
-      '-c',
-      `filter.${name}.required=false`,
+      '-c', `filter.${name}.clean=`,
+      '-c', `filter.${name}.smudge=`,
+      '-c', `filter.${name}.process=`,
+      '-c', `filter.${name}.required=false`,
     );
   }
   for (const name of [...diffNames].sort()) {
     neutralizationArgs.push(
-      '-c',
-      `diff.${name}.textconv=`,
-      '-c',
-      `diff.${name}.command=`,
-      '-c',
-      `diff.${name}.cachetextconv=false`,
+      '-c', `diff.${name}.textconv=`,
+      '-c', `diff.${name}.command=`,
+      '-c', `diff.${name}.cachetextconv=false`,
     );
   }
 
-  const cfgLines = [
-    '[core]',
-    `\trepositoryformatversion = ${objectFormat === 'sha256' ? '1' : '0'}`,
-    '\tbare = false',
-    '\tsafecrlf = false',
-  ];
-  for (const [k, v] of coreSettings) cfgLines.push(`\t${k} = ${v}`);
-  if (objectFormat === 'sha256') {
-    cfgLines.push('[extensions]', '\tobjectformat = sha256');
-  }
-  if (userName) {
-    cfgLines.push('[user]', `\tname = "${userName.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
-  }
+  return { worktreeRoot, gitAdminDir, gitCommonDir, neutralizationArgs, configStamps, userName };
+}
 
-  return {
-    worktreeRoot,
-    gitAdminDir,
-    gitCommonDir,
-    neutralizationArgs,
-    sanitizedConfigText: `${cfgLines.join('\n')}\n`,
-    userName,
-  };
+function verifyGitObjectStoreLayoutSync(gitCommonDir: string): void {
+  const objectsDir = path.join(gitCommonDir, 'objects');
+  assertNoSymlinkInAbsoluteChainSync(objectsDir, 'git objects directory');
+  if (!fs.lstatSync(objectsDir).isDirectory()) {
+    throw new MissionSpecError('OPERATION_FAILED', 'Git objects path is not a directory.');
+  }
+  for (const ent of fs.readdirSync(objectsDir)) {
+    assertSingleBasename(ent, 'git objects entry');
+    const childPath = path.join(objectsDir, ent);
+    const st = fs.lstatSync(childPath);
+    if (st.isSymbolicLink()) {
+      throw new MissionSpecError('OPERATION_FAILED', 'Symbolic link is not permitted inside .git/objects.');
+    }
+    if (ent === 'info' && st.isDirectory()) {
+      for (const infoEnt of fs.readdirSync(childPath)) {
+        assertSingleBasename(infoEnt, 'git objects/info entry');
+        if (infoEnt === 'alternates') {
+          throw new MissionSpecError('OPERATION_FAILED', 'Git object alternates are not permitted during read-only observation.');
+        }
+        if (fs.lstatSync(path.join(childPath, infoEnt)).isSymbolicLink()) {
+          throw new MissionSpecError('OPERATION_FAILED', 'Symbolic link is not permitted inside .git/objects/info.');
+        }
+      }
+    } else if (st.isDirectory()) {
+      for (const subEnt of fs.readdirSync(childPath)) {
+        assertSingleBasename(subEnt, 'git objects child');
+        if (fs.lstatSync(path.join(childPath, subEnt)).isSymbolicLink()) {
+          throw new MissionSpecError('OPERATION_FAILED', 'Symbolic link is not permitted inside .git/objects.');
+        }
+      }
+    }
+  }
+}
+
+function verifyConfigStampsUnchangedSync(stamps: readonly InspectedConfigStamp[]): void {
+  for (const s of stamps) {
+    const cur = fs.lstatSync(s.absPath);
+    if (cur.isSymbolicLink() || !cur.isFile() || cur.dev !== s.dev || cur.ino !== s.ino || cur.size !== s.size || cur.mtimeMs !== s.mtimeMs) {
+      throw new MissionSpecError('OPERATION_FAILED', 'Repository Git configuration changed concurrently during read-only observation.');
+    }
+  }
 }
 
 function resolvePinnedRefOidSync(
@@ -949,30 +901,15 @@ function resolvePinnedRefOidSync(
 ): { leafRef: string; oid: string | null } {
   let curRef = startRef;
   for (let depth = 0; depth < 5; depth++) {
-    if (
-      !curRef.startsWith('refs/') ||
-      curRef.includes('\0') ||
-      curRef.includes('\\') ||
-      curRef.includes('..') ||
-      curRef.split('/').some((s) => !s || s === '.')
-    ) {
+    if (!curRef.startsWith('refs/') || curRef.includes('\0') || curRef.includes('\\') || curRef.includes('..') || curRef.split('/').some((s) => !s || s === '.')) {
       throw new MissionSpecError('OPERATION_FAILED', `Invalid symbolic ref "${curRef}" in HEAD.`);
     }
     const adminRef = readPinnedRegularFileInRootSync(gitAdminDir, curRef, { required: false });
-    const commonRef =
-      adminRef ??
-      (gitCommonDir !== gitAdminDir
-        ? readPinnedRegularFileInRootSync(gitCommonDir, curRef, { required: false })
-        : null);
+    const commonRef = adminRef ?? (gitCommonDir !== gitAdminDir ? readPinnedRegularFileInRootSync(gitCommonDir, curRef, { required: false }) : null);
     if (commonRef) {
       const val = commonRef.bytes.toString('utf8').trim();
-      if (val.startsWith('ref:')) {
-        curRef = val.slice(4).trim();
-        continue;
-      }
-      if (/^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(val)) {
-        return { leafRef: curRef, oid: val.toLowerCase() };
-      }
+      if (val.startsWith('ref:')) { curRef = val.slice(4).trim(); continue; }
+      if (/^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(val)) return { leafRef: curRef, oid: val.toLowerCase() };
       throw new MissionSpecError('OPERATION_FAILED', `Malformed Git ref content in "${curRef}".`);
     }
     const packed = readPinnedRegularFileInRootSync(gitCommonDir, 'packed-refs', { required: false });
@@ -992,168 +929,115 @@ function resolvePinnedRefOidSync(
   throw new MissionSpecError('OPERATION_FAILED', 'Symbolic ref indirection limit exceeded.');
 }
 
-function writeNoFollowFileSync(filePath: string, bytes: Buffer | string): void {
-  const fd = fs.openSync(
-    filePath,
-    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0),
-    0o600,
-  );
+function parseUserNameFromConfigText(rawConfigText: string): string | null {
+  let currentSection = '';
+  let resolved: string | null = null;
   try {
-    fs.writeFileSync(fd, bytes);
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
-function cleanupBoundTempDirSync(
-  parentPath: string,
-  parentDev: number,
-  parentIno: number,
-  leafName: string,
-  dirDev: number,
-  dirIno: number,
-): void {
-  const dirFlags =
-    fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_DIRECTORY ?? 0);
-  const savedCwd = process.cwd();
-  const openFds: number[] = [];
-  const emptyCurrentPinnedDir = (curStat: fs.Stats): void => {
-    for (const entName of fs.readdirSync('.')) {
-      assertSingleBasename(entName, 'sanitized-git-dir');
-      const entStat = fs.lstatSync(entName);
-      if (!entStat.isSymbolicLink() && entStat.isDirectory()) {
-        const childFd = fs.openSync(entName, dirFlags);
-        openFds.push(childFd);
-        const childFstat = fs.fstatSync(childFd);
-        if (childFstat.dev !== entStat.dev || childFstat.ino !== entStat.ino) {
-          throw new Error('Child directory identity changed during cleanup.');
-        }
-        process.chdir(entName);
-        emptyCurrentPinnedDir(childFstat);
-        process.chdir('..');
-        const backStat = fs.lstatSync('.');
-        if (backStat.dev !== curStat.dev || backStat.ino !== curStat.ino) {
-          throw new Error('Parent directory identity changed during cleanup.');
-        }
-        fs.rmdirSync(entName);
-      } else {
-        fs.unlinkSync(entName);
+    for (const line of stripGitConfigCommentAndJoinLogicalLines(rawConfigText)) {
+      if (line.startsWith('[')) {
+        const secMatch = /^\[\s*([A-Za-z0-9-]+)(?:\.([A-Za-z0-9._-]+)|\s+"((?:\\.|[^"\\])*)")?\s*\]$/.exec(line);
+        currentSection = secMatch && !secMatch[2] && secMatch[3] === undefined ? (secMatch[1] ?? '').toLowerCase() : '';
+        continue;
+      }
+      const eqIdx = line.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const rawKey = line.slice(0, eqIdx).trim().toLowerCase();
+      const rawVal = unquoteGitConfigValue(line.slice(eqIdx + 1)).trim();
+      if (((currentSection === 'user' && rawKey === 'name') || rawKey === 'user.name') && rawVal && !/[\0\r\n]/.test(rawVal)) {
+        resolved = rawVal;
       }
     }
-  };
-  try {
-    const pFd = fs.openSync(parentPath, dirFlags);
-    openFds.push(pFd);
-    const pStat = fs.fstatSync(pFd);
-    if (pStat.dev !== parentDev || pStat.ino !== parentIno) return;
-    process.chdir(parentPath);
-    const dotParent = fs.lstatSync('.');
-    if (dotParent.dev !== parentDev || dotParent.ino !== parentIno) return;
-    const leafStat = fs.lstatSync(leafName);
-    if (leafStat.isSymbolicLink() || !leafStat.isDirectory() || leafStat.dev !== dirDev || leafStat.ino !== dirIno) {
-      return;
-    }
-    const dFd = fs.openSync(leafName, dirFlags);
-    openFds.push(dFd);
-    const dStat = fs.fstatSync(dFd);
-    if (dStat.dev !== dirDev || dStat.ino !== dirIno) return;
-    process.chdir(leafName);
-    emptyCurrentPinnedDir(dStat);
-    process.chdir(parentPath);
-    fs.rmdirSync(leafName);
   } catch {
-    /* ignore cleanup failures */
-  } finally {
-    try {
-      process.chdir(savedCwd);
-    } catch {
-      /* ignore */
-    }
-    for (let i = openFds.length - 1; i >= 0; i--) {
-      try {
-        fs.closeSync(openFds[i]!);
-      } catch {
-        /* ignore */
-      }
-    }
+    return null;
   }
+  return resolved;
 }
 
-function createSanitizedGitAdminViewSync(state: InspectedRepoGitState): {
-  sanitizedGitDir: string;
-  objectsDir: string;
-  cleanup: () => void;
-} {
-  const objectsDir = path.join(state.gitCommonDir, 'objects');
-  assertNoSymlinkInAbsoluteChainSync(objectsDir, 'git objects directory');
-  if (!fs.lstatSync(objectsDir).isDirectory()) {
-    throw new MissionSpecError('OPERATION_FAILED', 'Git objects path is not a directory.');
-  }
-  const alternatesPath = path.join(objectsDir, 'info', 'alternates');
-  try {
-    fs.lstatSync(alternatesPath);
-    throw new MissionSpecError(
-      'OPERATION_FAILED',
-      'Git object alternates are not permitted during isolated read-only observation.',
-    );
-  } catch (err: unknown) {
-    if (err instanceof MissionSpecError) throw err;
-    const code = err && typeof err === 'object' && 'code' in err ? err.code : '';
-    if (code !== 'ENOENT') {
-      throw new MissionSpecError('OPERATION_FAILED', 'Unable to inspect Git objects/info/alternates.');
-    }
-  }
+export function readGlobalGitUserNamePureFsSync(sourceEnv: NodeJS.ProcessEnv = process.env): string | null {
+  const candidates: string[] = [];
+  const home = sourceEnv.HOME?.trim() || sourceEnv.USERPROFILE?.trim() || os.homedir();
+  const xdg = sourceEnv.XDG_CONFIG_HOME?.trim();
+  if (xdg && path.isAbsolute(xdg)) candidates.push(path.join(xdg, 'git', 'config'));
+  else if (home && path.isAbsolute(home)) candidates.push(path.join(home, '.config', 'git', 'config'));
+  if (home && path.isAbsolute(home)) candidates.push(path.join(home, '.gitconfig'));
 
-  const headRead = readPinnedRegularFileInRootSync(state.gitAdminDir, 'HEAD', {
-    required: true,
-    label: 'HEAD',
-  });
-  const headBytes = headRead!.bytes;
-  const headText = headBytes.toString('utf8').trim();
-  const startRef = headText.startsWith('ref:') ? headText.slice(4).trim() : null;
-  const resolvedSymRef = startRef
-    ? resolvePinnedRefOidSync(state.gitAdminDir, state.gitCommonDir, startRef)
-    : null;
-  const indexRead = readPinnedRegularFileInRootSync(state.gitAdminDir, 'index', {
-    required: false,
-    label: 'index',
-  });
-  const excludeRead = readPinnedRegularFileInRootSync(state.gitCommonDir, 'info/exclude', {
-    required: false,
-    label: 'info/exclude',
-  });
-
-  const tmpRoot = fs.realpathSync.native(os.tmpdir());
-  const parentStat = fs.lstatSync(tmpRoot);
-  const createdDir = fs.mkdtempSync(path.join(tmpRoot, 'ms-git-obs-'));
-  fs.chmodSync(createdDir, 0o700);
-  const dirStat = fs.lstatSync(createdDir);
-  const leafName = path.basename(createdDir);
-  const cleanup = () =>
-    cleanupBoundTempDirSync(tmpRoot, parentStat.dev, parentStat.ino, leafName, dirStat.dev, dirStat.ino);
-
-  try {
-    writeNoFollowFileSync(path.join(createdDir, 'config'), state.sanitizedConfigText);
-    writeNoFollowFileSync(path.join(createdDir, 'HEAD'), headBytes);
-    fs.mkdirSync(path.join(createdDir, 'refs', 'heads'), { recursive: true, mode: 0o700 });
-    fs.mkdirSync(path.join(createdDir, 'objects'), { recursive: false, mode: 0o700 });
-    if (startRef && resolvedSymRef?.oid) {
-      const refFileAbs = path.join(createdDir, ...startRef.split('/'));
-      fs.mkdirSync(path.dirname(refFileAbs), { recursive: true, mode: 0o700 });
-      writeNoFollowFileSync(refFileAbs, `${resolvedSymRef.oid}\n`);
+  let resolved: string | null = null;
+  for (const cfgPath of candidates) {
+    try {
+      const parentDir = path.dirname(cfgPath);
+      const baseName = path.basename(cfgPath);
+      const parentStat = fs.lstatSync(parentDir);
+      if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) continue;
+      const readRes = readPinnedRegularFileInRootSync(parentDir, baseName, { required: false });
+      if (readRes) {
+        const parsed = parseUserNameFromConfigText(readRes.bytes.toString('utf8'));
+        if (parsed) resolved = parsed;
+      }
+    } catch {
+      /* ignore inaccessible global config */
     }
-    if (indexRead) {
-      writeNoFollowFileSync(path.join(createdDir, 'index'), indexRead.bytes);
-    }
-    if (excludeRead) {
-      fs.mkdirSync(path.join(createdDir, 'info'), { recursive: false, mode: 0o700 });
-      writeNoFollowFileSync(path.join(createdDir, 'info', 'exclude'), excludeRead.bytes);
-    }
-    return { sanitizedGitDir: createdDir, objectsDir, cleanup };
-  } catch (err) {
-    cleanup();
-    throw err;
   }
+  return resolved;
+}
+
+export async function detectSubmoduleGitlinkDriftPaths(worktreeRoot: string): Promise<string[]> {
+  const state = inspectRepositoryGitConfigSync(worktreeRoot);
+  const lsRes = await runGit(state.worktreeRoot, ['ls-files', '--stage', '-z']);
+  if (!lsRes.stdout) return [];
+  const dirtySubmodules: string[] = [];
+
+  for (const rec of lsRes.stdout.split('\0')) {
+    if (!rec) continue;
+    const tabIdx = rec.indexOf('\t');
+    if (tabIdx <= 0) continue;
+    const meta = rec.slice(0, tabIdx).trim().split(/\s+/);
+    const subRelPath = rec.slice(tabIdx + 1);
+    if (meta[0] !== '160000' || !meta[1] || !subRelPath) continue;
+    const expectedOid = meta[1].toLowerCase();
+    const subDir = resolveSafeWorktreePath(state.worktreeRoot, subRelPath);
+    let subDotGitStat: fs.Stats | null = null;
+    try {
+      subDotGitStat = fs.lstatSync(path.join(subDir, '.git'));
+    } catch (err: unknown) {
+      const code = err && typeof err === 'object' && 'code' in err ? err.code : '';
+      if (code === 'ENOENT' || code === 'ENOTDIR') continue;
+      throw new MissionSpecError('OPERATION_FAILED', `Unable to inspect submodule "${subRelPath}".`);
+    }
+    if (!subDotGitStat) continue;
+    if (subDotGitStat.isSymbolicLink()) {
+      throw new MissionSpecError('OPERATION_FAILED', `Symbolic link .git in submodule "${subRelPath}" is not permitted.`);
+    }
+    let subAdminDir: string;
+    if (subDotGitStat.isDirectory()) {
+      subAdminDir = resolveSafeWorktreePath(subDir, '.git');
+      assertNoSymlinkInAbsoluteChainSync(subAdminDir, `submodule ${subRelPath} .git`);
+    } else if (subDotGitStat.isFile()) {
+      const dotRead = readPinnedRegularFileInRootSync(subDir, '.git', { required: true, label: `${subRelPath}/.git` });
+      const m = /^gitdir:\s*(.+)$/m.exec(dotRead?.bytes.toString('utf8') ?? '');
+      if (!m?.[1] || m[1].includes('\0')) throw new MissionSpecError('OPERATION_FAILED', `Malformed .git file in submodule "${subRelPath}".`);
+      const resolvedAdmin = path.resolve(subDir, m[1].trim());
+      assertNoSymlinkInAbsoluteChainSync(resolvedAdmin, `submodule ${subRelPath} gitdir`);
+      const canonAdmin = fs.realpathSync.native(resolvedAdmin);
+      if (!isInsideOrEqualDir(state.gitCommonDir, canonAdmin) && !isInsideOrEqualDir(subDir, canonAdmin)) {
+        throw new MissionSpecError('OPERATION_FAILED', `Submodule "${subRelPath}" gitdir escapes repository roots.`);
+      }
+      subAdminDir = canonAdmin;
+    } else {
+      throw new MissionSpecError('OPERATION_FAILED', `Unsupported .git entry in submodule "${subRelPath}".`);
+    }
+
+    const subHeadRead = readPinnedRegularFileInRootSync(subAdminDir, 'HEAD', { required: true, label: `${subRelPath}/HEAD` });
+    const headText = subHeadRead!.bytes.toString('utf8').trim();
+    const actualOid = headText.startsWith('ref:')
+      ? resolvePinnedRefOidSync(subAdminDir, subAdminDir, headText.slice(4).trim()).oid
+      : /^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(headText)
+        ? headText.toLowerCase()
+        : null;
+    if (!actualOid || actualOid !== expectedOid) {
+      dirtySubmodules.push(subRelPath);
+    }
+  }
+  return dirtySubmodules;
 }
 
 export async function runGit(
@@ -1166,31 +1050,27 @@ export async function runGit(
     state = inspectRepositoryGitConfigSync(cwd);
   } catch (err: unknown) {
     if (err instanceof MissionSpecError && err.code === 'NOT_INITIALIZED' && options?.allowFailure) {
-      return {
-        stdout: '',
-        stderr: err.message,
-        exitCode: 128,
-      };
+      return { stdout: '', stderr: err.message, exitCode: 128 };
     }
     throw err;
   }
 
+  readPinnedRegularFileInRootSync(state.gitAdminDir, 'HEAD', { required: true, label: 'HEAD' });
+  verifyGitObjectStoreLayoutSync(state.gitCommonDir);
   const trustedGit = resolveTrustedGitExecutableSync([
     state.worktreeRoot,
     state.gitAdminDir,
     state.gitCommonDir,
   ]);
-  const adminView = createSanitizedGitAdminViewSync(state);
   const restArgs = args[0] === '--no-optional-locks' ? args.slice(1) : args;
   const gitArgs = [
     ...OBSERVATIONAL_GIT_CONFIG_ARGS,
     ...state.neutralizationArgs,
-    `--git-dir=${adminView.sanitizedGitDir}`,
+    `--git-dir=${state.gitAdminDir}`,
     `--work-tree=${state.worktreeRoot}`,
     ...restArgs,
   ];
   const env = createObservationalGitEnv({ ...process.env, PATH: trustedGit.safePathEnv });
-  env.GIT_OBJECT_DIRECTORY = adminView.objectsDir;
 
   try {
     const { stdout, stderr } = await execFileAsync(trustedGit.gitExecutablePath, gitArgs, {
@@ -1200,23 +1080,20 @@ export async function runGit(
       windowsHide: true,
       env,
     });
+    verifyConfigStampsUnchangedSync(state.configStamps);
     return { stdout, stderr, exitCode: 0 };
   } catch (err: unknown) {
+    if (err instanceof MissionSpecError) throw err;
+    verifyConfigStampsUnchangedSync(state.configStamps);
     const e = err as { stdout?: string; stderr?: string; code?: number | string };
     const exitCode = typeof e.code === 'number' ? e.code : 1;
     if (options?.allowFailure) {
-      return {
-        stdout: e.stdout ?? '',
-        stderr: e.stderr ?? '',
-        exitCode,
-      };
+      return { stdout: e.stdout ?? '', stderr: e.stderr ?? '', exitCode };
     }
     throw new MissionSpecError(
       'OPERATION_FAILED',
       `Git command "git ${args.join(' ')}" failed: ${(e.stderr ?? String(err)).trim()}`,
     );
-  } finally {
-    adminView.cleanup();
   }
 }
 
@@ -1245,8 +1122,10 @@ export async function resolveSourceCheckout(worktreeRoot: string): Promise<Check
     return { kind: 'detached', oid: oid.toLowerCase() };
   }
 
-  // Fallback for unusual unborn ref
-  return { kind: 'branch', ref: ref || 'refs/heads/main' };
+  throw new MissionSpecError(
+    'OPERATION_FAILED',
+    `Unable to resolve checkout identity from HEAD in "${worktreeRoot}".`,
+  );
 }
 
 export async function resolveHeadSha(worktreeRoot: string): Promise<string | null> {
@@ -1262,7 +1141,12 @@ export async function resolveHeadSha(worktreeRoot: string): Promise<string | nul
 
 export async function resolveGitUserName(worktreeRoot: string): Promise<string> {
   const state = inspectRepositoryGitConfigSync(worktreeRoot);
-  return state.userName || 'developer';
+  if (state.userName) return state.userName;
+  const globalName = readGlobalGitUserNamePureFsSync();
+  if (globalName) return globalName;
+  const envAuthor = process.env.GIT_AUTHOR_NAME?.trim();
+  if (envAuthor && !/[\0\r\n]/.test(envAuthor)) return envAuthor;
+  return 'developer';
 }
 
 /**

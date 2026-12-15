@@ -7,6 +7,7 @@ import type { InteractivePromptPort } from '../cli/terminal.js';
 import { faultInjector } from './fault-injection.js';
 import {
   computeApplicationTreeDigest,
+  detectSubmoduleGitlinkDriftPaths,
   resolveGitUserName,
   resolveHeadSha,
   runGit,
@@ -89,19 +90,17 @@ function isCleanMissionSpecPath(
  * Returns the list of dirty non-`.missionspec` paths (empty if clean).
  */
 export async function getDirtyApplicationPaths(worktreeRoot: string): Promise<string[]> {
-  const res = await runGit(worktreeRoot, [
-    'status',
-    '--porcelain=v1',
-    '-z',
-    '--untracked-files=all',
+  const [res, submoduleDrift] = await Promise.all([
+    runGit(worktreeRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all']),
+    detectSubmoduleGitlinkDriftPaths(worktreeRoot),
   ]);
-  if (!res.stdout) {
+  if (!res.stdout && submoduleDrift.length === 0) {
     return [];
   }
 
   const managedHashes = loadManagedSkillHashes(worktreeRoot);
   const tokens = res.stdout.split('\0');
-  const dirtyPaths: string[] = [];
+  const dirtyPaths: string[] = [...submoduleDrift];
   let i = 0;
   while (i < tokens.length) {
     const token = tokens[i]!;

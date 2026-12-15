@@ -15,8 +15,10 @@ import {
   computeApplicationTreeDigest,
   parseAndAssertSupportedGitVersion,
   parseSystemAutoCrlfFromConfigText,
+  readGlobalGitUserNamePureFsSync,
   readWin32SystemAutoCrlfPureFsSync,
   resetWin32SystemAutoCrlfCacheForTest,
+  resolveGitUserName,
 } from '../../src/core/git-observer.js';
 import type { CanonicalRequirement } from '../../src/core/types.js';
 
@@ -441,17 +443,20 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const linkedWt = path.join(linkedParent, 'wt');
     execFileSync('git', ['worktree', 'add', '--detach', linkedWt, 'HEAD'], { cwd: repo });
 
-    // Configure [include] inside .git/included-filters.cfg with line continuations + worktreeConfig
+    // Configure [include] inside .git/included-filters.cfg with line continuations + worktreeConfig + split-index
+    const repoGitConfigPath = resolveSafeWorktreePath(repo, '.git/config', '.git');
+    const repoIncludedCfgPath = resolveSafeWorktreePath(repo, '.git/included-filters.cfg', '.git');
     fs.writeFileSync(
-      path.join(repo, '.git', 'included-filters.cfg'),
+      repoIncludedCfgPath,
       `[filter "incdrv"]\n\tclean = \\\n\t\t${incCmd}\n\trequired = true\n`,
       'utf8',
     );
     fs.appendFileSync(
-      path.join(repo, '.git', 'config'),
+      repoGitConfigPath,
       `\n[diff]\n\talgorithm = patience\n[include]\n\tpath = ./included-filters.cfg\n[extensions]\n\tworktreeConfig = true\n`,
       'utf8',
     );
+    execFileSync('git', ['update-index', '--split-index'], { cwd: repo });
     execFileSync('git', ['config', '--worktree', 'filter.wtdrv.clean', wtCmd], { cwd: linkedWt });
     execFileSync('git', ['config', '--worktree', 'filter.wtdrv.required', 'true'], {
       cwd: linkedWt,
@@ -459,8 +464,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
 
     // Positive control: raw git status in linked worktree invokes both [include] and config.worktree filters
     const bump0 = new Date(Date.now() + 5000);
-    fs.utimesSync(path.join(linkedWt, 'sample.inc'), bump0, bump0);
-    fs.utimesSync(path.join(linkedWt, 'sample.wt'), bump0, bump0);
+    fs.utimesSync(resolveSafeWorktreePath(linkedWt, 'sample.inc'), bump0, bump0);
+    fs.utimesSync(resolveSafeWorktreePath(linkedWt, 'sample.wt'), bump0, bump0);
     execFileSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'status'], {
       cwd: linkedWt,
     });
@@ -470,20 +475,28 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.unlinkSync(wtMarker);
 
     const bump = new Date(Date.now() + 10000);
-    fs.utimesSync(path.join(linkedWt, 'sample.inc'), bump, bump);
-    fs.utimesSync(path.join(linkedWt, 'sample.wt'), bump, bump);
+    fs.utimesSync(resolveSafeWorktreePath(linkedWt, 'sample.inc'), bump, bump);
+    fs.utimesSync(resolveSafeWorktreePath(linkedWt, 'sample.wt'), bump, bump);
 
-    const dirtyLinked = await getDirtyApplicationPaths(linkedWt);
-    expect(dirtyLinked).toEqual([]);
+    // Verify zero writes even when TMPDIR points inside the checkout and split-index is active
+    const prevTmpDir = process.env.TMPDIR;
+    try {
+      process.env.TMPDIR = repo;
+      expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+      expect(await getDirtyApplicationPaths(linkedWt)).toEqual([]);
+    } finally {
+      if (prevTmpDir === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = prevTmpDir;
+    }
     expect(fs.existsSync(incMarker)).toBe(false);
     expect(fs.existsSync(wtMarker)).toBe(false);
 
     // Failure case 1: External [include] escaping verified roots must fail closed before invoking Git
     const externalCfg = path.join(filterBinDir, 'external.cfg');
     fs.writeFileSync(externalCfg, `[filter "ext"]\n\tclean = ${incCmd}\n`, 'utf8');
-    const origConfig = fs.readFileSync(path.join(repo, '.git', 'config'), 'utf8');
+    const origConfig = fs.readFileSync(repoGitConfigPath, 'utf8');
     fs.writeFileSync(
-      path.join(repo, '.git', 'config'),
+      repoGitConfigPath,
       `${origConfig}\n[include]\n\tpath = ${externalCfg.replace(/\\/g, '/')}\n`,
       'utf8',
     );
@@ -494,10 +507,11 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     });
     expect(extExit).toBe(1);
     expect(JSON.parse(ioExtFail.getStdout()).errors[0].code).toBe('OPERATION_FAILED');
-    fs.writeFileSync(path.join(repo, '.git', 'config'), origConfig, 'utf8');
+    fs.writeFileSync(repoGitConfigPath, origConfig, 'utf8');
 
     // Failure case 2: Standalone .git/commondir delegation must fail closed before invoking Git
-    fs.writeFileSync(path.join(repo, '.git', 'commondir'), filterBinDir, 'utf8');
+    const commonDirLeaf = resolveSafeWorktreePath(repo, '.git/commondir', '.git');
+    fs.writeFileSync(commonDirLeaf, filterBinDir, 'utf8');
     const ioCommonFail = createBufferStreams();
     const commonExit = await runCli(['node', 'missionspec', 'status', '--json'], {
       cwd: repo,
@@ -505,23 +519,20 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     });
     expect(commonExit).toBe(1);
     expect(JSON.parse(ioCommonFail.getStdout()).errors[0].code).toBe('OPERATION_FAILED');
-    fs.unlinkSync(path.join(repo, '.git', 'commondir'));
+    fs.unlinkSync(commonDirLeaf);
 
-    // Failure case 3: Symlink-before-".." include, %(prefix) include, and conflicting core.worktree fail closed
-    const symEscape = path.join(repo, '.git', 'sym-escape');
-    fs.symlinkSync(filterBinDir, symEscape);
+    // Failure case 3: Parent ".." include traversal, %(prefix) include, and conflicting core.worktree fail closed
     for (const badBlock of [
-      `[include]\n\tpath = ./sym-escape/../${path.basename(filterBinDir)}/external.cfg`,
+      `[include]\n\tpath = ../sample.inc`,
       `[include]\n\tpath = %(prefix)/etc/gitconfig`,
       `[core]\n\tworktree = ${filterBinDir.replace(/\\/g, '/')}`,
     ]) {
-      fs.writeFileSync(path.join(repo, '.git', 'config'), `${origConfig}\n${badBlock}\n`, 'utf8');
+      fs.writeFileSync(repoGitConfigPath, `${origConfig}\n${badBlock}\n`, 'utf8');
       await expect(getDirtyApplicationPaths(repo)).rejects.toMatchObject({
         code: 'OPERATION_FAILED',
       });
     }
-    fs.unlinkSync(symEscape);
-    fs.writeFileSync(path.join(repo, '.git', 'config'), origConfig, 'utf8');
+    fs.writeFileSync(repoGitConfigPath, origConfig, 'utf8');
 
     // Failure case 4: Linked worktree with tampered reciprocal gitdir backlink must fail closed
     const worktreesRoot = resolveSafeWorktreePath(repo, '.git/worktrees', '.git');
@@ -538,13 +549,13 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(fs.realpathSync.native(path.dirname(path.resolve(path.dirname(gitdirLeaf), backlinkBefore)))).toBe(
       linkedWt,
     );
-    fs.writeFileSync(gitdirLeaf, `${resolveSafeWorktreePath(repo, '.git')}\n`, 'utf8');
+    fs.writeFileSync(gitdirLeaf, `${resolveSafeWorktreePath(repo, '.git', '.git')}\n`, 'utf8');
     await expect(getDirtyApplicationPaths(linkedWt)).rejects.toMatchObject({
       code: 'OPERATION_FAILED',
     });
   });
 
-  it('ignores submodule filters and worktree-relative PATH shims, and enforces Git >= 2.36.0', async () => {
+  it('suppresses submodule filters while detecting submodule HEAD drift, ignores relative PATH shims, preserves global user.name, and enforces Git >= 2.42.0', async () => {
     const subOrigin = makeInitializedRepo();
     const helperDir = fs.realpathSync.native(
       fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-sub-helper-')),
@@ -557,8 +568,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       `import * as fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(subMarker)}, 'sub');\nprocess.stdin.pipe(process.stdout);\n`,
       'utf8',
     );
-    fs.writeFileSync(path.join(subOrigin, '.gitattributes'), '*.txt filter=subf\n', 'utf8');
-    fs.writeFileSync(path.join(subOrigin, 's.txt'), 'sub\n', 'utf8');
+    fs.writeFileSync(resolveSafeWorktreePath(subOrigin, '.gitattributes'), '*.txt filter=subf\n', 'utf8');
+    fs.writeFileSync(resolveSafeWorktreePath(subOrigin, 's.txt'), 'sub\n', 'utf8');
     execFileSync('git', ['add', '.'], { cwd: subOrigin });
     execFileSync('git', ['commit', '-m', 'sub init'], { cwd: subOrigin });
 
@@ -583,12 +594,9 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const subBump = new Date(Date.now() + 10000);
     fs.utimesSync(resolveSafeWorktreePath(parentRepo, 'vendor/sub/s.txt'), subBump, subBump);
 
-    // Place a decoy executable named git inside parentRepo and prepend relative "." to PATH
     const decoyMarker = path.join(helperDir, 'decoy-git.marker');
-    const decoyGit = resolveSafeWorktreePath(
-      parentRepo,
-      process.platform === 'win32' ? 'git.cmd' : 'git',
-    );
+    const decoyGitName = process.platform === 'win32' ? 'git.cmd' : 'git';
+    const decoyGit = resolveSafeWorktreePath(parentRepo, decoyGitName);
     fs.writeFileSync(
       decoyGit,
       process.platform === 'win32'
@@ -600,30 +608,63 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const prevPath = process.env.PATH;
     try {
       process.env.PATH = `.${path.delimiter}${parentRepo}${path.delimiter}${prevPath ?? ''}`;
-      const dirty = await getDirtyApplicationPaths(parentRepo);
-      expect(dirty).toEqual([process.platform === 'win32' ? 'git.cmd' : 'git']);
+      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName]);
       expect(fs.existsSync(subMarker)).toBe(false);
       expect(fs.existsSync(decoyMarker)).toBe(false);
+
+      // Advance submodule HEAD commit: gitlink drift must be visible while submodule filter still never runs
+      const subCheckoutDir = resolveSafeWorktreePath(parentRepo, 'vendor/sub');
+      execFileSync(
+        'git',
+        [
+          '-c',
+          'user.name=T',
+          '-c',
+          'user.email=t@e.com',
+          '-c',
+          'filter.subf.clean=',
+          '-c',
+          'filter.subf.required=false',
+          'commit',
+          '--allow-empty',
+          '-m',
+          'sub head drift',
+        ],
+        { cwd: subCheckoutDir, env: { ...process.env, PATH: prevPath } },
+      );
+      fs.utimesSync(resolveSafeWorktreePath(parentRepo, 'vendor/sub/s.txt'), new Date(Date.now() + 20000), new Date(Date.now() + 20000));
+      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
+      expect(fs.existsSync(subMarker)).toBe(false);
     } finally {
       process.env.PATH = prevPath;
     }
 
-    expect(parseAndAssertSupportedGitVersion('git version 2.36.0')).toEqual({
-      major: 2,
-      minor: 36,
-    });
-    expect(() => parseAndAssertSupportedGitVersion('git version 2.30.2')).toThrow(/Git >= 2\.36\.0/);
+    // Global user.name pure-fs attribution when repo user.name is unset
+    execFileSync('git', ['config', '--unset', 'user.name'], { cwd: parentRepo });
+    fs.writeFileSync(path.join(helperDir, '.gitconfig'), '[user]\n\tname = Global Operator\n', 'utf8');
+    expect(readGlobalGitUserNamePureFsSync({ HOME: helperDir, USERPROFILE: helperDir })).toBe('Global Operator');
+    const prevHome = process.env.HOME;
+    try {
+      process.env.HOME = helperDir;
+      expect(await resolveGitUserName(parentRepo)).toBe('Global Operator');
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+    }
+
+    expect(parseAndAssertSupportedGitVersion('git version 2.42.0')).toEqual({ major: 2, minor: 42 });
+    expect(() => parseAndAssertSupportedGitVersion('git version 2.39.3')).toThrow(/Git >= 2\.42\.0/);
   });
 
   it('refuses lazy promisor fetches in partial clones so .git/objects and worktree stay untouched', async () => {
     const originRepo = makeInitializedRepo();
     execFileSync('git', ['config', 'uploadpack.allowfilter', 'true'], { cwd: originRepo });
     execFileSync('git', ['config', 'uploadpack.allowanysha1inwant', 'true'], { cwd: originRepo });
-    fs.writeFileSync(path.join(originRepo, 'app.txt'), 'hello partial\n', 'utf8');
+    fs.writeFileSync(resolveSafeWorktreePath(originRepo, 'app.txt'), 'hello partial\n', 'utf8');
     execFileSync('git', ['add', 'app.txt'], { cwd: originRepo });
     execFileSync('git', ['commit', '-m', 'c1'], { cwd: originRepo });
-    fs.mkdirSync(path.join(originRepo, 'sub'), { recursive: true });
-    fs.writeFileSync(path.join(originRepo, 'sub', 'deep.txt'), 'deep\n', 'utf8');
+    fs.mkdirSync(resolveSafeWorktreePath(originRepo, 'sub'), { recursive: true });
+    fs.writeFileSync(resolveSafeWorktreePath(originRepo, 'sub/deep.txt'), 'deep\n', 'utf8');
     execFileSync('git', ['add', 'sub/deep.txt'], { cwd: originRepo });
     execFileSync('git', ['commit', '-m', 'c2'], { cwd: originRepo });
 
@@ -635,31 +676,31 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const originUrl = `file://${originRepo.replace(/\\/g, '/')}`;
     execFileSync('git', ['clone', '--filter=tree:0', '--no-checkout', originUrl, partialRepo]);
 
-    const snapshotObjects = (objectsDir: string): string[] => {
+    const snapshotObjects = (rootRepo: string): string[] => {
       const entries: string[] = [];
-      const walk = (cur: string, rel: string) => {
+      const walk = (rel: string) => {
+        const cur = resolveSafeWorktreePath(rootRepo, rel, '.git');
         for (const ent of fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) =>
           a.name.localeCompare(b.name),
         )) {
-          const nextRel = rel ? `${rel}/${ent.name}` : ent.name;
-          const nextAbs = path.join(cur, ent.name);
-          if (ent.isDirectory()) walk(nextAbs, nextRel);
+          const nextRel = `${rel}/${ent.name}`;
+          const nextAbs = resolveSafeWorktreePath(rootRepo, nextRel, '.git');
+          if (ent.isDirectory()) walk(nextRel);
           else entries.push(`${nextRel}:${fs.statSync(nextAbs).size}`);
         }
       };
-      walk(objectsDir, '');
+      walk('.git/objects');
       return entries;
     };
 
-    const objectsDir = path.join(partialRepo, '.git', 'objects');
-    const beforeObjects = snapshotObjects(objectsDir);
+    const beforeObjects = snapshotObjects(partialRepo);
     const beforeWorktree = fs.readdirSync(partialRepo).sort();
 
     await expect(computeApplicationTreeDigest(partialRepo)).rejects.toMatchObject({
       code: 'OPERATION_FAILED',
     });
 
-    expect(snapshotObjects(objectsDir)).toEqual(beforeObjects);
+    expect(snapshotObjects(partialRepo)).toEqual(beforeObjects);
     expect(fs.readdirSync(partialRepo).sort()).toEqual(beforeWorktree);
   });
 

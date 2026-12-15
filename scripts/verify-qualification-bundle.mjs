@@ -9,7 +9,7 @@ import * as zlib from 'node:zlib';
 
 const defaultRepoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const TRUSTED_QUALIFICATION_PUBLIC_KEY_PEM =
-  '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEApQPuHOpTC7ALl6DlODTJMHhCjEC4saBdul12xWkrKYA=\n-----END PUBLIC KEY-----\n';
+  '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA6jmLVaHe7WotJ2tGNlITCq+cY7/IsE9nEwZtZ+XpH1w=\n-----END PUBLIC KEY-----\n';
 export function sha256Hex(input) {
   return crypto.createHash('sha256').update(typeof input === 'string' ? Buffer.from(input, 'utf8') : input).digest('hex');
 }
@@ -481,7 +481,14 @@ export function verifyQualificationPayload(bundleWithoutAttestation, options = {
     for (const cid of REQUIRED_CLIENTS) {
       if ([e2e1[cid]?.revision, e2e2[cid]?.revision, e2e2[cid]?.countNotesBaselineHash, e2e2[cid]?.countNotesFinalHash].some(badHex)) errors.push(`Synthetic hash on "${cid}".`);
     }
-    if (!allowLegacy && (badHex(ra?.initialRevision) || badHex(ra?.reapprovedRevision))) errors.push('Synthetic reapproval revision.');
+    if (!allowLegacy) {
+      if (badHex(ra?.initialRevision) || badHex(ra?.reapprovedRevision)) errors.push('Synthetic reapproval revision.');
+      const sc = b.sourceCheckout;
+      const validSc = sc && typeof sc === 'object' && !Array.isArray(sc) && Object.keys(sc).length === 2 && ((sc.kind === 'branch' && typeof sc.ref === 'string' && sc.ref.startsWith('refs/heads/')) || (sc.kind === 'detached' && typeof sc.oid === 'string' && /^[0-9a-f]{40}$/.test(sc.oid)));
+      if (typeof b.sourceWorktreeId !== 'string' || !b.sourceWorktreeId.trim() || !validSc || typeof b.headOid !== 'string' || !/^[0-9a-f]{40}$/.test(b.headOid) || /^([0-9a-f])\1{39}$/.test(b.headOid) || typeof b.packageJsonSha256 !== 'string' || !HEX_64_RE.test(b.packageJsonSha256) || badHex(b.packageJsonSha256)) {
+        errors.push('Missing or invalid production qualification context (sourceWorktreeId, sourceCheckout, headOid, packageJsonSha256).');
+      }
+    }
   }
   const payloadObj = { ...b };
   delete payloadObj.qualificationAttestation;
@@ -683,6 +690,10 @@ const enrichSynth = (b) => {
   for (const h of b.roundTripA34.hops) h.stagedAndUnstagedVerified = true;
   return Object.assign(b, {
     isSyntheticSelfTest: true, executionMode, packageName: '@msn-control/missionspec',
+    sourceWorktreeId: '00000000-0000-4000-8000-000000000001',
+    sourceCheckout: { kind: 'branch', ref: 'refs/heads/develop' },
+    headOid: '0123456789abcdef0123456789abcdef01234567',
+    packageJsonSha256: sha256Hex('synthetic-package-json'),
     reapprovalAndArchiveRecovery: { outcome: 'passed', executionMode, headlessApproveRejected: true, initialRevision: 'a'.repeat(64), reapprovedRevision: 'd'.repeat(64), staleRevisionRejected: true, historyPreserved: true, interruptedArchiveRecovered: true, archived: true },
   });
 };
@@ -694,9 +705,12 @@ function loadAndVerifyQualificationBundleWithTrustAnchor(expectedPublicKeyPem, r
   if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) throw new Error(`Invalid root "${root}".`);
   const { bytes: bundleBytes, sha256: bundleSha256 } = readRegularNonSymlinkWorktreeFile(root, relPosixPath, options?.allowedPrefix !== undefined ? options.allowedPrefix : 'docs/qualification');
   const { sha256: harnessSha256 } = readRegularNonSymlinkWorktreeFile(root, 'scripts/run-qualification.mjs', 'scripts');
+  const { sha256: pkgJsonSha256 } = readRegularNonSymlinkWorktreeFile(root, 'package.json');
   if (typeof options?.expectedHarnessScriptSha256 === 'string' && options.expectedHarnessScriptSha256 !== harnessSha256) throw new Error('expectedHarnessScriptSha256 mismatch.');
   const bundle = parseStrictJson(bundleBytes.toString('utf8'), relPosixPath);
   const verification = verifyQualificationBundleWithTrustAnchor(expectedPublicKeyPem, bundle, { requireProductionAttestation: true, expectedHarnessScriptSha256: harnessSha256 });
+  if (bundle?.packageJsonSha256 !== pkgJsonSha256) verification.errors.push(`Bundle packageJsonSha256 (${String(bundle?.packageJsonSha256)}) does not match package.json (${pkgJsonSha256}).`);
+  verification.valid = verification.errors.length === 0;
   if (!verification.valid) throw Object.assign(new Error(`Qualification bundle verification failed: ${verification.errors.join('; ')}`), { verification });
   return { bundleBytes, bundleSha256, bundle, verification };
 }
