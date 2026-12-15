@@ -6,9 +6,17 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   FakePromptAdapter,
   computeRequirementDigest,
+  getDirtyApplicationPaths,
+  resolveSafeWorktreePath,
   runCli,
   writeJsonAtomicSync,
 } from '../../src/index.js';
+import {
+  computeApplicationTreeDigest,
+  parseSystemAutoCrlfFromConfigText,
+  readWin32SystemAutoCrlfPureFsSync,
+  resetWin32SystemAutoCrlfCacheForTest,
+} from '../../src/core/git-observer.js';
 import type { CanonicalRequirement } from '../../src/core/types.js';
 
 const tempDirs: string[] = [];
@@ -43,7 +51,7 @@ function createBufferStreams() {
 afterEach(() => {
   while (tempDirs.length > 0) {
     const d = tempDirs.pop();
-    if (d) fs.rmSync(d, { recursive: true, force: true });
+    if (d) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -276,5 +284,313 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const betaEntry = listData.changes.find((c: { id: string }) => c.id === 'beta');
     expect(betaEntry.diagnostics.length).toBeGreaterThan(0);
     expect(listData.nextSteps[0]?.action).toBe('select_change');
+  });
+
+  it('prevents global Trace2 and repository-configured Git filters from running or writing during read-only observations', async () => {
+    const repo = makeInitializedRepo();
+    await runCli(['node', 'missionspec', 'init', '--agents', 'copilot', '--yes', '--json'], {
+      cwd: repo,
+      streams: createBufferStreams().streams,
+      prompt: new FakePromptAdapter({ interactive: false }),
+    });
+
+    const isolatedHome = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-isolated-home-')),
+    );
+    tempDirs.push(isolatedHome);
+    const filterBinDir = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-filter-bin-')),
+    );
+    tempDirs.push(filterBinDir);
+
+    const homeTraceFile = resolveSafeWorktreePath(repo, 'home-trace2-output.event');
+    const repoTraceFile = resolveSafeWorktreePath(repo, 'repo-trace2-output.event');
+    const filterMarkerFile = path.join(filterBinDir, 'filter-invoked.marker');
+    const filterScriptPath = path.join(filterBinDir, 'record-filter.mjs');
+    fs.writeFileSync(
+      filterScriptPath,
+      `import * as fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(filterMarkerFile)}, 'invoked');\nprocess.stdin.pipe(process.stdout);\n`,
+      'utf8',
+    );
+    const filterCmd = `"${process.execPath.replace(/\\/g, '/')}" "${filterScriptPath.replace(/\\/g, '/')}"`;
+
+    fs.writeFileSync(resolveSafeWorktreePath(repo, '.gitattributes'), '*.txt filter=rec\n', 'utf8');
+    const trackedTxt = resolveSafeWorktreePath(repo, 'tracked-filter-target.txt');
+    fs.writeFileSync(trackedTxt, 'alpha\n', 'utf8');
+    execFileSync('git', ['add', '.'], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'seed tracked filter target'], { cwd: repo });
+    execFileSync('git', ['config', 'filter.rec.clean', filterCmd], { cwd: repo });
+    execFileSync('git', ['config', 'filter.rec.required', 'true'], { cwd: repo });
+
+    fs.writeFileSync(
+      path.join(isolatedHome, '.gitconfig'),
+      `[trace2]\n\teventTarget = ${homeTraceFile.replace(/\\/g, '/')}\n\tnormalTarget = ${homeTraceFile.replace(/\\/g, '/')}\n`,
+      'utf8',
+    );
+    execFileSync('git', ['config', 'trace2.eventTarget', repoTraceFile], { cwd: repo });
+
+    // Positive control: stale tracked file + raw git status invokes both HOME Trace2 and repo clean filter
+    const bump1 = new Date(Date.now() + 5000);
+    fs.utimesSync(trackedTxt, bump1, bump1);
+    execFileSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'status'], {
+      cwd: repo,
+      env: { ...process.env, HOME: isolatedHome, USERPROFILE: isolatedHome },
+    });
+    expect(fs.existsSync(homeTraceFile)).toBe(true);
+    expect(fs.existsSync(filterMarkerFile)).toBe(true);
+    fs.unlinkSync(homeTraceFile);
+    fs.unlinkSync(filterMarkerFile);
+
+    // Bump tracked file mtime again so .git/index stat entry is stale during MissionSpec observations
+    const bump2 = new Date(Date.now() + 10000);
+    fs.utimesSync(trackedTxt, bump2, bump2);
+
+    const snapshotTree = (rootDir: string): string => {
+      const out: string[] = [];
+      const walk = (cur: string, rel: string) => {
+        for (const ent of fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) =>
+          a.name.localeCompare(b.name),
+        )) {
+          const childRel = rel ? `${rel}/${ent.name}` : ent.name;
+          const childAbs = resolveSafeWorktreePath(rootDir, childRel);
+          const st = fs.lstatSync(childAbs, { bigint: true });
+          if (st.isDirectory()) {
+            out.push(`d:${childRel}:${st.mtimeNs}`);
+            walk(childAbs, childRel);
+          } else if (st.isFile()) {
+            out.push(`f:${childRel}:${st.size}:${st.mtimeNs}`);
+          }
+        }
+      };
+      walk(rootDir, '');
+      return out.join('\n');
+    };
+
+    const beforeTree = snapshotTree(repo);
+    const prevHome = process.env.HOME;
+    const prevUserProfile = process.env.USERPROFILE;
+    try {
+      process.env.HOME = isolatedHome;
+      process.env.USERPROFILE = isolatedHome;
+      const dirtyPaths = await getDirtyApplicationPaths(repo);
+      expect(dirtyPaths).toEqual([]);
+      const io = createBufferStreams();
+      const code = await runCli(['node', 'missionspec', 'status', '--json'], {
+        cwd: repo,
+        streams: io.streams,
+      });
+      expect(code).toBe(0);
+      expect(fs.existsSync(homeTraceFile)).toBe(false);
+      expect(fs.existsSync(repoTraceFile)).toBe(false);
+      expect(fs.existsSync(filterMarkerFile)).toBe(false);
+      expect(snapshotTree(repo)).toBe(beforeTree);
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = prevUserProfile;
+    }
+  });
+
+  it('neutralizes filters declared via [include] and linked-worktree config.worktree, and fails closed on invalid config or .git bindings', async () => {
+    const repo = makeInitializedRepo();
+    await runCli(['node', 'missionspec', 'init', '--agents', 'copilot', '--yes', '--json'], {
+      cwd: repo,
+      streams: createBufferStreams().streams,
+      prompt: new FakePromptAdapter({ interactive: false }),
+    });
+
+    const filterBinDir = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-inc-filter-')),
+    );
+    tempDirs.push(filterBinDir);
+    const incMarker = path.join(filterBinDir, 'inc-filter.marker');
+    const wtMarker = path.join(filterBinDir, 'wt-filter.marker');
+    const incScript = path.join(filterBinDir, 'inc-filter.mjs');
+    const wtScript = path.join(filterBinDir, 'wt-filter.mjs');
+    fs.writeFileSync(
+      incScript,
+      `import * as fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(incMarker)}, 'inc');\nprocess.stdin.pipe(process.stdout);\n`,
+      'utf8',
+    );
+    fs.writeFileSync(
+      wtScript,
+      `import * as fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(wtMarker)}, 'wt');\nprocess.stdin.pipe(process.stdout);\n`,
+      'utf8',
+    );
+    const incCmd = `"${process.execPath.replace(/\\/g, '/')}" "${incScript.replace(/\\/g, '/')}"`;
+    const wtCmd = `"${process.execPath.replace(/\\/g, '/')}" "${wtScript.replace(/\\/g, '/')}"`;
+
+    fs.writeFileSync(
+      resolveSafeWorktreePath(repo, '.gitattributes'),
+      '*.inc filter=incdrv\n*.wt filter=wtdrv\n',
+      'utf8',
+    );
+    const trackedInc = resolveSafeWorktreePath(repo, 'sample.inc');
+    const trackedWt = resolveSafeWorktreePath(repo, 'sample.wt');
+    fs.writeFileSync(trackedInc, 'inc-v1\n', 'utf8');
+    fs.writeFileSync(trackedWt, 'wt-v1\n', 'utf8');
+    execFileSync('git', ['add', '.'], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'seed included & worktree filter targets'], { cwd: repo });
+
+    const linkedParent = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-linked-wt-')),
+    );
+    tempDirs.push(linkedParent);
+    const linkedWt = path.join(linkedParent, 'wt');
+    execFileSync('git', ['worktree', 'add', '--detach', linkedWt, 'HEAD'], { cwd: repo });
+
+    // Configure [include] inside .git/included-filters.cfg with line continuations + worktreeConfig
+    fs.writeFileSync(
+      path.join(repo, '.git', 'included-filters.cfg'),
+      `[filter "incdrv"]\n\tclean = \\\n\t\t${incCmd}\n\trequired = true\n`,
+      'utf8',
+    );
+    fs.appendFileSync(
+      path.join(repo, '.git', 'config'),
+      `\n[include]\n\tpath = ./included-filters.cfg\n[extensions]\n\tworktreeConfig = true\n`,
+      'utf8',
+    );
+    execFileSync('git', ['config', '--worktree', 'filter.wtdrv.clean', wtCmd], { cwd: linkedWt });
+    execFileSync('git', ['config', '--worktree', 'filter.wtdrv.required', 'true'], {
+      cwd: linkedWt,
+    });
+
+    // Positive control: raw git status in linked worktree invokes both [include] and config.worktree filters
+    const bump0 = new Date(Date.now() + 5000);
+    fs.utimesSync(path.join(linkedWt, 'sample.inc'), bump0, bump0);
+    fs.utimesSync(path.join(linkedWt, 'sample.wt'), bump0, bump0);
+    execFileSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'status'], {
+      cwd: linkedWt,
+    });
+    expect(fs.existsSync(incMarker)).toBe(true);
+    expect(fs.existsSync(wtMarker)).toBe(true);
+    fs.unlinkSync(incMarker);
+    fs.unlinkSync(wtMarker);
+
+    const bump = new Date(Date.now() + 10000);
+    fs.utimesSync(path.join(linkedWt, 'sample.inc'), bump, bump);
+    fs.utimesSync(path.join(linkedWt, 'sample.wt'), bump, bump);
+
+    const dirtyLinked = await getDirtyApplicationPaths(linkedWt);
+    expect(dirtyLinked).toEqual([]);
+    expect(fs.existsSync(incMarker)).toBe(false);
+    expect(fs.existsSync(wtMarker)).toBe(false);
+
+    // Failure case 1: External [include] escaping verified roots must fail closed before invoking Git
+    const externalCfg = path.join(filterBinDir, 'external.cfg');
+    fs.writeFileSync(externalCfg, `[filter "ext"]\n\tclean = ${incCmd}\n`, 'utf8');
+    const origConfig = fs.readFileSync(path.join(repo, '.git', 'config'), 'utf8');
+    fs.writeFileSync(
+      path.join(repo, '.git', 'config'),
+      `${origConfig}\n[include]\n\tpath = ${externalCfg.replace(/\\/g, '/')}\n`,
+      'utf8',
+    );
+    const ioExtFail = createBufferStreams();
+    const extExit = await runCli(['node', 'missionspec', 'status', '--json'], {
+      cwd: repo,
+      streams: ioExtFail.streams,
+    });
+    expect(extExit).toBe(1);
+    expect(JSON.parse(ioExtFail.getStdout()).errors[0].code).toBe('OPERATION_FAILED');
+    fs.writeFileSync(path.join(repo, '.git', 'config'), origConfig, 'utf8');
+
+    // Failure case 2: Standalone .git/commondir delegation must fail closed before invoking Git
+    fs.writeFileSync(path.join(repo, '.git', 'commondir'), filterBinDir, 'utf8');
+    const ioCommonFail = createBufferStreams();
+    const commonExit = await runCli(['node', 'missionspec', 'status', '--json'], {
+      cwd: repo,
+      streams: ioCommonFail.streams,
+    });
+    expect(commonExit).toBe(1);
+    expect(JSON.parse(ioCommonFail.getStdout()).errors[0].code).toBe('OPERATION_FAILED');
+    fs.unlinkSync(path.join(repo, '.git', 'commondir'));
+
+    // Failure case 3: Linked worktree with tampered reciprocal gitdir backlink must fail closed
+    const gitFileText = fs.readFileSync(path.join(linkedWt, '.git'), 'utf8');
+    const adminDir = path.resolve(linkedWt, /^gitdir:\s*(.+)$/m.exec(gitFileText)![1]!.trim());
+    fs.writeFileSync(path.join(adminDir, 'gitdir'), `${path.join(repo, '.git')}\n`, 'utf8');
+    await expect(getDirtyApplicationPaths(linkedWt)).rejects.toMatchObject({
+      code: 'OPERATION_FAILED',
+    });
+  });
+
+  it('refuses lazy promisor fetches in partial clones so .git/objects and worktree stay untouched', async () => {
+    const originRepo = makeInitializedRepo();
+    execFileSync('git', ['config', 'uploadpack.allowfilter', 'true'], { cwd: originRepo });
+    execFileSync('git', ['config', 'uploadpack.allowanysha1inwant', 'true'], { cwd: originRepo });
+    fs.writeFileSync(path.join(originRepo, 'app.txt'), 'hello partial\n', 'utf8');
+    execFileSync('git', ['add', 'app.txt'], { cwd: originRepo });
+    execFileSync('git', ['commit', '-m', 'c1'], { cwd: originRepo });
+    fs.mkdirSync(path.join(originRepo, 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(originRepo, 'sub', 'deep.txt'), 'deep\n', 'utf8');
+    execFileSync('git', ['add', 'sub/deep.txt'], { cwd: originRepo });
+    execFileSync('git', ['commit', '-m', 'c2'], { cwd: originRepo });
+
+    const cloneParent = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-partial-clone-')),
+    );
+    tempDirs.push(cloneParent);
+    const partialRepo = path.join(cloneParent, 'partial');
+    const originUrl = `file://${originRepo.replace(/\\/g, '/')}`;
+    execFileSync('git', ['clone', '--filter=tree:0', '--no-checkout', originUrl, partialRepo]);
+
+    const snapshotObjects = (objectsDir: string): string[] => {
+      const entries: string[] = [];
+      const walk = (cur: string, rel: string) => {
+        for (const ent of fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) =>
+          a.name.localeCompare(b.name),
+        )) {
+          const nextRel = rel ? `${rel}/${ent.name}` : ent.name;
+          const nextAbs = path.join(cur, ent.name);
+          if (ent.isDirectory()) walk(nextAbs, nextRel);
+          else entries.push(`${nextRel}:${fs.statSync(nextAbs).size}`);
+        }
+      };
+      walk(objectsDir, '');
+      return entries;
+    };
+
+    const objectsDir = path.join(partialRepo, '.git', 'objects');
+    const beforeObjects = snapshotObjects(objectsDir);
+    const beforeWorktree = fs.readdirSync(partialRepo).sort();
+
+    await expect(computeApplicationTreeDigest(partialRepo)).rejects.toMatchObject({
+      code: 'OPERATION_FAILED',
+    });
+
+    expect(snapshotObjects(objectsDir)).toEqual(beforeObjects);
+    expect(fs.readdirSync(partialRepo).sort()).toEqual(beforeWorktree);
+  });
+
+  it('reads Windows system core.autocrlf directly from gitconfig without spawning git or activating system Trace2', () => {
+    const fakeSysRoot = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-fake-sysgit-')),
+    );
+    tempDirs.push(fakeSysRoot);
+    const cmdDir = path.join(fakeSysRoot, 'cmd');
+    const etcDir = path.join(fakeSysRoot, 'etc');
+    fs.mkdirSync(cmdDir, { recursive: true });
+    fs.mkdirSync(etcDir, { recursive: true });
+    fs.writeFileSync(path.join(cmdDir, 'git.exe'), 'placeholder', 'utf8');
+
+    const traceTarget = path.join(fakeSysRoot, 'system-trace2.event');
+    const sysGitConfig = path.join(etcDir, 'gitconfig');
+    fs.writeFileSync(
+      sysGitConfig,
+      `[trace2]\n\teventTarget = ${traceTarget.replace(/\\/g, '/')}\n[core]\n\tautocrlf = input\n`,
+      'utf8',
+    );
+
+    resetWin32SystemAutoCrlfCacheForTest();
+    expect(
+      readWin32SystemAutoCrlfPureFsSync({
+        platform: 'win32',
+        pathEnv: cmdDir,
+      }),
+    ).toBe('input');
+    expect(fs.existsSync(traceTarget)).toBe(false);
+    expect(parseSystemAutoCrlfFromConfigText('[core]\n\tautocrlf = true\n')).toBe('true');
+    expect(parseSystemAutoCrlfFromConfigText('[core]\n\tautocrlf = invalid\n')).toBeNull();
   });
 });

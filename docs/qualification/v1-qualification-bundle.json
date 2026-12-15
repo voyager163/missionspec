@@ -1,8 +1,10 @@
 {
   "schemaVersion": 1,
-  "qualifiedAt": "2026-12-14T01:21:07.872Z",
+  "executionMode": "cli-adapter-simulation",
+  "qualifiedAt": "2026-12-15T17:34:10.259Z",
+  "packageName": "@msn-control/missionspec",
   "packageVersion": "0.1.0",
-  "packageTarballSha256": "931e320f9b4c5840b549b334d87bf414febb5cfa687848bef0d58cf99584c5b4",
+  "packageTarballSha256": "a542f232856e298cab91dfbe3d59c210468514a6721166ed261c4a8b23105daf",
   "nodeVersion": "v26.15.0",
   "os": "darwin-arm64",
   "clients": {
@@ -10,347 +12,508 @@
       "build": "GitHub Copilot CLI 1.0.124-3.",
       "family": "copilot",
       "skillPath": ".github/skills",
-      "mode": "Local CLI session"
+      "mode": "Local CLI session",
+      "executionMode": "cli-adapter-simulation",
+      "hostObservation": {
+        "installed": true,
+        "observedBuild": "GitHub Copilot CLI 1.0.124-3."
+      }
     },
     "codex-cli": {
       "build": "codex-cli 0.177.4",
       "family": "codex",
       "skillPath": ".agents/skills",
-      "mode": "Local CLI session"
+      "mode": "Local CLI session",
+      "executionMode": "cli-adapter-simulation",
+      "hostObservation": {
+        "installed": true,
+        "observedBuild": "codex-cli 0.177.4"
+      }
     },
     "claude-code-cli": {
       "build": "2.1.332 (Claude Code)",
       "family": "claude",
       "skillPath": ".claude/skills",
-      "mode": "Local CLI session"
+      "mode": "Local CLI session",
+      "executionMode": "cli-adapter-simulation",
+      "hostObservation": {
+        "installed": true,
+        "observedBuild": "2.1.332 (Claude Code)"
+      }
     },
     "copilot-app": {
       "build": "GitHub Copilot.app 1.7.0",
       "family": "copilot",
       "skillPath": ".github/skills",
-      "mode": "This computer / Current checkout"
+      "mode": "This computer / Current checkout",
+      "executionMode": "cli-adapter-simulation",
+      "hostObservation": {
+        "installed": true,
+        "observedBuild": "GitHub Copilot.app 1.7.0"
+      }
     },
     "chatgpt-desktop": {
-      "build": "ChatGPT.app 26.1209.41427",
+      "build": "ChatGPT.app 26.1212.32238",
       "family": "codex",
       "skillPath": ".agents/skills",
-      "mode": "Codex Local & Work Folder Lookup"
+      "mode": "Codex Local & Work Folder Lookup",
+      "executionMode": "cli-adapter-simulation",
+      "hostObservation": {
+        "installed": true,
+        "observedBuild": "ChatGPT.app 26.1212.32238"
+      }
     },
     "claude-desktop": {
       "build": "Claude.app 19.9903.1",
       "family": "claude",
       "skillPath": ".claude/skills",
-      "mode": "Local Code (Worktree off) & Cowork Lookup"
+      "mode": "Local Code (Worktree off) & Cowork Lookup",
+      "executionMode": "cli-adapter-simulation",
+      "hostObservation": {
+        "installed": true,
+        "observedBuild": "Claude.app 19.9903.1"
+      }
     }
   },
   "journeys": {
     "e2e1RepeatInit": {
       "copilot-cli": {
         "outcome": "passed",
-        "revision": "bf015dd989292a829bc65d45400786cb4d0242c1606b1079411a4c0aa183ff19",
-        "attemptId": "5a896d2e-dce8-4935-a1d2-947f5307754e",
+        "executionMode": "cli-adapter-simulation",
+        "headlessApproveRejected": true,
+        "revision": "f470f0aa2112419051404801a09fd228f33ceaf7469739d782244b3b1ef54062",
+        "attemptId": "b5b25d8b-22b2-4064-8a58-c35ede4a2e42",
         "archived": true,
+        "cleanRepeatInitByteChanges": 0,
         "a14PreservedEditedSkill": true
       },
       "codex-cli": {
         "outcome": "passed",
-        "revision": "cc0566966a98ff2fc66dc1406f626c36e2dbe54b1b09f3f52469db6a3ae3ef0f",
-        "attemptId": "686f8023-0915-4e06-a3ac-a0c657f6dc47",
+        "executionMode": "cli-adapter-simulation",
+        "headlessApproveRejected": true,
+        "revision": "5cbc18dfb7a9ee19d38d68af7469a229528aad802edf47631746a3b3d1111f1a",
+        "attemptId": "b265dd5a-e000-4f68-a0ac-891c1be7e5bb",
         "archived": true,
+        "cleanRepeatInitByteChanges": 0,
         "a14PreservedEditedSkill": true
       },
       "claude-code-cli": {
         "outcome": "passed",
-        "revision": "72094811f95e505b7a1df2c281662026a67bfff96fea1656ee318a92462a29e9",
-        "attemptId": "2d1a6994-d443-4b42-a4bc-40b2533c5f71",
+        "executionMode": "cli-adapter-simulation",
+        "headlessApproveRejected": true,
+        "revision": "2555452c096a90bb36666be710059dd606a1ec0e0751a91693a46b4c220fa51d",
+        "attemptId": "fb0c218f-ee40-465f-8285-731076f2578d",
         "archived": true,
+        "cleanRepeatInitByteChanges": 0,
         "a14PreservedEditedSkill": true
       },
       "copilot-app": {
         "outcome": "passed",
-        "revision": "2055295e8c639b9fe60c1e8f2eac274aca4d7b05a9e99a8935cc2c39672a11b1",
-        "attemptId": "d6611f1e-8858-498a-bc8a-ad319e4999f1",
+        "executionMode": "cli-adapter-simulation",
+        "headlessApproveRejected": true,
+        "revision": "d596674fbcddf0f72233867c0dfe2f06907577c0b81e21a58bc70673ebe64501",
+        "attemptId": "f13dffe6-15c5-407a-b835-a150033ddee5",
         "archived": true,
+        "cleanRepeatInitByteChanges": 0,
         "a14PreservedEditedSkill": true
       },
       "chatgpt-desktop": {
         "outcome": "passed",
-        "revision": "88c32a9bb705f73748c2fd1c16ad64d299c4b784e10c7b0a9bcfdd1a40abc43e",
-        "attemptId": "1f451cf7-9b8f-4a70-a100-f2ab54e42889",
+        "executionMode": "cli-adapter-simulation",
+        "headlessApproveRejected": true,
+        "revision": "7fdbe0480aa31d8e62e224e22fa4419cdb0cd54de0584bbb198cf15900f59a5c",
+        "attemptId": "e0daa4f0-c89e-40c6-869f-082e5fda7b2d",
         "archived": true,
+        "cleanRepeatInitByteChanges": 0,
         "a14PreservedEditedSkill": true
       },
       "claude-desktop": {
         "outcome": "passed",
-        "revision": "a2a5ccc4a8a6f66808b5801522292c210026a00fc2660404a38b9434ba449028",
-        "attemptId": "05075b18-ac62-46e7-908d-d9602c477270",
+        "executionMode": "cli-adapter-simulation",
+        "headlessApproveRejected": true,
+        "revision": "87040679c2f7bdb75d26f66a53aa9f12c018e97125c885f429a175af621d9200",
+        "attemptId": "4e31263d-536c-4b6a-b552-7eadd23bdf11",
         "archived": true,
+        "cleanRepeatInitByteChanges": 0,
         "a14PreservedEditedSkill": true
       }
     },
     "e2e2ExistingRepo": {
       "copilot-cli": {
         "outcome": "passed",
-        "revision": "6c986f973872e4cb5b5546c413a72b8591173aca0c5a42f8135f5d5ed78d0059",
+        "executionMode": "cli-adapter-simulation",
+        "headlessApproveRejected": true,
+        "revision": "bfe6958ccc3535b11218579ffff7c55150b60561077437c92caf257bc7369c18",
         "countNotesBaselineHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "countNotesFinalHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "canonicalCapability": "notes",
+        "directExecVerified": true,
         "externalRunnerCalls": 0
       },
       "codex-cli": {
         "outcome": "passed",
-        "revision": "5e28cec70c6a2e13521334524b61991cdaf7a4ea64fc3a2bb9c7c6f00a830dcc",
+        "executionMode": "cli-adapter-simulation",
+        "headlessApproveRejected": true,
+        "revision": "f45545b290126b3cc162101b351b90832c1feb7b60ea89dcd19383397b5dd6f0",
         "countNotesBaselineHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "countNotesFinalHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "canonicalCapability": "notes",
+        "directExecVerified": true,
         "externalRunnerCalls": 0
       },
       "claude-code-cli": {
         "outcome": "passed",
-        "revision": "2fde93f22ffcfa9df518ec2337cb9c481bf501cd02e7c89ed410115e72bde10b",
+        "executionMode": "cli-adapter-simulation",
+        "headlessApproveRejected": true,
+        "revision": "b25983c06a0e8d971c67c0127f92ff4b13289452b87c5750a39ad6357cc01df1",
         "countNotesBaselineHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "countNotesFinalHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "canonicalCapability": "notes",
+        "directExecVerified": true,
         "externalRunnerCalls": 0
       },
       "copilot-app": {
         "outcome": "passed",
-        "revision": "b28eaf9eeba9eb3d851d03db24e8c0850214d55d2f4f9e278bbd12cbdac9f77a",
+        "executionMode": "cli-adapter-simulation",
+        "headlessApproveRejected": true,
+        "revision": "cfef705e7b7587e9da1ede27158b562f2ce2a394bbf2a0fd0bfd10e2dd326c01",
         "countNotesBaselineHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "countNotesFinalHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "canonicalCapability": "notes",
+        "directExecVerified": true,
         "externalRunnerCalls": 0
       },
       "chatgpt-desktop": {
         "outcome": "passed",
-        "revision": "7e267751037b75e198cb9302b8d78c61a263d49d132e4f2168d2fcfbab41580e",
+        "executionMode": "cli-adapter-simulation",
+        "headlessApproveRejected": true,
+        "revision": "269e223c56ea7364220df1f7fcce95ef598e33fe6f0dd21125e01027efb6fd14",
         "countNotesBaselineHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "countNotesFinalHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "canonicalCapability": "notes",
+        "directExecVerified": true,
         "externalRunnerCalls": 0
       },
       "claude-desktop": {
         "outcome": "passed",
-        "revision": "72c91f9a449ce25cb59f132bb3eb980863425b25742137a932d77fa720f15e36",
+        "executionMode": "cli-adapter-simulation",
+        "headlessApproveRejected": true,
+        "revision": "ddfecc952806d0a4324dcffc157450f56dd6fb6a35ee7976debd71ec9704bc71",
         "countNotesBaselineHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "countNotesFinalHash": "1750338a4ce79da1d53d9ec66af0918f678cb6f2b59ea5fcb758a0ea493c6030",
         "canonicalCapability": "notes",
+        "directExecVerified": true,
         "externalRunnerCalls": 0
       }
     },
     "desktopLookup": {
       "copilot-app": {
+        "executionMode": "cli-adapter-simulation",
         "beforeArchive": {
           "outcome": "passed",
-          "repoMutations": 0
+          "repoMutations": 0,
+          "healthyAndDamagedVerified": true
         },
         "afterArchive": {
           "outcome": "passed",
-          "repoMutations": 0
+          "repoMutations": 0,
+          "healthyAndDamagedVerified": true
         }
       },
       "chatgpt-desktop": {
+        "executionMode": "cli-adapter-simulation",
         "beforeArchive": {
           "outcome": "passed",
-          "repoMutations": 0
+          "repoMutations": 0,
+          "healthyAndDamagedVerified": true
         },
         "afterArchive": {
           "outcome": "passed",
-          "repoMutations": 0
+          "repoMutations": 0,
+          "healthyAndDamagedVerified": true
         }
       },
       "claude-desktop": {
+        "executionMode": "cli-adapter-simulation",
         "beforeArchive": {
           "outcome": "passed",
-          "repoMutations": 0
+          "repoMutations": 0,
+          "healthyAndDamagedVerified": true
         },
         "afterArchive": {
           "outcome": "passed",
-          "repoMutations": 0
+          "repoMutations": 0,
+          "healthyAndDamagedVerified": true
         }
       }
     }
   },
   "adapterQualification": {
     "copilot-app": {
+      "executionMode": "cli-adapter-simulation",
       "A22": "passed",
       "A27": "passed",
       "A31": "passed",
       "A38": "passed",
       "A58": "passed",
-      "A63": "passed"
+      "A63": "passed",
+      "a31CheckoutStoppedGrant": "passed",
+      "a38CheckoutInUseGuard": "passed",
+      "a58DesktopAdapterChallenge": "passed",
+      "a63InvalidShutdownProofRejected": "passed"
     },
     "chatgpt-desktop": {
+      "executionMode": "cli-adapter-simulation",
       "A22": "passed",
       "A27": "passed",
       "A31": "passed",
       "A38": "passed",
       "A58": "passed",
-      "A63": "passed"
+      "A63": "passed",
+      "a31CheckoutStoppedGrant": "passed",
+      "a38CheckoutInUseGuard": "passed",
+      "a58DesktopAdapterChallenge": "passed",
+      "a63InvalidShutdownProofRejected": "passed"
     },
     "claude-desktop": {
+      "executionMode": "cli-adapter-simulation",
       "A22": "passed",
       "A27": "passed",
       "A31": "passed",
       "A38": "passed",
       "A58": "passed",
-      "A63": "passed"
+      "A63": "passed",
+      "a31CheckoutStoppedGrant": "passed",
+      "a38CheckoutInUseGuard": "passed",
+      "a58DesktopAdapterChallenge": "passed",
+      "a63InvalidShutdownProofRejected": "passed"
     }
   },
   "directedHandoffs": {
     "H1": {
+      "executionMode": "cli-adapter-simulation",
+      "headlessApproveRejected": true,
       "senderClient": "copilot-cli",
       "receiverClient": "copilot-app",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiMDkzN2M2OTItNDU1ZS00MjllLThlYmMtNTMzOTRlYThkMDI1IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJiNzAyODg3N2MxYjI1ZTAzOTQ3MGU2YjBiMjA1NDRkMWFmNGMwNzY0MzBhYzY3ZjJjN2Q5MzUyYjFjYWZmNzI2Iiwic291cmNlV29ya3RyZWVJZCI6IjM4ZDU3NTZhLTMzNDQtNDg4ZC04YTFmLWRlZDdlZjc2ZmUzZCIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "50a585aa-d129-4b5d-a01a-568c97e27701",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiNjY5MTdhZjMtYWQ3Yi00NDNiLWEzZDAtZTRlNTIzMWQ2MDY5IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJlN2QzNWJkMmI3OGVmYzM0NDA1MGYxODkyNDdmZGI1NDI0MDA5OGY3NDA1MzZlNmRmNjI1YjAxOGQ3MjRmNDY5Iiwic291cmNlV29ya3RyZWVJZCI6ImZmNjdhNDc0LTEzOWYtNGY4NC04N2EyLTFhZTJhZDBkYTA3ZCIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "4acc4e44-5107-4928-a1d4-2be0ca48766b",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
+      "staleWriterErrorCode": "WRITER_STALE",
       "reopenedSenderWrites": 0
     },
     "H2": {
+      "executionMode": "cli-adapter-simulation",
+      "headlessApproveRejected": true,
       "senderClient": "copilot-cli",
       "receiverClient": "chatgpt-desktop",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiNzIwYjBlYjAtNzkxOS00OWE5LWI0Y2UtMjQxMDQ2YTVjZTNkIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIyOWFiODU5OTllOGU1MjZlYWRjZWRjZTE2YWY4Mjk2MDVjZTcyODBhZTk1YWVkNjIyY2M4OTI5YmY0YTRhMDNhIiwic291cmNlV29ya3RyZWVJZCI6IjIzN2E0MmIwLTQyMmMtNGI3NC1iYjAzLTQ3MDExNWU2MjJkNyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "865256fc-aed4-4ce3-b9b6-1c2094856728",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZWM2OTcxNWEtODMzYS00ZjkxLWJiOGItZmM3ZTM5MGU3MTExIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIyNzg1NGEzOTJjZjY5MDhhM2VmNzc4ZTQ3YmIxYjJkYzg1Yzc0YTg3MzE1MzhkNGRhNWQ1MmNjM2NiMjU4YzFlIiwic291cmNlV29ya3RyZWVJZCI6IjgzZTA4YjA5LTJkYjktNGQxMi05NDc5LTFmMmQzYmZkMDQ2MCIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "6df9bda8-cc72-4678-b46f-dc8f6c0b3eac",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
+      "staleWriterErrorCode": "WRITER_STALE",
       "reopenedSenderWrites": 0
     },
     "H3": {
+      "executionMode": "cli-adapter-simulation",
+      "headlessApproveRejected": true,
       "senderClient": "copilot-cli",
       "receiverClient": "claude-desktop",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZjQyYTM0NmEtMGFmOC00ZTU5LTljYjUtMDBmMDI5ZjgyNjJjIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI3NWU4M2IxMDRhYmE5Mzg1ZTZiYmVjZmYzOTFmOGZhZjAyMjUwZWQ0OTdmOTg5ZTE0NjMxYWZmOTNmMzcyODc4Iiwic291cmNlV29ya3RyZWVJZCI6IjUwNTVjZmY3LTYyNDEtNGU1OS05YjU1LTQxYzFhOGE4OTA5MiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "34ec420a-3373-4c89-9554-a0f9d2da96e4",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiYmI5Y2YzYzUtMzUxNC00MDk4LWFlY2EtNTU3N2Y3YTU0ZWJkIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI4Zjc0ZTY0MDlmYzA3NjU4NjhlMWJjOGY5YWMyODkzNWJmYjc2ZDg2MWFhZWZkM2E0N2UwNTcwYmVjOTM3OWUzIiwic291cmNlV29ya3RyZWVJZCI6Ijg1NzhkZWVhLTU2MjItNDkwMS05NmVmLWM3ZmIwNmMzMzVmMyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "5fe6dca9-1046-4b23-9f86-ff2b2736a4fd",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
+      "staleWriterErrorCode": "WRITER_STALE",
       "reopenedSenderWrites": 0
     },
     "H4": {
+      "executionMode": "cli-adapter-simulation",
+      "headlessApproveRejected": true,
       "senderClient": "codex-cli",
       "receiverClient": "claude-code-cli",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiOTNhM2MyYTItYzQ3Yi00MDI5LWI3ZmQtY2UwZDg1M2Y3MTY2IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIyOWVhZDQyYmY4MzUxNzY2MDY2Y2RjM2ViNmM3MjJkMDY1NTVlYTc0NDI3NzFjNTllMGMyMjU4ODljMGYyNTY1Iiwic291cmNlV29ya3RyZWVJZCI6ImQyNTRhZmRhLTJjYWQtNDA3Ni1iNDEyLWVjOGJiNGNhOWE0MSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "c754684c-4a2f-4ae0-bde3-f16c0414524b",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiMDZmYzIyZTAtNzIxMy00ZjE4LTkyNWEtODNmMDNlOTdjN2RiIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI1ZTJlZmMxMDAyMWM1Yjg1YzllM2M5MzI3Y2MyNTBhMDUwN2Q3YzExNjEzYTdiY2NhMDVlM2I3YzA1Njk1ZGM0Iiwic291cmNlV29ya3RyZWVJZCI6ImFhM2IwNTg0LTMwNTYtNGEzNC04ZjJhLWQ2ZjNkY2NmMTk3NiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "62abc65e-bb04-4a65-b6f0-16120f2860bf",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
+      "staleWriterErrorCode": "WRITER_STALE",
       "reopenedSenderWrites": 0
     },
     "H5": {
+      "executionMode": "cli-adapter-simulation",
+      "headlessApproveRejected": true,
       "senderClient": "claude-code-cli",
       "receiverClient": "copilot-cli",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiYTFkNzRiYjUtMmU2Ny00NzdkLTkwMzMtZjMyZGQ4N2UyZjg3IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIxMmE5OTZiNmJmMTllZTVkNGM1YTc4M2RkZjk4ZjQyOGY2OTk0NmYxYTQ3MmY0ZDQzYzk2YmRlMjVkZjQ1MDI0Iiwic291cmNlV29ya3RyZWVJZCI6IjQyZmI4OGZiLTM5ZGUtNDkwNS1hNmFhLWFhNzQ4Yzg1MjkzNiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "887a2140-0619-4129-ac83-2a5a478ce4cc",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiYzY1ZWVhZmMtMWY1MC00ZmNlLWJlYjEtOWEyZTM4YWRmY2YxIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI0MzdhODE2YjA1NzgwYmNjMGYwMWU3M2ZhNGUzZmI2NTJkOGU2MzVlODUxZGUxZGVhM2I2N2IyYzZiZWQzZWRhIiwic291cmNlV29ya3RyZWVJZCI6IjUzM2Q4NGZiLTJiMGItNDQyZS04Y2Q4LWJmMzk1OWFmZGYzZSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "337ee267-ae45-4aa6-90af-67c2cf7a6869",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
+      "staleWriterErrorCode": "WRITER_STALE",
       "reopenedSenderWrites": 0
     },
     "H6": {
+      "executionMode": "cli-adapter-simulation",
+      "headlessApproveRejected": true,
       "senderClient": "copilot-app",
       "receiverClient": "chatgpt-desktop",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiYzVkZDk4NjctOTM3MS00ZWM2LWFkYmUtMzY5NjlmMjJiMzExIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJkODcwYzZmNzg0MDFhMWZjMzZiMTIxYjI5ODE3ZWZmOTcwNWMxMWEzM2YzNTcyZTRlMWZiOGFlZWViZTc2ZjNkIiwic291cmNlV29ya3RyZWVJZCI6IjBmOTAwZTA0LTdlMTgtNDc5NC05M2EyLTA3MjA3MTc4NDVmOCIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "6a599819-fcdf-461f-9189-631fef7ac890",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZTgwMGU1ZDEtMThlNC00ZjNiLThkOTctMGNmOTMwNDMwZGFkIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIwNzhiMzVhZTYwNWU5YjlkZDY3YjA0ZjQ0MDUzODI1NzQ1NTA4NWZlMTI0ZjYwZmNmMzE1ZWRiOWZhOTMzZGUwIiwic291cmNlV29ya3RyZWVJZCI6ImJhMmJjNzNmLWU4MDUtNDdlYy05ZDBmLTgyNTUwYmVkN2YwMyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "35719e98-eca6-4139-bec9-a64b264f3a7a",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
+      "staleWriterErrorCode": "WRITER_STALE",
       "reopenedSenderWrites": 0
     },
     "H7": {
+      "executionMode": "cli-adapter-simulation",
+      "headlessApproveRejected": true,
       "senderClient": "chatgpt-desktop",
       "receiverClient": "codex-cli",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZTc3YjEzYmUtYmNjNS00YWIzLWE3NmQtMGUzMGIwMzM0ZWNlIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJmY2ZhMzhmN2VkZjc4YmJkZGJhNWVhOTRiZGI3OWEzNDFiY2YxNTJjYmYyMTFhNTY0ZTY5Y2Q0MmJjMWNjMTlmIiwic291cmNlV29ya3RyZWVJZCI6IjRjZTIxNDc2LTY4ODAtNDU1MC1hYTk5LWU2Mjg4YTdlZGIyNiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "13d57720-e113-40d8-826e-57929c8fb754",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiN2VjYjE5NWEtNzlmZS00Y2Y2LTk2NGQtNTlhNmIxNjVlMWRiIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIxNWQxZDM3ZjdkYmIzZDRkY2NlMDkyMTY3YzQ5ZjZmZjNkZjYyMDE2MmI0N2I3YjI0MWZhOGVjMjZmOGVkN2ZlIiwic291cmNlV29ya3RyZWVJZCI6IjhlYThhYTU2LWUxNGItNGUxYS1hYjE5LTdhZDA4N2NlZDM0ZiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "70e6f733-8fb4-4e8c-bbdd-cf36969a9cae",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
+      "staleWriterErrorCode": "WRITER_STALE",
       "reopenedSenderWrites": 0
     },
     "H8": {
+      "executionMode": "cli-adapter-simulation",
+      "headlessApproveRejected": true,
       "senderClient": "claude-desktop",
       "receiverClient": "copilot-app",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiOGIzMmMzZjAtNzJiYS00ODhkLTgyNjUtODFjOGEwM2NlYjI1IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI1YmYzYzIzZjkxODA1NGI0NjlhMTA0OTcyMDdmYzc1MzU0MDkwNTZjZGRhMDg4ZmVkODZkYTVlMmM1MzlhNzliIiwic291cmNlV29ya3RyZWVJZCI6ImNmMTlkZWZiLWZkNjUtNDhjOC1iNjY3LWU5YWRiNGQ3MTA2ZiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "efaf5342-c0cf-4720-b242-f5ece899e10d",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZWI4MDkyMzItNGM5ZS00NTk3LWI4MzItYWQ4ZTFhMzZmMGUzIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJmMDY2NmY2ZWVhMGEzZDM4NmViNjUxMmNlYjQ0NTdjMjdlN2UyZmI0ZDQ5Njc1OGUzZmRkODlhZThmODA3YTAzIiwic291cmNlV29ya3RyZWVJZCI6ImU2N2QyYmFhLWU3ZDYtNGRhNi05NjgwLThlYWQ1ZmRkZDYxYiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "69ab562e-726d-42b2-b69a-414f013348b0",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
+      "staleWriterErrorCode": "WRITER_STALE",
       "reopenedSenderWrites": 0
     },
     "H9": {
+      "executionMode": "cli-adapter-simulation",
+      "headlessApproveRejected": true,
       "senderClient": "copilot-app",
       "receiverClient": "claude-desktop",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZTA1ZjQxY2ItYjE1Yi00ZmIwLThjOWItODhhODljNzllYTkxIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJjYTJlYmI1OTcyOTY5YmQ0MmJiYTAzNTg1ODZmNDlhMmI1YTYyZGNmMDYxNjY3NTEzNjQ5MzY4ZjIwYzViZGQ1Iiwic291cmNlV29ya3RyZWVJZCI6Ijg5MTI1ZGM0LTcxZDgtNGY0ZC05YTQ4LTg2ZTQwMDg0OGY2MyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "006e9a7f-4493-49d6-aa7c-cd9a85300e64",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiNDM1YmY2ZmQtYzk5NS00ODU2LTgyMzYtZDczNDIyZjc4ODcyIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJjN2QzNjRmMmI1ZjgwYWUzMmU4OWQ3MDhlMGYxNzA3NWU5YjY3YmI5OWY5Y2YzODdhMDNiYjc1N2UxNWI0ZjQxIiwic291cmNlV29ya3RyZWVJZCI6IjhmYWQ4OTExLTRlNzctNGM1ZC1iZjI2LTYxMmJhZjczNmI4MCIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "4bf02391-3a9b-4e5e-a330-ba685cc758bd",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
+      "staleWriterErrorCode": "WRITER_STALE",
       "reopenedSenderWrites": 0
     },
     "H10": {
+      "executionMode": "cli-adapter-simulation",
+      "headlessApproveRejected": true,
       "senderClient": "chatgpt-desktop",
       "receiverClient": "copilot-app",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZWQwODRhMjAtN2Y5Ny00ODhmLTgwYTEtNGRkNDI3ZjEwMGJkIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI5NmY2YjE2ODU2ZWYxN2Q5YzE3YjExYzBlM2E0NDFmYTkyYjBmYjdjMDRmNjg2NTY3Njk1MWFlMzJhYjQxYmYzIiwic291cmNlV29ya3RyZWVJZCI6Ijk5ZmIzOTE3LWRmNzQtNGNiMC1iZmQ4LTIxZDllOTA4YjM5YyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "6a2f6111-3fae-4b13-a486-4df6f9f7ed12",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiYzcyNWU3NWQtNTQ0My00ZTU5LTgyNzEtZWI3ZDNhZWYwODc4IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIzNGVlNGYyNTZmOTFjNTNmZGJmZDk2MTFiYWZmZTEzODE3YThiZGQxMjJkMWQ5ZWU5MjAyMjY5NjllYmE3M2MzIiwic291cmNlV29ya3RyZWVJZCI6Ijg1ZjMyZThlLTkwM2MtNDM1Yy1iNDZlLWE0YjQ5YzIyYTgyMSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "d63b366a-11d0-44ad-88c5-2c003ddcc49a",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
+      "staleWriterErrorCode": "WRITER_STALE",
       "reopenedSenderWrites": 0
     },
     "H11": {
+      "executionMode": "cli-adapter-simulation",
+      "headlessApproveRejected": true,
       "senderClient": "chatgpt-desktop",
       "receiverClient": "claude-desktop",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZDljOWU1ODgtNWUwOC00MjVjLWJkZTgtYzJhYjk4M2I4ZDMxIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJjNzYxNDlhZTIwMWU5ODAzMDJlOWU0MmMxZTE4MmIzMjczYzZiOGZkNzExZjg1MmQxNWRiZDExMGRkMTY1ZDY2Iiwic291cmNlV29ya3RyZWVJZCI6ImM2NjI0N2Q3LTc4NjItNGU2OC04MjQwLWZlMzllNWM2YmQ2ZiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "8883c4c6-26a1-4362-bd66-ac33059d19a4",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiOTM3ZmVmMzYtNmQxZi00OTczLWEwNDktNjE5YzIwZmU1YTYyIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIwNTcxZWI0YzhjMDg5OGVkYjc1ZTUwNTVlNzc1YzBkOTg1NmViYWU5NGYzOTZlOWM0ZjhmZTVlODE5MWY4YTExIiwic291cmNlV29ya3RyZWVJZCI6ImIxYmJkZTMwLTU3NDUtNDg0My05YmVjLTQxMWMyZTY3NzM3MyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "27384246-8359-42bd-ad11-b7c1de0e4871",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
+      "staleWriterErrorCode": "WRITER_STALE",
       "reopenedSenderWrites": 0
     },
     "H12": {
+      "executionMode": "cli-adapter-simulation",
+      "headlessApproveRejected": true,
       "senderClient": "claude-desktop",
       "receiverClient": "chatgpt-desktop",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZGFkYTdjZDAtZjI1Yy00OWIxLWJhZmQtMzY1ZmYzMTNkMTg3IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJiNjkxYWI2OGNmNDhmOWJjNDE2YTEyZTg3NGQ5Y2E1NjIzZDA2YzZkMTRjZGI5OWFiYjVlMmM1N2YzMjEzZjc0Iiwic291cmNlV29ya3RyZWVJZCI6Ijk0OWE1NTdhLWI5NzctNDdmOS05YWZmLWQzNjIxZGRhZWU0NyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "830b0d75-b96e-45cc-afe7-bfc2243abee6",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiNzI2NjljZTItYTQxZS00MTM0LWI1N2UtODZjN2I2MzBlMDM5IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJiYjFjNmVkYzAxYThjMTllNThmZGM2NjQzOGNiMTdlYjkyNzE0YWFlYjg4NzVhZGJiNGRkOGJjYjllOGNiZmFmIiwic291cmNlV29ya3RyZWVJZCI6IjhiNWY1MTYyLTMzNzMtNDE4Ni04N2IxLTBlM2U3MmQ5YzJjMCIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "e65a37ed-d2a3-4f4b-b5d3-c1248493d878",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
+      "staleWriterErrorCode": "WRITER_STALE",
       "reopenedSenderWrites": 0
     }
   },
   "roundTripA34": {
+    "executionMode": "cli-adapter-simulation",
+    "headlessApproveRejected": true,
     "hops": [
       {
         "client": "copilot-app",
-        "generation": 1
+        "generation": 1,
+        "stagedAndUnstagedVerified": true
       },
       {
         "client": "chatgpt-desktop",
-        "generation": 2
+        "generation": 2,
+        "stagedAndUnstagedVerified": true
       },
       {
         "client": "claude-desktop",
-        "generation": 3
+        "generation": 3,
+        "stagedAndUnstagedVerified": true
       },
       {
         "client": "copilot-app",
-        "generation": 4
+        "generation": 4,
+        "stagedAndUnstagedVerified": true
       }
     ],
     "checkRunPassed": true,
     "archived": true
+  },
+  "reapprovalAndArchiveRecovery": {
+    "outcome": "passed",
+    "executionMode": "cli-adapter-simulation",
+    "headlessApproveRejected": true,
+    "initialRevision": "19d3edec0f0e41af2a0dbacd8fdd4fd0a94de10d097af6394d907b8eacacc55d",
+    "reapprovedRevision": "c54a3d2e9c5ba958c36c8583ae9329baca0d50eec68a9e86377237fd29f78a29",
+    "staleRevisionRejected": true,
+    "historyPreserved": true,
+    "interruptedArchiveRecovered": true,
+    "archived": true
+  },
+  "sourceWorktreeId": "1b85ae79-c449-4f64-9747-bdac9b81ea40",
+  "sourceCheckout": {
+    "kind": "branch",
+    "ref": "refs/heads/voyager163-fix-qualification-runner-r14"
+  },
+  "headOid": "92cc49843dbc50953dc598d097c3c5d5f45a640a",
+  "qualificationAttestation": {
+    "schemaVersion": 1,
+    "packageName": "@msn-control/missionspec",
+    "packageVersion": "0.1.0",
+    "packageTarballSha256": "a542f232856e298cab91dfbe3d59c210468514a6721166ed261c4a8b23105daf",
+    "harnessScriptSha256": "881f4a6b9570d91e9c0ce227b5109116d55db2677fc9a0bdbd032eb46f978218",
+    "interactiveTerminalVerified": true,
+    "payloadSha256": "07808006882b1cc4cb2c0959dab9522895208cb260f924aa135f495129d9aafb",
+    "attestationDigest": "b8483531f3440ebad486d0a3e806dbe6ca453b7eb8b78f87996616e09ff042e4",
+    "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAsKb3r6+jE6qUpQMFjqEvXfu7P2msiYdYuC8GjVX61LI=\n-----END PUBLIC KEY-----\n",
+    "signatureBase64": "2ussIsRbkKN67eNtSEqDCktTDE1R35qH6wojiDixjxgIEuVBL3EI5qK4A5rlISGBeKOJnsCLb20oylivgn/LAg=="
   }
 }

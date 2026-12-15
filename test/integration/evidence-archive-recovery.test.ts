@@ -1504,7 +1504,7 @@ describe('Transaction Recovery, Multi-Step Git-Edit Consent, and Desktop Adapter
 
   it('verifies synthetic and tampered six-client qualification bundles (P4-T5)', () => {
     const validBundle = createSyntheticQualificationBundle();
-    const resPass = verifyQualificationBundle(validBundle);
+    const resPass = verifyQualificationBundle(validBundle, { allowSynthetic: true });
     expect(resPass.valid).toBe(true);
     expect(resPass.errors).toEqual([]);
 
@@ -1512,7 +1512,7 @@ describe('Transaction Recovery, Multi-Step Git-Edit Consent, and Desktop Adapter
     const tampered = structuredClone(validBundle);
     tampered.directedHandoffs.H6.reopenedSenderWrites = 1;
     tampered.journeys.e2e2ExistingRepo['copilot-app'].countNotesFinalHash = 'f'.repeat(64);
-    const resFail = verifyQualificationBundle(tampered);
+    const resFail = verifyQualificationBundle(tampered, { allowSynthetic: true });
     expect(resFail.valid).toBe(false);
     expect(resFail.errors.length).toBeGreaterThanOrEqual(2);
   });
