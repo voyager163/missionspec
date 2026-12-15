@@ -9,7 +9,7 @@ import * as zlib from 'node:zlib';
 
 const defaultRepoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const TRUSTED_QUALIFICATION_PUBLIC_KEY_PEM =
-  '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAsKb3r6+jE6qUpQMFjqEvXfu7P2msiYdYuC8GjVX61LI=\n-----END PUBLIC KEY-----\n';
+  '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEApQPuHOpTC7ALl6DlODTJMHhCjEC4saBdul12xWkrKYA=\n-----END PUBLIC KEY-----\n';
 export function sha256Hex(input) {
   return crypto.createHash('sha256').update(typeof input === 'string' ? Buffer.from(input, 'utf8') : input).digest('hex');
 }
@@ -448,28 +448,31 @@ export function verifyQualificationPayload(bundleWithoutAttestation, options = {
     }
   }
 
+  const allowLegacy = options?.allowLegacyUnsigned === true && b.qualificationAttestation === undefined;
   const SIM = 'cli-adapter-simulation';
-  if (b.executionMode !== SIM) errors.push('Invalid executionMode.');
-  for (const cid of REQUIRED_CLIENTS) {
-    const c = clients[cid], obs = c?.hostObservation, r1 = e2e1[cid], r2 = e2e2[cid];
-    if (c && c.executionMode !== SIM) errors.push(`Client "${cid}" bad mode.`);
-    if (!obs || typeof obs.installed !== 'boolean' || (obs.installed ? !obs.observedBuild || c.build !== obs.observedBuild : obs.observedBuild !== null || c.build !== 'unobserved')) errors.push(`Client "${cid}" hostObservation mismatch.`);
-    if (r1 && (r1.executionMode !== SIM || r1.headlessApproveRejected !== true || r1.cleanRepeatInitByteChanges !== 0)) errors.push(`E2E-1 "${cid}" failed extended checks.`);
-    if (r2 && (r2.executionMode !== SIM || r2.headlessApproveRejected !== true || r2.directExecVerified !== true)) errors.push(`E2E-2 "${cid}" failed extended checks.`);
-  }
-  for (const did of DESKTOP_CLIENTS) {
-    const d = dl1[did], aq = adapterQual[did];
-    if (d && (d.executionMode !== SIM || d.beforeArchive?.healthyAndDamagedVerified !== true || d.afterArchive?.healthyAndDamagedVerified !== true)) errors.push(`DL-1 "${did}" failed extended checks.`);
-    if (aq && (aq.executionMode !== SIM || ['a31CheckoutStoppedGrant', 'a38CheckoutInUseGuard', 'a58DesktopAdapterChallenge', 'a63InvalidShutdownProofRejected'].some((k) => aq[k] !== 'passed'))) errors.push(`Desktop "${did}" extended check failed.`);
-  }
-  for (const spec of EXPECTED_DIRECTED_HANDOFFS) {
-    const h = handoffs[spec.id];
-    if (h && (h.executionMode !== SIM || h.headlessApproveRejected !== true || h.staleWriterErrorCode !== 'WRITER_STALE')) errors.push(`Handoff "${spec.id}" failed extended checks.`);
-  }
-  if (a34 && Array.isArray(a34.hops) && a34.hops.length === 4 && (a34.executionMode !== SIM || a34.headlessApproveRejected !== true || a34.hops.some((h) => h?.stagedAndUnstagedVerified !== true))) errors.push('roundTripA34 failed extended checks.');
   const ra = b.reapprovalAndArchiveRecovery;
-  if (!ra || ra.outcome !== 'passed' || ra.executionMode !== SIM || ra.headlessApproveRejected !== true || !HEX_64_RE.test(String(ra.initialRevision)) || !HEX_64_RE.test(String(ra.reapprovedRevision)) || ra.initialRevision === ra.reapprovedRevision || ra.staleRevisionRejected !== true || ra.historyPreserved !== true || ra.interruptedArchiveRecovered !== true || ra.archived !== true) {
-    errors.push('Invalid reapprovalAndArchiveRecovery.');
+  if (!allowLegacy) {
+    if (b.executionMode !== SIM) errors.push('Invalid executionMode.');
+    for (const cid of REQUIRED_CLIENTS) {
+      const c = clients[cid], obs = c?.hostObservation, r1 = e2e1[cid], r2 = e2e2[cid];
+      if (c && c.executionMode !== SIM) errors.push(`Client "${cid}" bad mode.`);
+      if (!obs || typeof obs.installed !== 'boolean' || (obs.installed ? !obs.observedBuild || c.build !== obs.observedBuild : obs.observedBuild !== null || c.build !== 'unobserved')) errors.push(`Client "${cid}" hostObservation mismatch.`);
+      if (r1 && (r1.executionMode !== SIM || r1.headlessApproveRejected !== true || r1.cleanRepeatInitByteChanges !== 0)) errors.push(`E2E-1 "${cid}" failed extended checks.`);
+      if (r2 && (r2.executionMode !== SIM || r2.headlessApproveRejected !== true || r2.directExecVerified !== true)) errors.push(`E2E-2 "${cid}" failed extended checks.`);
+    }
+    for (const did of DESKTOP_CLIENTS) {
+      const d = dl1[did], aq = adapterQual[did];
+      if (d && (d.executionMode !== SIM || d.beforeArchive?.healthyAndDamagedVerified !== true || d.afterArchive?.healthyAndDamagedVerified !== true)) errors.push(`DL-1 "${did}" failed extended checks.`);
+      if (aq && (aq.executionMode !== SIM || ['a31CheckoutStoppedGrant', 'a38CheckoutInUseGuard', 'a58DesktopAdapterChallenge', 'a63InvalidShutdownProofRejected'].some((k) => aq[k] !== 'passed'))) errors.push(`Desktop "${did}" extended check failed.`);
+    }
+    for (const spec of EXPECTED_DIRECTED_HANDOFFS) {
+      const h = handoffs[spec.id];
+      if (h && (h.executionMode !== SIM || h.headlessApproveRejected !== true || h.staleWriterErrorCode !== 'WRITER_STALE')) errors.push(`Handoff "${spec.id}" failed extended checks.`);
+    }
+    if (a34 && Array.isArray(a34.hops) && a34.hops.length === 4 && (a34.executionMode !== SIM || a34.headlessApproveRejected !== true || a34.hops.some((h) => h?.stagedAndUnstagedVerified !== true))) errors.push('roundTripA34 failed extended checks.');
+    if (!ra || ra.outcome !== 'passed' || ra.executionMode !== SIM || ra.headlessApproveRejected !== true || !HEX_64_RE.test(String(ra.initialRevision)) || !HEX_64_RE.test(String(ra.reapprovedRevision)) || ra.initialRevision === ra.reapprovedRevision || ra.staleRevisionRejected !== true || ra.historyPreserved !== true || ra.interruptedArchiveRecovered !== true || ra.archived !== true) {
+      errors.push('Invalid reapprovalAndArchiveRecovery.');
+    }
   }
   if (!allowSynthetic) {
     const badHex = (v) => typeof v === 'string' && REPEATED_HEX_64_RE.test(v);
@@ -478,12 +481,22 @@ export function verifyQualificationPayload(bundleWithoutAttestation, options = {
     for (const cid of REQUIRED_CLIENTS) {
       if ([e2e1[cid]?.revision, e2e2[cid]?.revision, e2e2[cid]?.countNotesBaselineHash, e2e2[cid]?.countNotesFinalHash].some(badHex)) errors.push(`Synthetic hash on "${cid}".`);
     }
-    if (badHex(ra?.initialRevision) || badHex(ra?.reapprovedRevision)) errors.push('Synthetic reapproval revision.');
+    if (!allowLegacy && (badHex(ra?.initialRevision) || badHex(ra?.reapprovedRevision))) errors.push('Synthetic reapproval revision.');
   }
   const payloadObj = { ...b };
   delete payloadObj.qualificationAttestation;
   const payloadSha256 = sha256Hex(Buffer.from(canonicalizeJcs(payloadObj), 'utf8'));
   return { valid: errors.length === 0, errors, payloadSha256 };
+}
+
+export function isRecognizedLegacyUnsignedBundle(bundle) {
+  return Boolean(
+    bundle &&
+      typeof bundle === 'object' &&
+      !Array.isArray(bundle) &&
+      bundle.qualificationAttestation === undefined &&
+      verifyQualificationPayload(bundle, { allowSynthetic: false, allowLegacyUnsigned: true }).valid,
+  );
 }
 
 export function createUnsignedQualificationSigningRequest(bundleWithoutAttestation, { harnessScriptSha256 } = {}) {
@@ -710,136 +723,65 @@ const TAR_SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const TAR_UTF8_STRICT = new TextDecoder('utf-8', { fatal: true });
 
 export function validateAndParseNpmTarballSync(tarballBytes) {
-  if (!Buffer.isBuffer(tarballBytes) && !(tarballBytes instanceof Uint8Array)) {
-    throw new Error('Invalid tarball bytes.');
-  }
+  if (!Buffer.isBuffer(tarballBytes) && !(tarballBytes instanceof Uint8Array)) throw new Error('Invalid tarball bytes.');
   let tar;
-  try {
-    tar = zlib.gunzipSync(tarballBytes, { maxOutputLength: 64 * 1024 * 1024 });
-  } catch {
-    throw new Error('Invalid tarball gzip stream.');
-  }
-  if (tar.length < 1024 || tar.length % 512 !== 0) {
-    throw new Error('Invalid ustar archive length.');
-  }
-  const decodeUtf8 = (b) => {
-    try {
-      return TAR_UTF8_STRICT.decode(b);
-    } catch {
-      throw new Error('Invalid UTF-8 in tarball.');
-    }
-  };
-  const cutNul = (b) => {
-    const idx = b.indexOf(0);
-    return decodeUtf8(idx === -1 ? b : b.subarray(0, idx));
-  };
+  try { tar = zlib.gunzipSync(tarballBytes, { maxOutputLength: 64 * 1024 * 1024 }); } catch { throw new Error('Invalid tarball gzip stream.'); }
+  if (tar.length < 1024 || tar.length % 512 !== 0) throw new Error('Invalid ustar archive length.');
+  const decodeUtf8 = (b) => { try { return TAR_UTF8_STRICT.decode(b); } catch { throw new Error('Invalid UTF-8 in tarball.'); } };
+  const cutNul = (b) => { const idx = b.indexOf(0); return decodeUtf8(idx === -1 ? b : b.subarray(0, idx)); };
   const parseOctal = (b) => {
     const raw = b.toString('ascii');
-    if ((b[0] & 0x80) !== 0 || !TAR_OCTAL_FIELD_RE.test(raw)) {
-      throw new Error('Invalid tar octal field.');
-    }
+    if ((b[0] & 0x80) !== 0 || !TAR_OCTAL_FIELD_RE.test(raw)) throw new Error('Invalid tar octal field.');
     return Number.parseInt(raw.replace(/\0.*$/, '').trim(), 8);
   };
-  const seenPaths = new Map();
-  const ancestorDirs = new Set();
-  const entries = [];
-  let manifestBytes = null;
-  let pendingPax = null;
-  let sawZeroEof = false;
-
+  const seenPaths = new Map(), ancestorDirs = new Set(), entries = [];
+  let manifestBytes = null, pendingPax = null, sawZeroEof = false;
   for (let off = 0; off < tar.length; ) {
     const hdr = tar.subarray(off, off + 512);
     if (hdr.every((b) => b === 0)) {
-      if (pendingPax !== null || tar.length - off < 1024 || !tar.subarray(off).every((b) => b === 0)) {
-        throw new Error('Invalid tar EOF block.');
-      }
-      sawZeroEof = true;
-      break;
+      if (pendingPax !== null || tar.length - off < 1024 || !tar.subarray(off).every((b) => b === 0)) throw new Error('Invalid tar EOF block.');
+      sawZeroEof = true; break;
     }
     let chkSum = 0;
     for (let i = 0; i < 512; i++) chkSum += i >= 148 && i < 156 ? 0x20 : hdr[i];
     if (chkSum !== parseOctal(hdr.subarray(148, 156))) throw new Error('Tar checksum mismatch.');
     if (hdr.subarray(257, 262).toString('ascii') !== 'ustar') throw new Error('Missing ustar magic.');
-    const mode = parseOctal(hdr.subarray(100, 108));
-    const size = parseOctal(hdr.subarray(124, 136));
-    const dataStart = off + 512;
-    const nextOff = dataStart + Math.ceil(size / 512) * 512;
-    if (!Number.isSafeInteger(size) || size < 0 || nextOff > tar.length) {
-      throw new Error('Truncated tar entry.');
-    }
-    const entryBytes = tar.subarray(dataStart, dataStart + size);
-    const typeflag = hdr[156] === 0 ? '\0' : String.fromCharCode(hdr[156]);
-    if (typeflag === 'g' || !hdr.subarray(157, 257).every((b) => b === 0)) {
-      throw new Error(`Unsupported tar header "${typeflag}".`);
-    }
+    const mode = parseOctal(hdr.subarray(100, 108)), size = parseOctal(hdr.subarray(124, 136)), dataStart = off + 512, nextOff = dataStart + Math.ceil(size / 512) * 512;
+    if (!Number.isSafeInteger(size) || size < 0 || nextOff > tar.length) throw new Error('Truncated tar entry.');
+    const entryBytes = tar.subarray(dataStart, dataStart + size), typeflag = hdr[156] === 0 ? '\0' : String.fromCharCode(hdr[156]);
+    if (typeflag === 'g' || !hdr.subarray(157, 257).every((b) => b === 0)) throw new Error(`Unsupported tar header "${typeflag}".`);
     if (typeflag === 'x') {
       if (pendingPax !== null || size === 0) throw new Error('Invalid PAX header.');
       const seenKeys = new Set();
-      let pos = 0;
-      let paxPath;
+      let pos = 0, paxPath;
       while (pos < entryBytes.length) {
-        const sp = entryBytes.indexOf(0x20, pos);
-        const lenText = sp > pos ? entryBytes.subarray(pos, sp).toString('ascii') : '';
+        const sp = entryBytes.indexOf(0x20, pos), lenText = sp > pos ? entryBytes.subarray(pos, sp).toString('ascii') : '';
         const recLen = /^[1-9][0-9]*$/.test(lenText) ? Number.parseInt(lenText, 10) : 0;
-        if (
-          !Number.isSafeInteger(recLen) ||
-          recLen <= sp - pos + 3 ||
-          pos + recLen > entryBytes.length ||
-          entryBytes[pos + recLen - 1] !== 0x0a
-        ) {
-          throw new Error('Malformed PAX record.');
-        }
-        const kv = decodeUtf8(entryBytes.subarray(sp + 1, pos + recLen - 1));
-        const eq = kv.indexOf('=');
+        if (!Number.isSafeInteger(recLen) || recLen <= sp - pos + 3 || pos + recLen > entryBytes.length || entryBytes[pos + recLen - 1] !== 0x0a) throw new Error('Malformed PAX record.');
+        const kv = decodeUtf8(entryBytes.subarray(sp + 1, pos + recLen - 1)), eq = kv.indexOf('=');
         if (eq <= 0) throw new Error('Malformed PAX record.');
         const key = kv.slice(0, eq);
-        if (!TAR_ALLOWED_PAX_KEYS.has(key) || seenKeys.has(key)) {
-          throw new Error(`Unsupported PAX key "${key}".`);
-        }
+        if (!TAR_ALLOWED_PAX_KEYS.has(key) || seenKeys.has(key)) throw new Error(`Unsupported PAX key "${key}".`);
         seenKeys.add(key);
         if (key === 'path') paxPath = kv.slice(eq + 1);
         pos += recLen;
       }
       pendingPax = { hasPath: paxPath !== undefined, path: paxPath };
-      off = nextOff;
-      continue;
+      off = nextOff; continue;
     }
-    if (typeflag !== '0' && typeflag !== '\0' && typeflag !== '5') {
-      throw new Error(`Unsupported tar entry typeflag "${typeflag}".`);
-    }
+    if (typeflag !== '0' && typeflag !== '\0' && typeflag !== '5') throw new Error(`Unsupported tar entry typeflag "${typeflag}".`);
     const isDir = typeflag === '5';
     if (isDir && size !== 0) throw new Error('Directory tar entry must be empty.');
-    const rawName = cutNul(hdr.subarray(0, 100));
-    const rawPrefix = cutNul(hdr.subarray(345, 500));
-    let entryPath =
-      pendingPax !== null && pendingPax.hasPath
-        ? pendingPax.path
-        : rawPrefix
-          ? `${rawPrefix}/${rawName}`
-          : rawName;
+    const rawName = cutNul(hdr.subarray(0, 100)), rawPrefix = cutNul(hdr.subarray(345, 500));
+    let entryPath = pendingPax !== null && pendingPax.hasPath ? pendingPax.path : (rawPrefix ? `${rawPrefix}/${rawName}` : rawName);
     pendingPax = null;
-    if (
-      !entryPath ||
-      entryPath.includes('\0') ||
-      entryPath.includes('\\') ||
-      entryPath.includes('//') ||
-      entryPath.startsWith('/') ||
-      (!isDir && entryPath.endsWith('/'))
-    ) {
-      throw new Error(`Invalid tar path "${entryPath}".`);
-    }
+    if (!entryPath || entryPath.includes('\0') || entryPath.includes('\\') || entryPath.includes('//') || entryPath.startsWith('/') || (!isDir && entryPath.endsWith('/'))) throw new Error(`Invalid tar path "${entryPath}".`);
     if (isDir && entryPath.endsWith('/')) entryPath = entryPath.slice(0, -1);
-    if (isDir ? entryPath !== 'package' && !entryPath.startsWith('package/') : !entryPath.startsWith('package/')) {
-      throw new Error(`Invalid tar path "${entryPath}".`);
-    }
+    if (isDir ? entryPath !== 'package' && !entryPath.startsWith('package/') : !entryPath.startsWith('package/')) throw new Error(`Invalid tar path "${entryPath}".`);
     const segments = entryPath.split('/');
-    if (segments.some((s) => s === '' || s === '.' || s === '..')) {
-      throw new Error(`Invalid tar path "${entryPath}".`);
-    }
+    if (segments.some((s) => s === '' || s === '.' || s === '..')) throw new Error(`Invalid tar path "${entryPath}".`);
     const pathKey = entryPath.toLowerCase();
-    if (seenPaths.has(pathKey) || (!isDir && ancestorDirs.has(pathKey))) {
-      throw new Error(`Duplicate ${entryPath} entry in tarball.`);
-    }
+    if (seenPaths.has(pathKey) || (!isDir && ancestorDirs.has(pathKey))) throw new Error(`Duplicate ${entryPath} entry in tarball.`);
     for (let i = 1; i < segments.length; i++) {
       const anc = segments.slice(0, i).join('/').toLowerCase();
       if (seenPaths.get(anc) === 'file') throw new Error(`Conflicting tar hierarchy at "${entryPath}".`);
@@ -847,26 +789,13 @@ export function validateAndParseNpmTarballSync(tarballBytes) {
     }
     seenPaths.set(pathKey, isDir ? 'dir' : 'file');
     if (!isDir && entryPath === 'package/package.json') manifestBytes = entryBytes;
-    entries.push({
-      isDir,
-      relPath: entryPath,
-      mode: isDir ? mode & 0o777 : (mode & 0o111) !== 0 ? 0o755 : 0o644,
-      data: isDir ? null : Buffer.from(entryBytes),
-    });
+    entries.push({ isDir, relPath: entryPath, mode: isDir ? mode & 0o777 : (mode & 0o111) !== 0 ? 0o755 : 0o644, data: isDir ? null : Buffer.from(entryBytes) });
     off = nextOff;
   }
   if (!sawZeroEof || pendingPax !== null) throw new Error('Invalid tar trailer.');
   if (manifestBytes === null) throw new Error('Missing package/package.json in tarball.');
   const manifest = parseStrictJson(decodeUtf8(manifestBytes), 'package/package.json');
-  if (
-    !manifest ||
-    typeof manifest !== 'object' ||
-    Array.isArray(manifest) ||
-    typeof manifest.name !== 'string' ||
-    !manifest.name.trim() ||
-    typeof manifest.version !== 'string' ||
-    !TAR_SEMVER_RE.test(manifest.version)
-  ) {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest) || typeof manifest.name !== 'string' || !manifest.name.trim() || typeof manifest.version !== 'string' || !TAR_SEMVER_RE.test(manifest.version)) {
     throw new Error('Invalid package/package.json in tarball.');
   }
   return { manifest, entries };

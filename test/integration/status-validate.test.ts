@@ -13,6 +13,7 @@ import {
 } from '../../src/index.js';
 import {
   computeApplicationTreeDigest,
+  parseAndAssertSupportedGitVersion,
   parseSystemAutoCrlfFromConfigText,
   readWin32SystemAutoCrlfPureFsSync,
   resetWin32SystemAutoCrlfCacheForTest,
@@ -448,7 +449,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     );
     fs.appendFileSync(
       path.join(repo, '.git', 'config'),
-      `\n[include]\n\tpath = ./included-filters.cfg\n[extensions]\n\tworktreeConfig = true\n`,
+      `\n[diff]\n\talgorithm = patience\n[include]\n\tpath = ./included-filters.cfg\n[extensions]\n\tworktreeConfig = true\n`,
       'utf8',
     );
     execFileSync('git', ['config', '--worktree', 'filter.wtdrv.clean', wtCmd], { cwd: linkedWt });
@@ -506,13 +507,112 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(JSON.parse(ioCommonFail.getStdout()).errors[0].code).toBe('OPERATION_FAILED');
     fs.unlinkSync(path.join(repo, '.git', 'commondir'));
 
-    // Failure case 3: Linked worktree with tampered reciprocal gitdir backlink must fail closed
-    const gitFileText = fs.readFileSync(path.join(linkedWt, '.git'), 'utf8');
-    const adminDir = path.resolve(linkedWt, /^gitdir:\s*(.+)$/m.exec(gitFileText)![1]!.trim());
-    fs.writeFileSync(path.join(adminDir, 'gitdir'), `${path.join(repo, '.git')}\n`, 'utf8');
+    // Failure case 3: Symlink-before-".." include, %(prefix) include, and conflicting core.worktree fail closed
+    const symEscape = path.join(repo, '.git', 'sym-escape');
+    fs.symlinkSync(filterBinDir, symEscape);
+    for (const badBlock of [
+      `[include]\n\tpath = ./sym-escape/../${path.basename(filterBinDir)}/external.cfg`,
+      `[include]\n\tpath = %(prefix)/etc/gitconfig`,
+      `[core]\n\tworktree = ${filterBinDir.replace(/\\/g, '/')}`,
+    ]) {
+      fs.writeFileSync(path.join(repo, '.git', 'config'), `${origConfig}\n${badBlock}\n`, 'utf8');
+      await expect(getDirtyApplicationPaths(repo)).rejects.toMatchObject({
+        code: 'OPERATION_FAILED',
+      });
+    }
+    fs.unlinkSync(symEscape);
+    fs.writeFileSync(path.join(repo, '.git', 'config'), origConfig, 'utf8');
+
+    // Failure case 4: Linked worktree with tampered reciprocal gitdir backlink must fail closed
+    const worktreesRoot = resolveSafeWorktreePath(repo, '.git/worktrees', '.git');
+    const wtNames = fs.readdirSync(worktreesRoot);
+    expect(wtNames.length).toBe(1);
+    const wtName = wtNames[0]!;
+    expect(/^[A-Za-z0-9._-]+$/.test(wtName)).toBe(true);
+    const gitdirLeaf = resolveSafeWorktreePath(
+      repo,
+      `.git/worktrees/${wtName}/gitdir`,
+      '.git/worktrees',
+    );
+    const backlinkBefore = fs.readFileSync(gitdirLeaf, 'utf8').trim();
+    expect(fs.realpathSync.native(path.dirname(path.resolve(path.dirname(gitdirLeaf), backlinkBefore)))).toBe(
+      linkedWt,
+    );
+    fs.writeFileSync(gitdirLeaf, `${resolveSafeWorktreePath(repo, '.git')}\n`, 'utf8');
     await expect(getDirtyApplicationPaths(linkedWt)).rejects.toMatchObject({
       code: 'OPERATION_FAILED',
     });
+  });
+
+  it('ignores submodule filters and worktree-relative PATH shims, and enforces Git >= 2.36.0', async () => {
+    const subOrigin = makeInitializedRepo();
+    const helperDir = fs.realpathSync.native(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-sub-helper-')),
+    );
+    tempDirs.push(helperDir);
+    const subMarker = path.join(helperDir, 'sub-filter.marker');
+    const subScript = path.join(helperDir, 'sub-filter.mjs');
+    fs.writeFileSync(
+      subScript,
+      `import * as fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(subMarker)}, 'sub');\nprocess.stdin.pipe(process.stdout);\n`,
+      'utf8',
+    );
+    fs.writeFileSync(path.join(subOrigin, '.gitattributes'), '*.txt filter=subf\n', 'utf8');
+    fs.writeFileSync(path.join(subOrigin, 's.txt'), 'sub\n', 'utf8');
+    execFileSync('git', ['add', '.'], { cwd: subOrigin });
+    execFileSync('git', ['commit', '-m', 'sub init'], { cwd: subOrigin });
+
+    const parentRepo = makeInitializedRepo();
+    await runCli(['node', 'missionspec', 'init', '--agents', 'copilot', '--yes', '--json'], {
+      cwd: parentRepo,
+      streams: createBufferStreams().streams,
+      prompt: new FakePromptAdapter({ interactive: false }),
+    });
+    execFileSync(
+      'git',
+      ['-c', 'protocol.file.allow=always', 'submodule', 'add', subOrigin, 'vendor/sub'],
+      { cwd: parentRepo },
+    );
+    execFileSync('git', ['add', '.'], { cwd: parentRepo });
+    execFileSync('git', ['commit', '-m', 'add submodule'], { cwd: parentRepo });
+
+    const subGitDir = resolveSafeWorktreePath(parentRepo, '.git/modules/vendor/sub', '.git');
+    const subCmd = `"${process.execPath.replace(/\\/g, '/')}" "${subScript.replace(/\\/g, '/')}"`;
+    execFileSync('git', ['--git-dir', subGitDir, 'config', 'filter.subf.clean', subCmd]);
+    execFileSync('git', ['--git-dir', subGitDir, 'config', 'filter.subf.required', 'true']);
+    const subBump = new Date(Date.now() + 10000);
+    fs.utimesSync(resolveSafeWorktreePath(parentRepo, 'vendor/sub/s.txt'), subBump, subBump);
+
+    // Place a decoy executable named git inside parentRepo and prepend relative "." to PATH
+    const decoyMarker = path.join(helperDir, 'decoy-git.marker');
+    const decoyGit = resolveSafeWorktreePath(
+      parentRepo,
+      process.platform === 'win32' ? 'git.cmd' : 'git',
+    );
+    fs.writeFileSync(
+      decoyGit,
+      process.platform === 'win32'
+        ? `@echo decoy > "${decoyMarker}"\r\n@exit /b 1\r\n`
+        : `#!/bin/sh\necho decoy > "${decoyMarker}"\nexit 1\n`,
+      { mode: 0o755 },
+    );
+
+    const prevPath = process.env.PATH;
+    try {
+      process.env.PATH = `.${path.delimiter}${parentRepo}${path.delimiter}${prevPath ?? ''}`;
+      const dirty = await getDirtyApplicationPaths(parentRepo);
+      expect(dirty).toEqual([process.platform === 'win32' ? 'git.cmd' : 'git']);
+      expect(fs.existsSync(subMarker)).toBe(false);
+      expect(fs.existsSync(decoyMarker)).toBe(false);
+    } finally {
+      process.env.PATH = prevPath;
+    }
+
+    expect(parseAndAssertSupportedGitVersion('git version 2.36.0')).toEqual({
+      major: 2,
+      minor: 36,
+    });
+    expect(() => parseAndAssertSupportedGitVersion('git version 2.30.2')).toThrow(/Git >= 2\.36\.0/);
   });
 
   it('refuses lazy promisor fetches in partial clones so .git/objects and worktree stay untouched', async () => {
