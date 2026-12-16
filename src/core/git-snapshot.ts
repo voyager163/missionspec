@@ -1,7 +1,14 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { resolveHeadSha, resolveSourceCheckout, runGit } from './git-observer.js';
+import {
+  detectSubmoduleGitlinkDriftPaths,
+  resolveGitWorktreeDirs,
+  resolveHeadSha,
+  resolveSourceCheckout,
+  runGit,
+} from './git-observer.js';
 import { readJsonSync, sha256Hex } from './record-store.js';
+import { resolveSafeWorktreePath } from './root-resolver.js';
 import type {
   CheckoutIdentity,
   IndexPathObservation,
@@ -92,18 +99,22 @@ function inspectWorkingPath(worktreeRoot: string, relPosixPath: string): Working
  */
 export async function captureGitTwoLayerSnapshot(
   worktreeRoot: string,
+  inheritedDisallowedRoots: readonly string[] = [],
 ): Promise<GitTwoLayerSnapshot> {
-  const [headSha, sourceCheckout, lsFilesRes, statusRes] = await Promise.all([
-    resolveHeadSha(worktreeRoot),
-    resolveSourceCheckout(worktreeRoot),
-    runGit(worktreeRoot, ['ls-files', '-z', '--stage']),
-    runGit(worktreeRoot, [
-      'status',
-      '-z',
-      '--porcelain=v2',
-      '--untracked-files=all',
-      '--ignore-submodules=all',
-    ]),
+  const dirs = await resolveGitWorktreeDirs(worktreeRoot);
+  const disallowedRoots = Array.from(
+    new Set([...inheritedDisallowedRoots, dirs.worktreeRoot, dirs.gitAdminDir]),
+  );
+  const [headSha, sourceCheckout, lsFilesRes, statusRes, submoduleDriftPaths] = await Promise.all([
+    resolveHeadSha(worktreeRoot, disallowedRoots),
+    resolveSourceCheckout(worktreeRoot, disallowedRoots),
+    runGit(worktreeRoot, ['ls-files', '-z', '--stage'], { disallowedRoots }),
+    runGit(
+      worktreeRoot,
+      ['status', '-z', '--porcelain=v2', '--untracked-files=all', '--ignore-submodules=all'],
+      { disallowedRoots },
+    ),
+    detectSubmoduleGitlinkDriftPaths(worktreeRoot, disallowedRoots),
   ]);
 
   const managedSkillHashes = loadManagedSkillHashes(worktreeRoot);
@@ -207,6 +218,12 @@ export async function captureGitTwoLayerSnapshot(
     statusTouchedPaths.add(p);
   }
 
+  for (const subPath of submoduleDriftPaths) {
+    if (!isExcludedMissionSpecPath(subPath)) {
+      statusTouchedPaths.add(subPath);
+    }
+  }
+
   // All relevant paths = union of tracked files and dirty/untracked paths
   const allPaths = Array.from(
     new Set<string>([...stageEntriesByPath.keys(), ...statusTouchedPaths]),
@@ -239,7 +256,37 @@ export async function captureGitTwoLayerSnapshot(
       };
     }
 
-    workingLayer[p] = inspectWorkingPath(worktreeRoot, p);
+    if (entries?.some((e) => e.mode === '160000')) {
+      const subDir = resolveSafeWorktreePath(worktreeRoot, p);
+      let hasSubGit = false;
+      try {
+        hasSubGit = fs.lstatSync(path.join(subDir, '.git')) !== null;
+      } catch {
+        hasSubGit = false;
+      }
+      if (hasSubGit) {
+        const subSnap = await captureGitTwoLayerSnapshot(subDir, disallowedRoots);
+        workingLayer[p] = {
+          kind: 'regular',
+          mode: '160000',
+          sha256: sha256Hex(
+            Buffer.from(
+              JSON.stringify({
+                headSha: subSnap.headSha,
+                sourceCheckout: subSnap.sourceCheckout,
+                indexLayer: subSnap.indexLayer,
+                workingLayer: subSnap.workingLayer,
+              }),
+              'utf8',
+            ),
+          ),
+        };
+      } else {
+        workingLayer[p] = { kind: 'absent' };
+      }
+    } else {
+      workingLayer[p] = inspectWorkingPath(worktreeRoot, p);
+    }
   }
 
   const dirtyPaths = Array.from(statusTouchedPaths).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));

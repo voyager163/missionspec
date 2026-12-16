@@ -9,7 +9,7 @@ import * as zlib from 'node:zlib';
 
 const defaultRepoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const TRUSTED_QUALIFICATION_PUBLIC_KEY_PEM =
-  '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAAZvPLTbv/KBbZrI6kbnAGKzMBDdHKXVxMqTchGD+LwQ=\n-----END PUBLIC KEY-----\n';
+  '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAuWVW6mTblhzGZixbMD334BzjPA9bfrHPgijJw9B+AK0=\n-----END PUBLIC KEY-----\n';
 export function sha256Hex(input) {
   return crypto.createHash('sha256').update(typeof input === 'string' ? Buffer.from(input, 'utf8') : input).digest('hex');
 }

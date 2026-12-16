@@ -5,6 +5,8 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   FakePromptAdapter,
+  captureGitTwoLayerSnapshot,
+  compareGitTwoLayerSnapshot,
   computeRequirementDigest,
   getDirtyApplicationPaths,
   resolveSafeWorktreePath,
@@ -13,6 +15,7 @@ import {
 } from '../../src/index.js';
 import {
   computeApplicationTreeDigest,
+  indexHasSplitLinkExtension,
   parseAndAssertSupportedGitVersion,
   parseSystemAutoCrlfFromConfigText,
   readGlobalGitUserNamePureFsSync,
@@ -514,6 +517,29 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       fs.unlinkSync(resolveSafeWorktreePath(repo, `.git/${s}`, '.git'));
     }
 
+    // Real v4 index with multiple prefix-compressed paths works cleanly without false split-index classification
+    execFileSync('git', ['update-index', '--index-version', '4'], { cwd: repo });
+    expect(indexHasSplitLinkExtension(fs.readFileSync(indexPath), 20)).toBe(false);
+    expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+    execFileSync('git', ['update-index', '--index-version', '2'], { cwd: repo });
+
+    // Symlink below .git/objects and non-UTF-8 .git/config fail closed before launching Git
+    const fanoutDir = resolveSafeWorktreePath(repo, '.git/objects/zz', '.git/objects');
+    fs.mkdirSync(fanoutDir, { recursive: true });
+    const objSym = path.join(fanoutDir, 'badlink');
+    fs.symlinkSync(path.join(filterBinDir, 'external.cfg'), objSym);
+    await expect(getDirtyApplicationPaths(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
+    fs.unlinkSync(objSym);
+    fs.rmdirSync(fanoutDir);
+
+    const savedCfgBuf = fs.readFileSync(repoGitConfigPath);
+    fs.writeFileSync(
+      repoGitConfigPath,
+      Buffer.concat([savedCfgBuf, Buffer.from([0x5b, 0x66, 0x69, 0x6c, 0x74, 0x65, 0x72, 0x20, 0x22, 0xff, 0xfe, 0x22, 0x5d, 0x0a])]),
+    );
+    await expect(getDirtyApplicationPaths(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
+    fs.writeFileSync(repoGitConfigPath, savedCfgBuf);
+
     // Symlinked .git/index (both external and intra-worktree) fails closed before launching Git
     const savedIndexBytes = fs.readFileSync(indexPath);
     const externalIdx = path.join(filterBinDir, 'ext.index');
@@ -650,11 +676,16 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       expect(fs.existsSync(subMarker)).toBe(false);
       expect(fs.existsSync(decoyMarker)).toBe(false);
 
-      // Unstaged, untracked, and staged edits inside submodule (with unchanged submodule HEAD) must report vendor/sub dirty without running submodule filter
+      // Handoff two-layer snapshot records submodule working-layer state and detects drift with parent index unchanged
+      const snapClean = await captureGitTwoLayerSnapshot(parentRepo);
       const subCheckoutDir = resolveSafeWorktreePath(parentRepo, 'vendor/sub');
       const subTracked = resolveSafeWorktreePath(parentRepo, 'vendor/sub/s.txt');
       const subUntracked = resolveSafeWorktreePath(parentRepo, 'vendor/sub/new.txt');
       fs.writeFileSync(subTracked, 'sub-modified\n', 'utf8');
+      const snapEdited = await captureGitTwoLayerSnapshot(parentRepo);
+      const driftCmp = compareGitTwoLayerSnapshot(snapClean, snapEdited);
+      expect(driftCmp.hasAnyDrift).toBe(true);
+      expect(driftCmp.workingDriftPaths).toContain('vendor/sub');
       expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
       expect(fs.existsSync(subMarker)).toBe(false);
 
@@ -673,7 +704,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
       expect(fs.existsSync(subMarker)).toBe(false);
 
-      // Advance submodule HEAD commit: gitlink drift must be visible while submodule filter still never runs
+      // Commit inside submodule AND stage new gitlink pointer in parent index: staged gitlink update must still be dirty
       execFileSync(
         'git',
         [
@@ -686,13 +717,19 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
           '-c',
           'filter.subf.required=false',
           'commit',
-          '--allow-empty',
           '-m',
           'sub head drift',
         ],
         { cwd: subCheckoutDir, env: { ...process.env, PATH: prevPath } },
       );
       fs.utimesSync(subTracked, new Date(Date.now() + 20000), new Date(Date.now() + 20000));
+      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
+      execFileSync('git', ['add', 'vendor/sub'], {
+        cwd: parentRepo,
+        env: { ...process.env, PATH: prevPath },
+      });
+      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
+      expect(fs.existsSync(subMarker)).toBe(false);
       expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
       expect(fs.existsSync(subMarker)).toBe(false);
     } finally {

@@ -3,12 +3,13 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { promisify } from 'node:util';
+import { TextDecoder, promisify } from 'node:util';
 import { MissionSpecError } from '../cli/errors.js';
 import { resolveSafeWorktreePath } from './root-resolver.js';
 import type { CheckoutIdentity } from './types.js';
 
 const execFileAsync = promisify(execFile);
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
 export interface GitExecResult {
   stdout: string;
@@ -755,7 +756,15 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
     const nextStack = new Set(activeStack);
     nextStack.add(fileIdentity);
 
-    const rawText = readRes.bytes.toString('utf8');
+    let rawText: string;
+    try {
+      rawText = FATAL_UTF8_DECODER.decode(readRes.bytes);
+    } catch {
+      throw new MissionSpecError(
+        'OPERATION_FAILED',
+        `Invalid UTF-8 byte sequence in Git configuration "${relPosix}".`,
+      );
+    }
     const configDirAbs = path.dirname(readRes.absPath);
     let currentSection = '';
     let currentSub: string | null = null;
@@ -894,7 +903,7 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
   };
 }
 
-function indexHasSplitLinkExtension(buf: Buffer, hashLen: 20 | 32): boolean {
+export function indexHasSplitLinkExtension(buf: Buffer, hashLen: 20 | 32): boolean {
   if (buf.length < 12 + hashLen || buf.toString('ascii', 0, 4) !== 'DIRC') return false;
   const ver = buf.readUInt32BE(4);
   const count = buf.readUInt32BE(8);
@@ -902,20 +911,18 @@ function indexHasSplitLinkExtension(buf: Buffer, hashLen: 20 | 32): boolean {
   let off = 12;
   const end = buf.length - hashLen;
   for (let i = 0; i < count && off < end; i++) {
+    if (off + 62 + extraHash > end) return true;
+    const flags = buf.readUInt16BE(off + 60 + extraHash);
+    const baseLen = ver >= 3 && (flags & 0x4000) !== 0 ? 64 + extraHash : 62 + extraHash;
     if (ver === 4) {
-      if (off + 40 + extraHash > end) return true;
-      const flags = buf.readUInt16BE(off + 38 + extraHash);
-      off += (flags & 0x4000) !== 0 ? 42 + extraHash : 40 + extraHash;
+      off += baseLen;
       while (off < end && (buf[off++]! & 0x80) !== 0) {
-        /* advance varint */
+        /* advance v4 prefix-compression varint */
       }
       const nul = buf.indexOf(0, off);
       if (nul === -1 || nul >= end) return true;
       off = nul + 1;
     } else {
-      if (off + 62 + extraHash > end) return true;
-      const flags = buf.readUInt16BE(off + 60 + extraHash);
-      const baseLen = ver >= 3 && (flags & 0x4000) !== 0 ? 64 + extraHash : 62 + extraHash;
       const entryStart = off;
       off += baseLen;
       const nul = buf.indexOf(0, off);
@@ -959,34 +966,35 @@ function verifyGitAdminAndObjectStoreSync(state: InspectedRepoGitState): void {
   if (!fs.lstatSync(objectsDir).isDirectory()) {
     throw new MissionSpecError('OPERATION_FAILED', 'Git objects path is not a directory.');
   }
-  for (const sub of ['info', 'pack'] as const) {
-    const subPath = path.join(objectsDir, sub);
+  const inspectObjectsSubdir = (dirAbs: string, depth: number): void => {
+    let dirents: fs.Dirent[];
     try {
-      const st = fs.lstatSync(subPath);
-      if (st.isSymbolicLink() || !st.isDirectory()) {
-        throw new MissionSpecError('OPERATION_FAILED', `Invalid .git/objects/${sub} directory.`);
-      }
+      dirents = fs.readdirSync(dirAbs, { withFileTypes: true });
     } catch (err: unknown) {
-      if (err instanceof MissionSpecError) throw err;
       const code = err && typeof err === 'object' && 'code' in err ? err.code : '';
-      if (code !== 'ENOENT') {
-        throw new MissionSpecError('OPERATION_FAILED', `Unable to inspect .git/objects/${sub}.`);
+      if (depth > 0 && code === 'ENOENT') return;
+      throw new MissionSpecError('OPERATION_FAILED', 'Unable to inspect .git/objects.');
+    }
+    for (const ent of dirents) {
+      assertSingleBasename(ent.name, 'git objects entry');
+      if (ent.isSymbolicLink()) {
+        throw new MissionSpecError(
+          'OPERATION_FAILED',
+          'Symbolic link is not permitted inside .git/objects.',
+        );
+      }
+      if (depth === 1 && path.basename(dirAbs) === 'info' && ent.name === 'alternates') {
+        throw new MissionSpecError(
+          'OPERATION_FAILED',
+          'Git object alternates are not permitted during read-only observation.',
+        );
+      }
+      if (depth === 0 && ent.isDirectory()) {
+        inspectObjectsSubdir(path.join(dirAbs, ent.name), 1);
       }
     }
-  }
-  try {
-    fs.lstatSync(path.join(objectsDir, 'info', 'alternates'));
-    throw new MissionSpecError(
-      'OPERATION_FAILED',
-      'Git object alternates are not permitted during read-only observation.',
-    );
-  } catch (err: unknown) {
-    if (err instanceof MissionSpecError) throw err;
-    const code = err && typeof err === 'object' && 'code' in err ? err.code : '';
-    if (code !== 'ENOENT') {
-      throw new MissionSpecError('OPERATION_FAILED', 'Unable to inspect .git/objects/info/alternates.');
-    }
-  }
+  };
+  inspectObjectsSubdir(objectsDir, 0);
 }
 
 function verifyConfigStampsUnchangedSync(stamps: readonly InspectedConfigStamp[]): void {
@@ -1084,24 +1092,23 @@ export function readGlobalGitUserNamePureFsSync(sourceEnv: NodeJS.ProcessEnv = p
   return resolved;
 }
 
-async function streamIndexedGitlinks(state: InspectedRepoGitState): Promise<Array<{ oid: string; relPath: string }>> {
+async function streamNulGitlinkRecords(
+  state: InspectedRepoGitState,
+  subArgs: readonly string[],
+  disallowedRoots: readonly string[],
+  allowExitFailure = false,
+): Promise<Array<{ oid: string; stage: number; relPath: string }>> {
   verifyGitAdminAndObjectStoreSync(state);
-  const trustedGit = resolveTrustedGitExecutableSync([
-    state.worktreeRoot,
-    state.gitAdminDir,
-    state.gitCommonDir,
-  ]);
+  const trustedGit = resolveTrustedGitExecutableSync(disallowedRoots);
   const gitArgs = [
     ...OBSERVATIONAL_GIT_CONFIG_ARGS,
     ...state.neutralizationArgs,
     `--git-dir=${state.gitAdminDir}`,
     `--work-tree=${state.worktreeRoot}`,
-    'ls-files',
-    '--stage',
-    '-z',
+    ...subArgs,
   ];
   const env = createObservationalGitEnv({ ...process.env, PATH: trustedGit.safePathEnv });
-  const gitlinks: Array<{ oid: string; relPath: string }> = [];
+  const gitlinks: Array<{ oid: string; stage: number; relPath: string }> = [];
 
   await new Promise<void>((resolve, reject) => {
     const child = spawn(trustedGit.gitExecutablePath, gitArgs, {
@@ -1119,8 +1126,11 @@ async function streamIndexedGitlinks(state: InspectedRepoGitState): Promise<Arra
       if (tabIdx <= 0) return;
       const meta = rec.slice(0, tabIdx).trim().split(/\s+/);
       const subRelPath = rec.slice(tabIdx + 1);
-      if (meta[0] === '160000' && meta[1] && subRelPath) {
-        gitlinks.push({ oid: meta[1].toLowerCase(), relPath: subRelPath });
+      if (meta[0] === '160000' && subRelPath) {
+        const isLsTree = meta[1] === 'commit';
+        const oid = (isLsTree ? meta[2] : meta[1])?.toLowerCase() ?? '';
+        const stage = isLsTree ? 0 : Number.parseInt(meta[2] ?? '0', 10);
+        if (oid) gitlinks.push({ oid, stage, relPath: subRelPath });
       }
     };
     child.stdout.on('data', (chunk: Buffer) => {
@@ -1133,7 +1143,7 @@ async function streamIndexedGitlinks(state: InspectedRepoGitState): Promise<Arra
       }
       if (buf.length > 1024 * 1024) {
         child.kill();
-        reject(new MissionSpecError('OPERATION_FAILED', 'Oversized index entry in git ls-files.'));
+        reject(new MissionSpecError('OPERATION_FAILED', 'Oversized record in git stream.'));
         return;
       }
       carry = Buffer.from(buf);
@@ -1144,7 +1154,11 @@ async function streamIndexedGitlinks(state: InspectedRepoGitState): Promise<Arra
     child.on('error', reject);
     child.on('close', (code) => {
       if (code !== 0) {
-        reject(new MissionSpecError('OPERATION_FAILED', `git ls-files failed: ${stderrText.trim()}`));
+        if (allowExitFailure) {
+          resolve();
+          return;
+        }
+        reject(new MissionSpecError('OPERATION_FAILED', `git ${subArgs[0]} failed: ${stderrText.trim()}`));
         return;
       }
       if (carry.length > 0) consumeRecord(carry);
@@ -1156,13 +1170,39 @@ async function streamIndexedGitlinks(state: InspectedRepoGitState): Promise<Arra
   return gitlinks;
 }
 
-export async function detectSubmoduleGitlinkDriftPaths(worktreeRoot: string): Promise<string[]> {
+export async function detectSubmoduleGitlinkDriftPaths(
+  worktreeRoot: string,
+  inheritedDisallowedRoots: readonly string[] = [],
+): Promise<string[]> {
   const state = inspectRepositoryGitConfigSync(worktreeRoot);
-  const gitlinks = await streamIndexedGitlinks(state);
-  if (gitlinks.length === 0) return [];
-  const dirtySubmodules: string[] = [];
+  const disallowed = Array.from(
+    new Set([...inheritedDisallowedRoots, state.worktreeRoot, state.gitAdminDir, state.gitCommonDir]),
+  );
+  const headSha = await resolveHeadSha(state.worktreeRoot, disallowed);
+  const [indexGitlinks, headGitlinks] = await Promise.all([
+    streamNulGitlinkRecords(state, ['ls-files', '--stage', '-z'], disallowed),
+    headSha
+      ? streamNulGitlinkRecords(state, ['ls-tree', '-r', '-z', 'HEAD'], disallowed)
+      : Promise.resolve([]),
+  ]);
+  if (indexGitlinks.length === 0 && headGitlinks.length === 0) return [];
 
-  for (const { oid: expectedOid, relPath: subRelPath } of gitlinks) {
+  const dirtySet = new Set<string>();
+  const headByPath = new Map<string, string>();
+  for (const h of headGitlinks) headByPath.set(h.relPath, h.oid);
+  const indexStage0ByPath = new Map<string, string>();
+  for (const idx of indexGitlinks) {
+    if (idx.stage > 0) dirtySet.add(idx.relPath);
+    else indexStage0ByPath.set(idx.relPath, idx.oid);
+  }
+  for (const [relPath, headOid] of headByPath) {
+    if (indexStage0ByPath.get(relPath) !== headOid) dirtySet.add(relPath);
+  }
+  for (const [relPath] of indexStage0ByPath) {
+    if (!headByPath.has(relPath)) dirtySet.add(relPath);
+  }
+
+  for (const [subRelPath, expectedOid] of indexStage0ByPath) {
     const subDir = resolveSafeWorktreePath(state.worktreeRoot, subRelPath);
     let subDotGitStat: fs.Stats | null = null;
     try {
@@ -1178,6 +1218,9 @@ export async function detectSubmoduleGitlinkDriftPaths(worktreeRoot: string): Pr
     }
 
     const subState = inspectRepositoryGitConfigSync(subDir);
+    const subDisallowed = Array.from(
+      new Set([...disallowed, subState.worktreeRoot, subState.gitAdminDir, subState.gitCommonDir]),
+    );
     const subHeadRead = readPinnedRegularFileInRootSync(subState.gitAdminDir, 'HEAD', {
       required: true,
       label: `${subRelPath}/HEAD`,
@@ -1189,28 +1232,29 @@ export async function detectSubmoduleGitlinkDriftPaths(worktreeRoot: string): Pr
         ? headText.toLowerCase()
         : null;
     if (!actualOid || actualOid !== expectedOid) {
-      dirtySubmodules.push(subRelPath);
+      dirtySet.add(subRelPath);
       continue;
     }
 
-    const subStatus = await runGit(subDir, [
-      'status',
-      '--porcelain=v1',
-      '-z',
-      '--untracked-files=all',
-      '--ignore-submodules=all',
-    ]);
-    if (subStatus.stdout.length > 0 || (await detectSubmoduleGitlinkDriftPaths(subDir)).length > 0) {
-      dirtySubmodules.push(subRelPath);
+    const subStatus = await runGit(
+      subDir,
+      ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all'],
+      { disallowedRoots: subDisallowed },
+    );
+    if (
+      subStatus.stdout.length > 0 ||
+      (await detectSubmoduleGitlinkDriftPaths(subDir, subDisallowed)).length > 0
+    ) {
+      dirtySet.add(subRelPath);
     }
   }
-  return dirtySubmodules;
+  return Array.from(dirtySet);
 }
 
 export async function runGit(
   cwd: string,
   args: readonly string[],
-  options?: { allowFailure?: boolean },
+  options?: { allowFailure?: boolean; disallowedRoots?: readonly string[] },
 ): Promise<GitExecResult> {
   let state: InspectedRepoGitState;
   try {
@@ -1224,6 +1268,7 @@ export async function runGit(
 
   verifyGitAdminAndObjectStoreSync(state);
   const trustedGit = resolveTrustedGitExecutableSync([
+    ...(options?.disallowedRoots ?? []),
     state.worktreeRoot,
     state.gitAdminDir,
     state.gitCommonDir,
@@ -1271,9 +1316,13 @@ export async function resolveGitWorktreeDirs(
   return { worktreeRoot: state.worktreeRoot, gitAdminDir: state.gitAdminDir };
 }
 
-export async function resolveSourceCheckout(worktreeRoot: string): Promise<CheckoutIdentity> {
+export async function resolveSourceCheckout(
+  worktreeRoot: string,
+  disallowedRoots?: readonly string[],
+): Promise<CheckoutIdentity> {
   const symRef = await runGit(worktreeRoot, ['symbolic-ref', '-q', 'HEAD'], {
     allowFailure: true,
+    disallowedRoots,
   });
   const ref = symRef.stdout.trim();
   if (symRef.exitCode === 0 && ref.startsWith('refs/heads/')) {
@@ -1282,6 +1331,7 @@ export async function resolveSourceCheckout(worktreeRoot: string): Promise<Check
 
   const headOid = await runGit(worktreeRoot, ['rev-parse', '--verify', 'HEAD'], {
     allowFailure: true,
+    disallowedRoots,
   });
   const oid = headOid.stdout.trim();
   if (headOid.exitCode === 0 && /^[0-9a-f]{40}$/i.test(oid)) {
@@ -1294,9 +1344,13 @@ export async function resolveSourceCheckout(worktreeRoot: string): Promise<Check
   );
 }
 
-export async function resolveHeadSha(worktreeRoot: string): Promise<string | null> {
+export async function resolveHeadSha(
+  worktreeRoot: string,
+  disallowedRoots?: readonly string[],
+): Promise<string | null> {
   const res = await runGit(worktreeRoot, ['rev-parse', '--verify', 'HEAD'], {
     allowFailure: true,
+    disallowedRoots,
   });
   const oid = res.stdout.trim();
   if (res.exitCode === 0 && /^[0-9a-f]{40}$/i.test(oid)) {
