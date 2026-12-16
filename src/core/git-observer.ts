@@ -718,6 +718,7 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
 
 interface InspectedConfigStamp {
   absPath: string;
+  absent?: boolean;
   dev: number;
   ino: number;
   size: number;
@@ -810,7 +811,17 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
       required,
       label: `git-config:${relPosix}`,
     });
-    if (!readRes) return;
+    if (!readRes) {
+      configStamps.push({
+        absPath: resolveSafeWorktreePath(root, relPosix),
+        absent: true,
+        dev: 0,
+        ino: 0,
+        size: 0,
+        mtimeMs: 0,
+      });
+      return;
+    }
     configStamps.push({
       absPath: readRes.absPath,
       dev: readRes.stat.dev,
@@ -1010,8 +1021,65 @@ export function indexHasSplitLinkExtension(buf: Buffer, hashLen: 20 | 32): boole
   return false;
 }
 
-function verifyGitAdminAndObjectStoreSync(state: InspectedRepoGitState): void {
-  readPinnedRegularFileInRootSync(state.gitAdminDir, 'HEAD', { required: true, label: 'HEAD' });
+function verifyNoSymlinkUnderRefsSync(gitDirAbs: string): void {
+  readPinnedRegularFileInRootSync(gitDirAbs, 'packed-refs', {
+    required: false,
+    label: 'packed-refs',
+  });
+  const refsRoot = path.join(gitDirAbs, 'refs');
+  const walk = (curAbs: string, isRoot: boolean): void => {
+    let dirents: fs.Dirent[];
+    try {
+      const st = fs.lstatSync(curAbs);
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        throw new MissionSpecError('OPERATION_FAILED', 'Invalid refs directory in .git.');
+      }
+      dirents = fs.readdirSync(curAbs, { withFileTypes: true });
+    } catch (err: unknown) {
+      if (err instanceof MissionSpecError) throw err;
+      const code = err && typeof err === 'object' && 'code' in err ? err.code : '';
+      if (isRoot && code === 'ENOENT') return;
+      throw new MissionSpecError('OPERATION_FAILED', 'Unable to inspect .git/refs.');
+    }
+    for (const ent of dirents) {
+      assertSingleBasename(ent.name, 'git refs entry');
+      if (ent.isSymbolicLink()) {
+        throw new MissionSpecError('OPERATION_FAILED', 'Symbolic link is not permitted inside .git/refs.');
+      }
+      if (ent.isDirectory()) {
+        walk(path.join(curAbs, ent.name), false);
+      }
+    }
+  };
+  walk(refsRoot, true);
+}
+
+function verifyGitAdminAndObjectStoreSync(state: InspectedRepoGitState): {
+  headRef: string | null;
+  headOid: string | null;
+} {
+  const headRead = readPinnedRegularFileInRootSync(state.gitAdminDir, 'HEAD', {
+    required: true,
+    label: 'HEAD',
+  });
+  verifyNoSymlinkUnderRefsSync(state.gitCommonDir);
+  if (state.gitAdminDir !== state.gitCommonDir) {
+    verifyNoSymlinkUnderRefsSync(state.gitAdminDir);
+  }
+  const headText = headRead!.bytes.toString('utf8').trim();
+  let headRef = null as string | null;
+  let headOid = null as string | null;
+  if (headText.startsWith('ref:')) {
+    const startRef = headText.slice(4).trim();
+    const resolved = resolvePinnedRefOidSync(state.gitAdminDir, state.gitCommonDir, startRef);
+    headRef = startRef;
+    headOid = resolved.oid;
+  } else if (/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(headText)) {
+    headOid = headText.toLowerCase();
+  } else {
+    throw new MissionSpecError('OPERATION_FAILED', 'Malformed Git HEAD content.');
+  }
+
   const indexRead = readPinnedRegularFileInRootSync(state.gitAdminDir, 'index', {
     required: false,
     label: 'index',
@@ -1064,10 +1132,27 @@ function verifyGitAdminAndObjectStoreSync(state: InspectedRepoGitState): void {
     }
   };
   inspectObjectsSubdir(objectsDir, 0);
+  return { headRef, headOid };
 }
 
 function verifyConfigStampsUnchangedSync(stamps: readonly InspectedConfigStamp[]): void {
   for (const s of stamps) {
+    if (s.absent) {
+      try {
+        fs.lstatSync(s.absPath);
+        throw new MissionSpecError(
+          'OPERATION_FAILED',
+          'Previously absent Git config include appeared concurrently during read-only observation.',
+        );
+      } catch (err: unknown) {
+        if (err instanceof MissionSpecError) throw err;
+        const code = err && typeof err === 'object' && 'code' in err ? err.code : '';
+        if (code !== 'ENOENT') {
+          throw new MissionSpecError('OPERATION_FAILED', 'Unable to recheck absent Git config include.');
+        }
+      }
+      continue;
+    }
     const cur = fs.lstatSync(s.absPath);
     if (cur.isSymbolicLink() || !cur.isFile() || cur.dev !== s.dev || cur.ino !== s.ino || cur.size !== s.size || cur.mtimeMs !== s.mtimeMs) {
       throw new MissionSpecError('OPERATION_FAILED', 'Repository Git configuration changed concurrently during read-only observation.');
@@ -1407,26 +1492,17 @@ export async function resolveGitWorktreeDirs(
 
 export async function resolveSourceCheckout(
   worktreeRoot: string,
-  disallowedRoots?: readonly string[],
+  _disallowedRoots?: readonly string[],
 ): Promise<CheckoutIdentity> {
-  const symRef = await runGit(worktreeRoot, ['symbolic-ref', '-q', 'HEAD'], {
-    allowFailure: true,
-    disallowedRoots,
-  });
-  const ref = symRef.stdout.trim();
-  if (symRef.exitCode === 0 && ref.startsWith('refs/heads/')) {
-    return { kind: 'branch', ref };
+  const state = inspectRepositoryGitConfigSync(worktreeRoot);
+  const { headRef, headOid } = verifyGitAdminAndObjectStoreSync(state);
+  verifyConfigStampsUnchangedSync(state.configStamps);
+  if (headRef && headRef.startsWith('refs/heads/')) {
+    return { kind: 'branch', ref: headRef };
   }
-
-  const headOid = await runGit(worktreeRoot, ['rev-parse', '--verify', 'HEAD'], {
-    allowFailure: true,
-    disallowedRoots,
-  });
-  const oid = headOid.stdout.trim();
-  if (headOid.exitCode === 0 && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(oid)) {
-    return { kind: 'detached', oid: oid.toLowerCase() };
+  if (headOid) {
+    return { kind: 'detached', oid: headOid };
   }
-
   throw new MissionSpecError(
     'OPERATION_FAILED',
     `Unable to resolve checkout identity from HEAD in "${worktreeRoot}".`,
@@ -1435,17 +1511,12 @@ export async function resolveSourceCheckout(
 
 export async function resolveHeadSha(
   worktreeRoot: string,
-  disallowedRoots?: readonly string[],
+  _disallowedRoots?: readonly string[],
 ): Promise<string | null> {
-  const res = await runGit(worktreeRoot, ['rev-parse', '--verify', 'HEAD'], {
-    allowFailure: true,
-    disallowedRoots,
-  });
-  const oid = res.stdout.trim();
-  if (res.exitCode === 0 && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(oid)) {
-    return oid.toLowerCase();
-  }
-  return null;
+  const state = inspectRepositoryGitConfigSync(worktreeRoot);
+  const { headOid } = verifyGitAdminAndObjectStoreSync(state);
+  verifyConfigStampsUnchangedSync(state.configStamps);
+  return headOid;
 }
 
 export async function resolveGitUserName(worktreeRoot: string): Promise<string> {

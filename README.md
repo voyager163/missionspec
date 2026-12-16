@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://github.com/voyager163/missionspec/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/voyager163/missionspec/ci.yml?branch=develop&label=CI" alt="CI Status" /></a>
-  <a href="https://github.com/voyager163/missionspec/actions/workflows/ai-code-review.yml"><img src="https://img.shields.io/badge/Code_Review_Findings_Fixed-307%2F307_(0_dismissed)-047857" alt="Code Review Findings Fixed: 307/307 (0 dismissed)" /></a>
+  <a href="https://github.com/voyager163/missionspec/actions/workflows/ai-code-review.yml"><img src="https://img.shields.io/badge/Code_Review_Findings_Fixed-316%2F316_(0_dismissed)-047857" alt="Code Review Findings Fixed: 316/316 (0 dismissed)" /></a>
   <a href="https://github.com/voyager163/missionspec/security/dependabot"><img src="https://img.shields.io/badge/Vulnerabilities_Fixed-6%2F6_(0_open)-047857" alt="Vulnerabilities Fixed: 6/6 (0 open)" /></a>
   <a href="https://www.npmjs.com/package/@msn-control/missionspec"><img src="https://img.shields.io/npm/v/@msn-control/missionspec?label=npm" alt="npm version" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D22.0.0-047857" alt="Node.js >= 22.0.0" />

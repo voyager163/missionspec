@@ -523,7 +523,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(await getDirtyApplicationPaths(repo)).toEqual([]);
     execFileSync('git', ['update-index', '--index-version', '2'], { cwd: repo });
 
-    // Symlink below .git/objects and non-UTF-8 .git/config fail closed before launching Git
+    // Symlink below .git/objects, symlink inside .git/refs, and non-UTF-8 .git/config fail closed before launching Git
     const fanoutDir = resolveSafeWorktreePath(repo, '.git/objects/zz', '.git/objects');
     fs.mkdirSync(fanoutDir, { recursive: true });
     const objSym = path.join(fanoutDir, 'badlink');
@@ -531,6 +531,11 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     await expect(getDirtyApplicationPaths(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
     fs.unlinkSync(objSym);
     fs.rmdirSync(fanoutDir);
+
+    const refSym = path.join(resolveSafeWorktreePath(repo, '.git/refs/heads', '.git/refs'), 'sym-branch');
+    fs.symlinkSync(path.join(filterBinDir, 'external.cfg'), refSym);
+    await expect(getDirtyApplicationPaths(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
+    fs.unlinkSync(refSym);
 
     const savedCfgBuf = fs.readFileSync(repoGitConfigPath);
     fs.writeFileSync(
@@ -756,6 +761,13 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
       fs.writeFileSync(subCheckoutDir, 'replaced-by-file\n', 'utf8');
       expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
+      fs.unlinkSync(subCheckoutDir);
+      fs.mkdirSync(path.join(subCheckoutDir, 'nested'), { recursive: true });
+      fs.writeFileSync(path.join(subCheckoutDir, 'nested', 'a.txt'), 'v1\n', 'utf8');
+      const snapNoGit1 = await captureGitTwoLayerSnapshot(parentRepo);
+      fs.writeFileSync(path.join(subCheckoutDir, 'nested', 'a.txt'), 'v2\n', 'utf8');
+      const snapNoGit2 = await captureGitTwoLayerSnapshot(parentRepo);
+      expect(compareGitTwoLayerSnapshot(snapNoGit1, snapNoGit2).workingDriftPaths).toContain('vendor/sub');
 
       // External core.excludesFile cannot hide untracked application files (F-003)
       const extIgnore = path.join(helperDir, 'ext.ignore');

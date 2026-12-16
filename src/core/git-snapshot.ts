@@ -295,15 +295,32 @@ export async function captureGitTwoLayerSnapshot(
             ),
           };
         } else {
-          const dirEntries = fs.readdirSync(subDir).sort();
+          const hashedTree: Array<{ rel: string; obs: WorkingPathObservation | { kind: 'dir' } }> = [];
+          const walkNonGitSubdir = (relDir: string): void => {
+            const absDir = relDir ? resolveSafeWorktreePath(subDir, relDir) : subDir;
+            const entriesInDir = fs
+              .readdirSync(absDir, { withFileTypes: true })
+              .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+            for (const ent of entriesInDir) {
+              const childRel = relDir ? `${relDir}/${ent.name}` : ent.name;
+              resolveSafeWorktreePath(subDir, childRel);
+              if (ent.isDirectory() && !ent.isSymbolicLink()) {
+                hashedTree.push({ rel: childRel, obs: { kind: 'dir' } });
+                walkNonGitSubdir(childRel);
+              } else {
+                hashedTree.push({ rel: childRel, obs: inspectWorkingPath(subDir, childRel) });
+              }
+            }
+          };
+          walkNonGitSubdir('');
           workingLayer[p] = {
             kind: 'regular',
             mode: '160000',
             sha256: sha256Hex(
               Buffer.from(
-                dirEntries.length === 0
+                hashedTree.length === 0
                   ? 'uninitialized-submodule'
-                  : `non-git-submodule-dir:${JSON.stringify(dirEntries)}`,
+                  : `non-git-submodule-tree:${JSON.stringify(hashedTree)}`,
                 'utf8',
               ),
             ),
