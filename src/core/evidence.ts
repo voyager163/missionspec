@@ -91,7 +91,13 @@ function isCleanMissionSpecPath(
  */
 export async function getDirtyApplicationPaths(worktreeRoot: string): Promise<string[]> {
   const [res, submoduleDrift] = await Promise.all([
-    runGit(worktreeRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all']),
+    runGit(worktreeRoot, [
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--untracked-files=all',
+      '--ignore-submodules=all',
+    ]),
     detectSubmoduleGitlinkDriftPaths(worktreeRoot),
   ]);
   if (!res.stdout && submoduleDrift.length === 0) {

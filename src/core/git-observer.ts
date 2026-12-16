@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -581,10 +581,26 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
   const gitAdminDir = fs.realpathSync.native(rawAdminDir);
 
   const commonDirRead = readPinnedRegularFileInRootSync(gitAdminDir, 'commondir', {
-    required: true,
+    required: false,
     label: 'commondir',
   });
-  const commonDirTarget = commonDirRead?.bytes.toString('utf8').trim() ?? '';
+  if (!commonDirRead) {
+    const parentWorktree = path.dirname(worktreeRoot);
+    if (parentWorktree === worktreeRoot) {
+      throw new MissionSpecError('OPERATION_FAILED', 'Missing commondir in linked worktree.');
+    }
+    const enclosing = resolveVerifiedGitConfigRootsSync(parentWorktree);
+    const modulesRoot = path.join(enclosing.gitCommonDir, 'modules');
+    assertNoSymlinkInAbsoluteChainSync(modulesRoot, 'enclosing gitCommonDir/modules');
+    if (!isInsideOrEqualDir(fs.realpathSync.native(modulesRoot), gitAdminDir)) {
+      throw new MissionSpecError(
+        'OPERATION_FAILED',
+        'Gitfile without commondir is not registered under enclosing .git/modules.',
+      );
+    }
+    return { worktreeRoot, gitAdminDir, gitCommonDir: gitAdminDir };
+  }
+  const commonDirTarget = commonDirRead.bytes.toString('utf8').trim();
   if (!commonDirTarget || commonDirTarget.includes('\0')) {
     throw new MissionSpecError('OPERATION_FAILED', 'Malformed linked-worktree commondir file.');
   }
@@ -644,6 +660,7 @@ interface InspectedRepoGitState {
   gitCommonDir: string;
   neutralizationArgs: string[];
   configStamps: InspectedConfigStamp[];
+  objectFormat: 'sha1' | 'sha256';
   userName: string | null;
 }
 
@@ -653,6 +670,8 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
   const diffNames = new Set<string>();
   const configStamps: InspectedConfigStamp[] = [];
   let hasLocalAutoCrlf = false;
+  let worktreeConfigEnabled = false;
+  let objectFormat: 'sha1' | 'sha256' = 'sha1';
   let userName = null as string | null;
 
   const validDriverName = (name: string): boolean =>
@@ -712,6 +731,7 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
     required: boolean,
     depth: number,
     activeStack: Set<string>,
+    allowEffectiveValues: boolean,
   ): void => {
     if (depth > 8) {
       throw new MissionSpecError('OPERATION_FAILED', 'Git config include nesting exceeds limit.');
@@ -790,9 +810,13 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
         throw new MissionSpecError('OPERATION_FAILED', 'Bare Git repositories are not supported.');
       } else if (qualifiedKey === 'extensions.refstorage' && rawVal.trim().toLowerCase() !== 'files') {
         throw new MissionSpecError('OPERATION_FAILED', `Unsupported Git extensions.refStorage "${rawVal.trim()}"; MissionSpec v1 requires files ref storage.`);
-      } else if (qualifiedKey === 'core.autocrlf') {
+      } else if (qualifiedKey === 'extensions.objectformat' && rawVal.trim().toLowerCase() === 'sha256') {
+        objectFormat = 'sha256';
+      } else if (qualifiedKey === 'extensions.worktreeconfig' && /^(true|1|yes|on)$/i.test(rawVal.trim())) {
+        worktreeConfigEnabled = true;
+      } else if (allowEffectiveValues && qualifiedKey === 'core.autocrlf') {
         hasLocalAutoCrlf = true;
-      } else if (qualifiedKey === 'user.name' && !/[\0\r\n]/.test(rawVal)) {
+      } else if (allowEffectiveValues && qualifiedKey === 'user.name' && !/[\0\r\n]/.test(rawVal)) {
         userName = rawVal.trim() || null;
       }
 
@@ -811,21 +835,32 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
         else diffNames.add(drvName);
       }
 
-      const isIncludePath =
-        ((currentSection === 'include' || currentSection === 'includeif') && keyLower === 'path') ||
-        /^include(?:\..+)?\.path$/i.test(rawKey) ||
-        /^includeif\..+\.path$/i.test(rawKey);
-      if (isIncludePath) {
+      const isConditionalInclude =
+        (currentSection === 'includeif' && keyLower === 'path') || /^includeif\..+\.path$/i.test(rawKey);
+      const isUnconditionalInclude =
+        !isConditionalInclude &&
+        ((currentSection === 'include' && currentSub === null && keyLower === 'path') ||
+          /^include\.path$/i.test(rawKey));
+      if (isConditionalInclude || isUnconditionalInclude) {
         const contained = resolveRawIncludePath(configDirAbs, rawVal);
-        inspectConfigAt(contained.root, contained.relPosix, false, depth + 1, nextStack);
+        inspectConfigAt(
+          contained.root,
+          contained.relPosix,
+          false,
+          depth + 1,
+          nextStack,
+          allowEffectiveValues && isUnconditionalInclude,
+        );
       }
     }
   };
 
-  inspectConfigAt(gitCommonDir, 'config', true, 0, new Set());
-  if (gitAdminDir !== gitCommonDir) inspectConfigAt(gitAdminDir, 'config', false, 0, new Set());
-  inspectConfigAt(gitCommonDir, 'config.worktree', false, 0, new Set());
-  if (gitAdminDir !== gitCommonDir) inspectConfigAt(gitAdminDir, 'config.worktree', false, 0, new Set());
+  inspectConfigAt(gitCommonDir, 'config', true, 0, new Set(), true);
+  if (gitAdminDir !== gitCommonDir) inspectConfigAt(gitAdminDir, 'config', false, 0, new Set(), true);
+  inspectConfigAt(gitCommonDir, 'config.worktree', false, 0, new Set(), worktreeConfigEnabled);
+  if (gitAdminDir !== gitCommonDir) {
+    inspectConfigAt(gitAdminDir, 'config.worktree', false, 0, new Set(), worktreeConfigEnabled);
+  }
 
   const neutralizationArgs: string[] = [];
   if (!hasLocalAutoCrlf) {
@@ -848,39 +883,108 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
     );
   }
 
-  return { worktreeRoot, gitAdminDir, gitCommonDir, neutralizationArgs, configStamps, userName };
+  return {
+    worktreeRoot,
+    gitAdminDir,
+    gitCommonDir,
+    neutralizationArgs,
+    configStamps,
+    objectFormat,
+    userName,
+  };
 }
 
-function verifyGitObjectStoreLayoutSync(gitCommonDir: string): void {
-  const objectsDir = path.join(gitCommonDir, 'objects');
+function indexHasSplitLinkExtension(buf: Buffer, hashLen: 20 | 32): boolean {
+  if (buf.length < 12 + hashLen || buf.toString('ascii', 0, 4) !== 'DIRC') return false;
+  const ver = buf.readUInt32BE(4);
+  const count = buf.readUInt32BE(8);
+  const extraHash = hashLen - 20;
+  let off = 12;
+  const end = buf.length - hashLen;
+  for (let i = 0; i < count && off < end; i++) {
+    if (ver === 4) {
+      if (off + 40 + extraHash > end) return true;
+      const flags = buf.readUInt16BE(off + 38 + extraHash);
+      off += (flags & 0x4000) !== 0 ? 42 + extraHash : 40 + extraHash;
+      while (off < end && (buf[off++]! & 0x80) !== 0) {
+        /* advance varint */
+      }
+      const nul = buf.indexOf(0, off);
+      if (nul === -1 || nul >= end) return true;
+      off = nul + 1;
+    } else {
+      if (off + 62 + extraHash > end) return true;
+      const flags = buf.readUInt16BE(off + 60 + extraHash);
+      const baseLen = ver >= 3 && (flags & 0x4000) !== 0 ? 64 + extraHash : 62 + extraHash;
+      const entryStart = off;
+      off += baseLen;
+      const nul = buf.indexOf(0, off);
+      if (nul === -1 || nul >= end) return true;
+      off = nul + 1;
+      const entryLen = off - entryStart;
+      off += (8 - (entryLen % 8)) % 8;
+    }
+  }
+  while (off + 8 <= end) {
+    const sig = buf.toString('ascii', off, off + 4);
+    const extSize = buf.readUInt32BE(off + 4);
+    if (sig === 'link') return true;
+    off += 8 + extSize;
+  }
+  return false;
+}
+
+function verifyGitAdminAndObjectStoreSync(state: InspectedRepoGitState): void {
+  readPinnedRegularFileInRootSync(state.gitAdminDir, 'HEAD', { required: true, label: 'HEAD' });
+  const indexRead = readPinnedRegularFileInRootSync(state.gitAdminDir, 'index', {
+    required: false,
+    label: 'index',
+  });
+  const hasSharedIndexSibling = fs
+    .readdirSync(state.gitAdminDir)
+    .some((n) => n.startsWith('sharedindex.'));
+  if (
+    hasSharedIndexSibling ||
+    (indexRead !== null &&
+      indexHasSplitLinkExtension(indexRead.bytes, state.objectFormat === 'sha256' ? 32 : 20))
+  ) {
+    throw new MissionSpecError(
+      'OPERATION_FAILED',
+      'Split-index Git layout is not supported for zero-write read-only observation.',
+    );
+  }
+
+  const objectsDir = path.join(state.gitCommonDir, 'objects');
   assertNoSymlinkInAbsoluteChainSync(objectsDir, 'git objects directory');
   if (!fs.lstatSync(objectsDir).isDirectory()) {
     throw new MissionSpecError('OPERATION_FAILED', 'Git objects path is not a directory.');
   }
-  for (const ent of fs.readdirSync(objectsDir)) {
-    assertSingleBasename(ent, 'git objects entry');
-    const childPath = path.join(objectsDir, ent);
-    const st = fs.lstatSync(childPath);
-    if (st.isSymbolicLink()) {
-      throw new MissionSpecError('OPERATION_FAILED', 'Symbolic link is not permitted inside .git/objects.');
+  for (const sub of ['info', 'pack'] as const) {
+    const subPath = path.join(objectsDir, sub);
+    try {
+      const st = fs.lstatSync(subPath);
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        throw new MissionSpecError('OPERATION_FAILED', `Invalid .git/objects/${sub} directory.`);
+      }
+    } catch (err: unknown) {
+      if (err instanceof MissionSpecError) throw err;
+      const code = err && typeof err === 'object' && 'code' in err ? err.code : '';
+      if (code !== 'ENOENT') {
+        throw new MissionSpecError('OPERATION_FAILED', `Unable to inspect .git/objects/${sub}.`);
+      }
     }
-    if (ent === 'info' && st.isDirectory()) {
-      for (const infoEnt of fs.readdirSync(childPath)) {
-        assertSingleBasename(infoEnt, 'git objects/info entry');
-        if (infoEnt === 'alternates') {
-          throw new MissionSpecError('OPERATION_FAILED', 'Git object alternates are not permitted during read-only observation.');
-        }
-        if (fs.lstatSync(path.join(childPath, infoEnt)).isSymbolicLink()) {
-          throw new MissionSpecError('OPERATION_FAILED', 'Symbolic link is not permitted inside .git/objects/info.');
-        }
-      }
-    } else if (st.isDirectory()) {
-      for (const subEnt of fs.readdirSync(childPath)) {
-        assertSingleBasename(subEnt, 'git objects child');
-        if (fs.lstatSync(path.join(childPath, subEnt)).isSymbolicLink()) {
-          throw new MissionSpecError('OPERATION_FAILED', 'Symbolic link is not permitted inside .git/objects.');
-        }
-      }
+  }
+  try {
+    fs.lstatSync(path.join(objectsDir, 'info', 'alternates'));
+    throw new MissionSpecError(
+      'OPERATION_FAILED',
+      'Git object alternates are not permitted during read-only observation.',
+    );
+  } catch (err: unknown) {
+    if (err instanceof MissionSpecError) throw err;
+    const code = err && typeof err === 'object' && 'code' in err ? err.code : '';
+    if (code !== 'ENOENT') {
+      throw new MissionSpecError('OPERATION_FAILED', 'Unable to inspect .git/objects/info/alternates.');
     }
   }
 }
@@ -980,20 +1084,85 @@ export function readGlobalGitUserNamePureFsSync(sourceEnv: NodeJS.ProcessEnv = p
   return resolved;
 }
 
+async function streamIndexedGitlinks(state: InspectedRepoGitState): Promise<Array<{ oid: string; relPath: string }>> {
+  verifyGitAdminAndObjectStoreSync(state);
+  const trustedGit = resolveTrustedGitExecutableSync([
+    state.worktreeRoot,
+    state.gitAdminDir,
+    state.gitCommonDir,
+  ]);
+  const gitArgs = [
+    ...OBSERVATIONAL_GIT_CONFIG_ARGS,
+    ...state.neutralizationArgs,
+    `--git-dir=${state.gitAdminDir}`,
+    `--work-tree=${state.worktreeRoot}`,
+    'ls-files',
+    '--stage',
+    '-z',
+  ];
+  const env = createObservationalGitEnv({ ...process.env, PATH: trustedGit.safePathEnv });
+  const gitlinks: Array<{ oid: string; relPath: string }> = [];
+
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(trustedGit.gitExecutablePath, gitArgs, {
+      cwd: state.worktreeRoot,
+      env,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let carry = Buffer.alloc(0);
+    let stderrText = '';
+    const consumeRecord = (recBuf: Buffer) => {
+      if (recBuf.length < 8 || recBuf.subarray(0, 7).toString('ascii') !== '160000 ') return;
+      const rec = recBuf.toString('utf8');
+      const tabIdx = rec.indexOf('\t');
+      if (tabIdx <= 0) return;
+      const meta = rec.slice(0, tabIdx).trim().split(/\s+/);
+      const subRelPath = rec.slice(tabIdx + 1);
+      if (meta[0] === '160000' && meta[1] && subRelPath) {
+        gitlinks.push({ oid: meta[1].toLowerCase(), relPath: subRelPath });
+      }
+    };
+    child.stdout.on('data', (chunk: Buffer) => {
+      let buf = carry.length > 0 ? Buffer.concat([carry, chunk]) : chunk;
+      let nulIdx = buf.indexOf(0);
+      while (nulIdx !== -1) {
+        consumeRecord(buf.subarray(0, nulIdx));
+        buf = buf.subarray(nulIdx + 1);
+        nulIdx = buf.indexOf(0);
+      }
+      if (buf.length > 1024 * 1024) {
+        child.kill();
+        reject(new MissionSpecError('OPERATION_FAILED', 'Oversized index entry in git ls-files.'));
+        return;
+      }
+      carry = Buffer.from(buf);
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (stderrText.length < 4096) stderrText += chunk.toString('utf8');
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code !== 0) {
+        reject(new MissionSpecError('OPERATION_FAILED', `git ls-files failed: ${stderrText.trim()}`));
+        return;
+      }
+      if (carry.length > 0) consumeRecord(carry);
+      resolve();
+    });
+  });
+
+  verifyConfigStampsUnchangedSync(state.configStamps);
+  return gitlinks;
+}
+
 export async function detectSubmoduleGitlinkDriftPaths(worktreeRoot: string): Promise<string[]> {
   const state = inspectRepositoryGitConfigSync(worktreeRoot);
-  const lsRes = await runGit(state.worktreeRoot, ['ls-files', '--stage', '-z']);
-  if (!lsRes.stdout) return [];
+  const gitlinks = await streamIndexedGitlinks(state);
+  if (gitlinks.length === 0) return [];
   const dirtySubmodules: string[] = [];
 
-  for (const rec of lsRes.stdout.split('\0')) {
-    if (!rec) continue;
-    const tabIdx = rec.indexOf('\t');
-    if (tabIdx <= 0) continue;
-    const meta = rec.slice(0, tabIdx).trim().split(/\s+/);
-    const subRelPath = rec.slice(tabIdx + 1);
-    if (meta[0] !== '160000' || !meta[1] || !subRelPath) continue;
-    const expectedOid = meta[1].toLowerCase();
+  for (const { oid: expectedOid, relPath: subRelPath } of gitlinks) {
     const subDir = resolveSafeWorktreePath(state.worktreeRoot, subRelPath);
     let subDotGitStat: fs.Stats | null = null;
     try {
@@ -1007,33 +1176,31 @@ export async function detectSubmoduleGitlinkDriftPaths(worktreeRoot: string): Pr
     if (subDotGitStat.isSymbolicLink()) {
       throw new MissionSpecError('OPERATION_FAILED', `Symbolic link .git in submodule "${subRelPath}" is not permitted.`);
     }
-    let subAdminDir: string;
-    if (subDotGitStat.isDirectory()) {
-      subAdminDir = resolveSafeWorktreePath(subDir, '.git');
-      assertNoSymlinkInAbsoluteChainSync(subAdminDir, `submodule ${subRelPath} .git`);
-    } else if (subDotGitStat.isFile()) {
-      const dotRead = readPinnedRegularFileInRootSync(subDir, '.git', { required: true, label: `${subRelPath}/.git` });
-      const m = /^gitdir:\s*(.+)$/m.exec(dotRead?.bytes.toString('utf8') ?? '');
-      if (!m?.[1] || m[1].includes('\0')) throw new MissionSpecError('OPERATION_FAILED', `Malformed .git file in submodule "${subRelPath}".`);
-      const resolvedAdmin = path.resolve(subDir, m[1].trim());
-      assertNoSymlinkInAbsoluteChainSync(resolvedAdmin, `submodule ${subRelPath} gitdir`);
-      const canonAdmin = fs.realpathSync.native(resolvedAdmin);
-      if (!isInsideOrEqualDir(state.gitCommonDir, canonAdmin) && !isInsideOrEqualDir(subDir, canonAdmin)) {
-        throw new MissionSpecError('OPERATION_FAILED', `Submodule "${subRelPath}" gitdir escapes repository roots.`);
-      }
-      subAdminDir = canonAdmin;
-    } else {
-      throw new MissionSpecError('OPERATION_FAILED', `Unsupported .git entry in submodule "${subRelPath}".`);
-    }
 
-    const subHeadRead = readPinnedRegularFileInRootSync(subAdminDir, 'HEAD', { required: true, label: `${subRelPath}/HEAD` });
+    const subState = inspectRepositoryGitConfigSync(subDir);
+    const subHeadRead = readPinnedRegularFileInRootSync(subState.gitAdminDir, 'HEAD', {
+      required: true,
+      label: `${subRelPath}/HEAD`,
+    });
     const headText = subHeadRead!.bytes.toString('utf8').trim();
     const actualOid = headText.startsWith('ref:')
-      ? resolvePinnedRefOidSync(subAdminDir, subAdminDir, headText.slice(4).trim()).oid
+      ? resolvePinnedRefOidSync(subState.gitAdminDir, subState.gitCommonDir, headText.slice(4).trim()).oid
       : /^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(headText)
         ? headText.toLowerCase()
         : null;
     if (!actualOid || actualOid !== expectedOid) {
+      dirtySubmodules.push(subRelPath);
+      continue;
+    }
+
+    const subStatus = await runGit(subDir, [
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--untracked-files=all',
+      '--ignore-submodules=all',
+    ]);
+    if (subStatus.stdout.length > 0 || (await detectSubmoduleGitlinkDriftPaths(subDir)).length > 0) {
       dirtySubmodules.push(subRelPath);
     }
   }
@@ -1055,8 +1222,7 @@ export async function runGit(
     throw err;
   }
 
-  readPinnedRegularFileInRootSync(state.gitAdminDir, 'HEAD', { required: true, label: 'HEAD' });
-  verifyGitObjectStoreLayoutSync(state.gitCommonDir);
+  verifyGitAdminAndObjectStoreSync(state);
   const trustedGit = resolveTrustedGitExecutableSync([
     state.worktreeRoot,
     state.gitAdminDir,

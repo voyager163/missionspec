@@ -443,20 +443,22 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const linkedWt = path.join(linkedParent, 'wt');
     execFileSync('git', ['worktree', 'add', '--detach', linkedWt, 'HEAD'], { cwd: repo });
 
-    // Configure [include] inside .git/included-filters.cfg with line continuations + worktreeConfig + split-index
+    // Configure [include] inside .git/included-filters.cfg + inactive [includeIf] + worktreeConfig
     const repoGitConfigPath = resolveSafeWorktreePath(repo, '.git/config', '.git');
     const repoIncludedCfgPath = resolveSafeWorktreePath(repo, '.git/included-filters.cfg', '.git');
+    const repoCondCfgPath = resolveSafeWorktreePath(repo, '.git/cond-other.cfg', '.git');
     fs.writeFileSync(
       repoIncludedCfgPath,
       `[filter "incdrv"]\n\tclean = \\\n\t\t${incCmd}\n\trequired = true\n`,
       'utf8',
     );
+    fs.writeFileSync(repoCondCfgPath, `[user]\n\tname = Inactive Branch User\n`, 'utf8');
     fs.appendFileSync(
       repoGitConfigPath,
-      `\n[diff]\n\talgorithm = patience\n[include]\n\tpath = ./included-filters.cfg\n[extensions]\n\tworktreeConfig = true\n`,
+      `\n[diff]\n\talgorithm = patience\n[include]\n\tpath = ./included-filters.cfg\n[includeIf "onbranch:never-active-branch"]\n\tpath = ./cond-other.cfg\n[extensions]\n\tworktreeConfig = true\n`,
       'utf8',
     );
-    execFileSync('git', ['update-index', '--split-index'], { cwd: repo });
+    expect(await resolveGitUserName(repo)).toBe('Tester');
     execFileSync('git', ['config', '--worktree', 'filter.wtdrv.clean', wtCmd], { cwd: linkedWt });
     execFileSync('git', ['config', '--worktree', 'filter.wtdrv.required', 'true'], {
       cwd: linkedWt,
@@ -478,7 +480,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.utimesSync(resolveSafeWorktreePath(linkedWt, 'sample.inc'), bump, bump);
     fs.utimesSync(resolveSafeWorktreePath(linkedWt, 'sample.wt'), bump, bump);
 
-    // Verify zero writes even when TMPDIR points inside the checkout and split-index is active
+    // Verify zero writes even when TMPDIR points inside the checkout
     const prevTmpDir = process.env.TMPDIR;
     try {
       process.env.TMPDIR = repo;
@@ -490,6 +492,40 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     }
     expect(fs.existsSync(incMarker)).toBe(false);
     expect(fs.existsSync(wtMarker)).toBe(false);
+
+    // Split-index layout fails closed before launching Git, preserving mtimeNs & ctimeNs of .git/index and sharedindex.*
+    execFileSync('git', ['update-index', '--split-index'], { cwd: repo });
+    const gitAdminPath = resolveSafeWorktreePath(repo, '.git', '.git');
+    const sharedIndexName = fs.readdirSync(gitAdminPath).find((n) => n.startsWith('sharedindex.'));
+    expect(sharedIndexName).toBeTruthy();
+    const indexPath = resolveSafeWorktreePath(repo, '.git/index', '.git');
+    const sharedPath = resolveSafeWorktreePath(repo, `.git/${sharedIndexName!}`, '.git');
+    const idxBefore = fs.lstatSync(indexPath, { bigint: true });
+    const sharedBefore = fs.lstatSync(sharedPath, { bigint: true });
+    await expect(getDirtyApplicationPaths(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
+    const idxAfter = fs.lstatSync(indexPath, { bigint: true });
+    const sharedAfter = fs.lstatSync(sharedPath, { bigint: true });
+    expect(idxAfter.mtimeNs).toBe(idxBefore.mtimeNs);
+    expect(idxAfter.ctimeNs).toBe(idxBefore.ctimeNs);
+    expect(sharedAfter.mtimeNs).toBe(sharedBefore.mtimeNs);
+    expect(sharedAfter.ctimeNs).toBe(sharedBefore.ctimeNs);
+    execFileSync('git', ['update-index', '--no-split-index'], { cwd: repo });
+    for (const s of fs.readdirSync(gitAdminPath).filter((n) => n.startsWith('sharedindex.'))) {
+      fs.unlinkSync(resolveSafeWorktreePath(repo, `.git/${s}`, '.git'));
+    }
+
+    // Symlinked .git/index (both external and intra-worktree) fails closed before launching Git
+    const savedIndexBytes = fs.readFileSync(indexPath);
+    const externalIdx = path.join(filterBinDir, 'ext.index');
+    fs.writeFileSync(externalIdx, savedIndexBytes);
+    fs.unlinkSync(indexPath);
+    fs.symlinkSync(externalIdx, indexPath);
+    await expect(getDirtyApplicationPaths(repo)).rejects.toMatchObject({ code: 'INVALID_PATH' });
+    fs.unlinkSync(indexPath);
+    fs.symlinkSync(resolveSafeWorktreePath(repo, '.git/HEAD', '.git'), indexPath);
+    await expect(getDirtyApplicationPaths(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
+    fs.unlinkSync(indexPath);
+    fs.writeFileSync(indexPath, savedIndexBytes);
 
     // Failure case 1: External [include] escaping verified roots must fail closed before invoking Git
     const externalCfg = path.join(filterBinDir, 'external.cfg');
@@ -591,6 +627,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const subCmd = `"${process.execPath.replace(/\\/g, '/')}" "${subScript.replace(/\\/g, '/')}"`;
     execFileSync('git', ['--git-dir', subGitDir, 'config', 'filter.subf.clean', subCmd]);
     execFileSync('git', ['--git-dir', subGitDir, 'config', 'filter.subf.required', 'true']);
+    // Explicit per-submodule ignore=none must still never allow parent status to invoke submodule filter
+    execFileSync('git', ['config', 'submodule.vendor/sub.ignore', 'none'], { cwd: parentRepo });
     const subBump = new Date(Date.now() + 10000);
     fs.utimesSync(resolveSafeWorktreePath(parentRepo, 'vendor/sub/s.txt'), subBump, subBump);
 
@@ -612,8 +650,30 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       expect(fs.existsSync(subMarker)).toBe(false);
       expect(fs.existsSync(decoyMarker)).toBe(false);
 
-      // Advance submodule HEAD commit: gitlink drift must be visible while submodule filter still never runs
+      // Unstaged, untracked, and staged edits inside submodule (with unchanged submodule HEAD) must report vendor/sub dirty without running submodule filter
       const subCheckoutDir = resolveSafeWorktreePath(parentRepo, 'vendor/sub');
+      const subTracked = resolveSafeWorktreePath(parentRepo, 'vendor/sub/s.txt');
+      const subUntracked = resolveSafeWorktreePath(parentRepo, 'vendor/sub/new.txt');
+      fs.writeFileSync(subTracked, 'sub-modified\n', 'utf8');
+      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
+      expect(fs.existsSync(subMarker)).toBe(false);
+
+      fs.writeFileSync(subTracked, 'sub\n', 'utf8');
+      fs.writeFileSync(subUntracked, 'untracked\n', 'utf8');
+      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
+      expect(fs.existsSync(subMarker)).toBe(false);
+      fs.unlinkSync(subUntracked);
+
+      fs.writeFileSync(subTracked, 'sub-staged\n', 'utf8');
+      execFileSync(
+        'git',
+        ['-c', 'filter.subf.clean=', '-c', 'filter.subf.required=false', 'add', 's.txt'],
+        { cwd: subCheckoutDir, env: { ...process.env, PATH: prevPath } },
+      );
+      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
+      expect(fs.existsSync(subMarker)).toBe(false);
+
+      // Advance submodule HEAD commit: gitlink drift must be visible while submodule filter still never runs
       execFileSync(
         'git',
         [
@@ -632,7 +692,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
         ],
         { cwd: subCheckoutDir, env: { ...process.env, PATH: prevPath } },
       );
-      fs.utimesSync(resolveSafeWorktreePath(parentRepo, 'vendor/sub/s.txt'), new Date(Date.now() + 20000), new Date(Date.now() + 20000));
+      fs.utimesSync(subTracked, new Date(Date.now() + 20000), new Date(Date.now() + 20000));
       expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
       expect(fs.existsSync(subMarker)).toBe(false);
     } finally {

@@ -97,7 +97,13 @@ export async function captureGitTwoLayerSnapshot(
     resolveHeadSha(worktreeRoot),
     resolveSourceCheckout(worktreeRoot),
     runGit(worktreeRoot, ['ls-files', '-z', '--stage']),
-    runGit(worktreeRoot, ['status', '-z', '--porcelain=v2', '--untracked-files=all']),
+    runGit(worktreeRoot, [
+      'status',
+      '-z',
+      '--porcelain=v2',
+      '--untracked-files=all',
+      '--ignore-submodules=all',
+    ]),
   ]);
 
   const managedSkillHashes = loadManagedSkillHashes(worktreeRoot);
