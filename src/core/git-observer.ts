@@ -55,6 +55,8 @@ export const OBSERVATIONAL_GIT_CONFIG_ARGS = [
   '-c',
   `core.attributesFile=${NULL_GIT_CONFIG_PATH}`,
   '-c',
+  `core.excludesFile=${NULL_GIT_CONFIG_PATH}`,
+  '-c',
   'gc.auto=0',
   '-c',
   'maintenance.auto=false',
@@ -92,6 +94,72 @@ function assertSingleBasename(segment: string, label: string): void {
   if (!segment || segment === '.' || segment === '..' || segment.includes('/') || segment.includes('\\') || segment.includes('\0')) {
     throw new MissionSpecError('OPERATION_FAILED', `Invalid path component in ${label}.`);
   }
+}
+
+function resolveRawMarkerPathNoSymlinkSync(baseDir: string, rawTarget: string, label: string): string {
+  const trimmed = rawTarget.trim();
+  if (!trimmed || trimmed.includes('\0')) {
+    throw new MissionSpecError('OPERATION_FAILED', `Malformed ${label}.`);
+  }
+  const normalizedSep = process.platform === 'win32' ? trimmed.replace(/\//g, '\\') : trimmed;
+  if (process.platform !== 'win32' && normalizedSep.includes('\\')) {
+    throw new MissionSpecError('OPERATION_FAILED', `Backslash not permitted in ${label}.`);
+  }
+  const isAbs = path.isAbsolute(normalizedSep) || /^[A-Za-z]:/.test(normalizedSep);
+  let cur: string;
+  let rawParts: string[];
+  if (isAbs) {
+    const parsed = path.parse(normalizedSep);
+    cur = parsed.root;
+    const rest = normalizedSep.slice(parsed.root.length);
+    rawParts = rest ? rest.split(path.sep) : [];
+  } else {
+    assertNoSymlinkInAbsoluteChainSync(baseDir, `${label} base`);
+    cur = path.resolve(baseDir);
+    rawParts = normalizedSep.split(path.sep);
+  }
+  if (rawParts.some((p) => p === '')) {
+    throw new MissionSpecError('OPERATION_FAILED', `Empty path segment in ${label}.`);
+  }
+  for (let i = 0; i < rawParts.length; i++) {
+    const seg = rawParts[i]!;
+    const isLast = i === rawParts.length - 1;
+    if (seg === '.') {
+      const st = fs.lstatSync(cur);
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        throw new MissionSpecError('OPERATION_FAILED', `Invalid "." step in ${label}.`);
+      }
+      continue;
+    }
+    if (seg === '..') {
+      const st = fs.lstatSync(cur);
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        throw new MissionSpecError('OPERATION_FAILED', `Invalid ".." step in ${label}.`);
+      }
+      const parent = path.dirname(cur);
+      if (parent === cur) {
+        throw new MissionSpecError('OPERATION_FAILED', `Root traversal overflow in ${label}.`);
+      }
+      cur = parent;
+      const pSt = fs.lstatSync(cur);
+      if (pSt.isSymbolicLink() || !pSt.isDirectory()) {
+        throw new MissionSpecError('OPERATION_FAILED', `Symlink parent encountered in ${label}.`);
+      }
+      continue;
+    }
+    assertSingleBasename(seg, label);
+    cur = path.join(cur, seg);
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(cur);
+    } catch {
+      throw new MissionSpecError('OPERATION_FAILED', `Missing target component in ${label}.`);
+    }
+    if (st.isSymbolicLink() || (!isLast && !st.isDirectory())) {
+      throw new MissionSpecError('OPERATION_FAILED', `Symlink or non-directory component in ${label}.`);
+    }
+  }
+  return cur;
 }
 
 function assertNoSymlinkInAbsoluteChainSync(absTargetPath: string, label: string): void {
@@ -574,8 +642,11 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
   if (!gitdirMatch?.[1] || gitdirMatch[1].includes('\0')) {
     throw new MissionSpecError('OPERATION_FAILED', 'Malformed linked-worktree .git file.');
   }
-  const rawAdminDir = path.resolve(worktreeRoot, gitdirMatch[1].trim());
-  assertNoSymlinkInAbsoluteChainSync(rawAdminDir, 'linked worktree gitAdminDir');
+  const rawAdminDir = resolveRawMarkerPathNoSymlinkSync(
+    worktreeRoot,
+    gitdirMatch[1],
+    'linked worktree gitAdminDir',
+  );
   if (!fs.lstatSync(rawAdminDir).isDirectory()) {
     throw new MissionSpecError('OPERATION_FAILED', 'Linked worktree gitdir is not a directory.');
   }
@@ -601,12 +672,11 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
     }
     return { worktreeRoot, gitAdminDir, gitCommonDir: gitAdminDir };
   }
-  const commonDirTarget = commonDirRead.bytes.toString('utf8').trim();
-  if (!commonDirTarget || commonDirTarget.includes('\0')) {
-    throw new MissionSpecError('OPERATION_FAILED', 'Malformed linked-worktree commondir file.');
-  }
-  const rawCommonDir = path.resolve(gitAdminDir, commonDirTarget);
-  assertNoSymlinkInAbsoluteChainSync(rawCommonDir, 'linked worktree gitCommonDir');
+  const rawCommonDir = resolveRawMarkerPathNoSymlinkSync(
+    gitAdminDir,
+    commonDirRead.bytes.toString('utf8'),
+    'linked worktree gitCommonDir',
+  );
   if (!fs.lstatSync(rawCommonDir).isDirectory()) {
     throw new MissionSpecError('OPERATION_FAILED', 'Linked worktree commondir is not a directory.');
   }
@@ -625,12 +695,11 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
     required: true,
     label: 'gitAdminDir/gitdir',
   });
-  const backlinkTarget = backlinkRead?.bytes.toString('utf8').trim() ?? '';
-  if (!backlinkTarget || backlinkTarget.includes('\0')) {
-    throw new MissionSpecError('OPERATION_FAILED', 'Malformed linked-worktree gitdir backlink.');
-  }
-  const resolvedBacklink = path.resolve(gitAdminDir, backlinkTarget);
-  assertNoSymlinkInAbsoluteChainSync(resolvedBacklink, 'linked worktree backlink');
+  const resolvedBacklink = resolveRawMarkerPathNoSymlinkSync(
+    gitAdminDir,
+    backlinkRead?.bytes.toString('utf8') ?? '',
+    'linked worktree backlink',
+  );
   const backlinkStat = fs.lstatSync(resolvedBacklink);
   if (
     path.basename(resolvedBacklink) !== '.git' ||
@@ -1204,15 +1273,35 @@ export async function detectSubmoduleGitlinkDriftPaths(
 
   for (const [subRelPath, expectedOid] of indexStage0ByPath) {
     const subDir = resolveSafeWorktreePath(state.worktreeRoot, subRelPath);
+    let subPathStat: fs.Stats | null = null;
+    try {
+      subPathStat = fs.lstatSync(subDir);
+    } catch (err: unknown) {
+      const code = err && typeof err === 'object' && 'code' in err ? err.code : '';
+      if (code === 'ENOENT') {
+        dirtySet.add(subRelPath);
+        continue;
+      }
+      throw new MissionSpecError('OPERATION_FAILED', `Unable to inspect submodule path "${subRelPath}".`);
+    }
+    if (!subPathStat.isDirectory() || subPathStat.isSymbolicLink()) {
+      dirtySet.add(subRelPath);
+      continue;
+    }
+
     let subDotGitStat: fs.Stats | null = null;
     try {
       subDotGitStat = fs.lstatSync(path.join(subDir, '.git'));
     } catch (err: unknown) {
       const code = err && typeof err === 'object' && 'code' in err ? err.code : '';
-      if (code === 'ENOENT' || code === 'ENOTDIR') continue;
-      throw new MissionSpecError('OPERATION_FAILED', `Unable to inspect submodule "${subRelPath}".`);
+      if (code !== 'ENOENT') {
+        throw new MissionSpecError('OPERATION_FAILED', `Unable to inspect submodule "${subRelPath}" .git.`);
+      }
     }
-    if (!subDotGitStat) continue;
+    if (!subDotGitStat) {
+      if (fs.readdirSync(subDir).length > 0) dirtySet.add(subRelPath);
+      continue;
+    }
     if (subDotGitStat.isSymbolicLink()) {
       throw new MissionSpecError('OPERATION_FAILED', `Symbolic link .git in submodule "${subRelPath}" is not permitted.`);
     }
@@ -1334,7 +1423,7 @@ export async function resolveSourceCheckout(
     disallowedRoots,
   });
   const oid = headOid.stdout.trim();
-  if (headOid.exitCode === 0 && /^[0-9a-f]{40}$/i.test(oid)) {
+  if (headOid.exitCode === 0 && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(oid)) {
     return { kind: 'detached', oid: oid.toLowerCase() };
   }
 
@@ -1353,7 +1442,7 @@ export async function resolveHeadSha(
     disallowedRoots,
   });
   const oid = res.stdout.trim();
-  if (res.exitCode === 0 && /^[0-9a-f]{40}$/i.test(oid)) {
+  if (res.exitCode === 0 && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(oid)) {
     return oid.toLowerCase();
   }
   return null;

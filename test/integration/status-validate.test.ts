@@ -611,6 +611,21 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(fs.realpathSync.native(path.dirname(path.resolve(path.dirname(gitdirLeaf), backlinkBefore)))).toBe(
       linkedWt,
     );
+    const wtCommonLeaf = resolveSafeWorktreePath(
+      repo,
+      `.git/worktrees/${wtName}/commondir`,
+      '.git/worktrees',
+    );
+    const savedWtCommon = fs.readFileSync(wtCommonLeaf, 'utf8');
+    const symInsideWtAdmin = path.join(path.dirname(wtCommonLeaf), 'sym-hop');
+    fs.symlinkSync(filterBinDir, symInsideWtAdmin);
+    fs.writeFileSync(wtCommonLeaf, 'sym-hop/../../..\n', 'utf8');
+    await expect(getDirtyApplicationPaths(linkedWt)).rejects.toMatchObject({
+      code: 'OPERATION_FAILED',
+    });
+    fs.unlinkSync(symInsideWtAdmin);
+    fs.writeFileSync(wtCommonLeaf, savedWtCommon, 'utf8');
+
     fs.writeFileSync(gitdirLeaf, `${resolveSafeWorktreePath(repo, '.git', '.git')}\n`, 'utf8');
     await expect(getDirtyApplicationPaths(linkedWt)).rejects.toMatchObject({
       code: 'OPERATION_FAILED',
@@ -730,11 +745,47 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       });
       expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
       expect(fs.existsSync(subMarker)).toBe(false);
+
+      // Commit staged gitlink in parent, then replace/remove vendor/sub checkout -> must report dirty (F-004)
+      execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@e.com', 'commit', '-m', 'sync sub'], {
+        cwd: parentRepo,
+        env: { ...process.env, PATH: prevPath },
+      });
+      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName]);
+      fs.rmSync(subCheckoutDir, { recursive: true, force: true });
       expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
-      expect(fs.existsSync(subMarker)).toBe(false);
+      fs.writeFileSync(subCheckoutDir, 'replaced-by-file\n', 'utf8');
+      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
+
+      // External core.excludesFile cannot hide untracked application files (F-003)
+      const extIgnore = path.join(helperDir, 'ext.ignore');
+      fs.writeFileSync(extIgnore, `${decoyGitName}\n`, 'utf8');
+      execFileSync('git', ['config', 'core.excludesFile', extIgnore], {
+        cwd: parentRepo,
+        env: { ...process.env, PATH: prevPath },
+      });
+      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
     } finally {
       process.env.PATH = prevPath;
     }
+
+    // Committed SHA-256 repository with gitlink reports clean when checkout matches HEAD (F-005)
+    const shaSub = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ms-sha256-sub-')));
+    const shaMain = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ms-sha256-main-')));
+    tempDirs.push(shaSub, shaMain);
+    for (const r of [shaSub, shaMain]) {
+      execFileSync('git', ['init', '--object-format=sha256', '-b', 'main'], { cwd: r });
+      execFileSync('git', ['config', 'user.email', 't@e.com'], { cwd: r });
+      execFileSync('git', ['config', 'user.name', 'T'], { cwd: r });
+    }
+    fs.writeFileSync(resolveSafeWorktreePath(shaSub, 'f.txt'), 'ok\n', 'utf8');
+    execFileSync('git', ['add', '.'], { cwd: shaSub });
+    execFileSync('git', ['commit', '-m', 's1'], { cwd: shaSub });
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', shaSub, 'sub'], {
+      cwd: shaMain,
+    });
+    execFileSync('git', ['commit', '-m', 'm1'], { cwd: shaMain });
+    expect(await getDirtyApplicationPaths(shaMain)).toEqual([]);
 
     // Global user.name pure-fs attribution when repo user.name is unset
     execFileSync('git', ['config', '--unset', 'user.name'], { cwd: parentRepo });

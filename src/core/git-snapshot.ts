@@ -258,29 +258,57 @@ export async function captureGitTwoLayerSnapshot(
 
     if (entries?.some((e) => e.mode === '160000')) {
       const subDir = resolveSafeWorktreePath(worktreeRoot, p);
-      let hasSubGit = false;
+      let subPathStat: fs.Stats | null = null;
       try {
-        hasSubGit = fs.lstatSync(path.join(subDir, '.git')) !== null;
-      } catch {
-        hasSubGit = false;
+        subPathStat = fs.lstatSync(subDir);
+      } catch (err: unknown) {
+        const code = (err as { code?: string }).code;
+        if (code !== 'ENOENT') throw err;
       }
-      if (hasSubGit) {
-        const subSnap = await captureGitTwoLayerSnapshot(subDir, disallowedRoots);
-        workingLayer[p] = {
-          kind: 'regular',
-          mode: '160000',
-          sha256: sha256Hex(
-            Buffer.from(
-              JSON.stringify({
-                headSha: subSnap.headSha,
-                sourceCheckout: subSnap.sourceCheckout,
-                indexLayer: subSnap.indexLayer,
-                workingLayer: subSnap.workingLayer,
-              }),
-              'utf8',
+      if (!subPathStat) {
+        workingLayer[p] = { kind: 'absent' };
+      } else if (subPathStat.isSymbolicLink() || subPathStat.isFile()) {
+        workingLayer[p] = inspectWorkingPath(worktreeRoot, p);
+      } else if (subPathStat.isDirectory()) {
+        let dotGitStat: fs.Stats | null = null;
+        try {
+          dotGitStat = fs.lstatSync(path.join(subDir, '.git'));
+        } catch (err: unknown) {
+          const code = (err as { code?: string }).code;
+          if (code !== 'ENOENT') throw err;
+        }
+        if (dotGitStat) {
+          const subSnap = await captureGitTwoLayerSnapshot(subDir, disallowedRoots);
+          workingLayer[p] = {
+            kind: 'regular',
+            mode: '160000',
+            sha256: sha256Hex(
+              Buffer.from(
+                JSON.stringify({
+                  headSha: subSnap.headSha,
+                  sourceCheckout: subSnap.sourceCheckout,
+                  indexLayer: subSnap.indexLayer,
+                  workingLayer: subSnap.workingLayer,
+                }),
+                'utf8',
+              ),
             ),
-          ),
-        };
+          };
+        } else {
+          const dirEntries = fs.readdirSync(subDir).sort();
+          workingLayer[p] = {
+            kind: 'regular',
+            mode: '160000',
+            sha256: sha256Hex(
+              Buffer.from(
+                dirEntries.length === 0
+                  ? 'uninitialized-submodule'
+                  : `non-git-submodule-dir:${JSON.stringify(dirEntries)}`,
+                'utf8',
+              ),
+            ),
+          };
+        }
       } else {
         workingLayer[p] = { kind: 'absent' };
       }
