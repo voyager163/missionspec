@@ -1,7 +1,7 @@
 {
   "$comment": "AI Code Review Policy. CI loads this policy from the protected base branch. Changes to this policy or workflow permissions are high risk and require an accountable human reviewer.",
   "schemaVersion": 1,
-  "policyVersion": "2026-12-13.1",
+  "policyVersion": "2026-12-19.1",
   "repository": "voyager163/missionspec",
   "maxRounds": 3,
   "timeoutMinutes": 10,
@@ -69,25 +69,32 @@
         "modelVersion": "2026-11-17",
         "sku": "DataZoneStandard",
         "capacity": 250
+      },
+      "gpt-6-3-astra": {
+        "modelId": "gpt-6.3-astra",
+        "modelVersion": "2026-12-11",
+        "sku": "DataZoneStandard",
+        "capacity": 250
       }
     },
+    "rollbackDeployment": "gpt-6-2-astra",
     "tierRouting": {
       "low": {
         "primaryDeployment": "gpt-6-2-sol",
         "reasoningEffort": "medium",
-        "verifyDeployment": "gpt-6-2-astra",
+        "verifyDeployment": "gpt-6-3-astra",
         "verifyEffort": "high"
       },
       "medium": {
         "primaryDeployment": "gpt-6-2-sol",
         "reasoningEffort": "high",
-        "verifyDeployment": "gpt-6-2-astra",
+        "verifyDeployment": "gpt-6-3-astra",
         "verifyEffort": "high"
       },
       "high": {
-        "primaryDeployment": "gpt-6-2-astra",
+        "primaryDeployment": "gpt-6-3-astra",
         "reasoningEffort": "high",
-        "verifyDeployment": "gpt-6-2-astra",
+        "verifyDeployment": "gpt-6-3-astra",
         "verifyEffort": "high"
       }
     }

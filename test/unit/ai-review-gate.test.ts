@@ -77,7 +77,7 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
           title: 'Missing cycle check on disconnected subgraph',
           evidence: 'A disconnected cycle is skipped.',
           verification: {
-            deployment: 'gpt-6-2-astra',
+            deployment: 'gpt-6-3-astra',
             outcome: 'confirmed',
             rationale: 'Confirmed on line 88.',
           },
@@ -165,14 +165,14 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
     ).toBe(false);
   });
 
-  it('routes high-risk paths and reviewer-policy changes to gpt-6-2-astra and requires human approval', () => {
+  it('routes high-risk paths and reviewer-policy changes to gpt-6-3-astra and requires human approval', () => {
     const risk = classifyPullRequestRisk(['.github/review-policy/policy.json'], policy);
     expect(risk.tier).toBe('high');
     expect(risk.touchesReviewerPolicyOrWorkflows).toBe(true);
     expect(risk.requiresHumanApproval).toBe(true);
-    expect(risk.expectedDeployment).toBe('gpt-6-2-astra');
+    expect(risk.expectedDeployment).toBe('gpt-6-3-astra');
 
-    // Blocked if reviewed by gpt-6-2-sol instead of gpt-6-2-astra or if humanApproved is false
+    // Blocked if reviewed by gpt-6-2-sol instead of gpt-6-3-astra or if humanApproved is false
     const blockedNoHuman = verifyAiReviewGate({
       policy,
       expectedRepository: repo,
@@ -180,14 +180,14 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
       expectedHeadSha: headSha,
       changedFiles: ['.github/review-policy/policy.json'],
       artifact: makeCleanArtifact({
-        deployment: 'gpt-6-2-astra',
+        deployment: 'gpt-6-3-astra',
         coverage: { filesReviewed: ['.github/review-policy/policy.json'] },
       }),
       humanApproved: false,
     });
     expect(blockedNoHuman.allowed).toBe(false);
 
-    // Allowed when reviewed by gpt-6-2-astra AND approved by an accountable human bound to exact headSha
+    // Allowed when reviewed by gpt-6-3-astra AND approved by an accountable human bound to exact headSha
     const allowedWithHuman = verifyAiReviewGate({
       policy,
       expectedRepository: repo,
@@ -195,7 +195,7 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
       expectedHeadSha: headSha,
       changedFiles: ['.github/review-policy/policy.json'],
       artifact: makeCleanArtifact({
-        deployment: 'gpt-6-2-astra',
+        deployment: 'gpt-6-3-astra',
         coverage: { filesReviewed: ['.github/review-policy/policy.json'] },
       }),
       humanApproved: true,
@@ -211,12 +211,83 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
       expectedHeadSha: headSha,
       changedFiles: ['.github/review-policy/policy.json'],
       artifact: makeCleanArtifact({
-        deployment: 'gpt-6-2-astra',
+        deployment: 'gpt-6-3-astra',
         coverage: { filesReviewed: ['.github/review-policy/policy.json'] },
       }),
       humanApproved: true,
       humanApprovalRecord: { headSha: '0'.repeat(40), actor: 'voyager163' },
     });
     expect(blockedStaleHuman.allowed).toBe(false);
+  });
+
+  it('sends up to 530000 primary diff characters and independently verifies high and critical findings with 120000', async () => {
+    const reviewModule = new URL('../../scripts/ai-code-review.mjs', import.meta.url).href;
+    const { runAiCodeReview } = await import(reviewModule);
+    const calls: Array<{ deployment: string; effort: string; userContent: string }> = [];
+    const diff = 'a'.repeat(120000) + 'b'.repeat(410000) + 'c'.repeat(1000);
+
+    const artifact = await runAiCodeReview({
+      repository: repo,
+      prNumber,
+      baseSha: headSha,
+      headSha,
+      changedFiles: ['scripts/ai-code-review.mjs'],
+      diffText: diff,
+      omittedDiffBodies: ['docs/example.md (binary asset)'],
+      bearerToken: 'test-token',
+      callModel: async (request: { deployment: string; effort: string; userContent: string }) => {
+        calls.push(request);
+        if (calls.length === 1) {
+          return {
+            summary: 'Reviewed diff',
+            findings: [
+              { id: 'F-HIGH', severity: 'high' },
+              { id: 'F-CRITICAL', severity: 'critical' },
+              { id: 'F-LOW', severity: 'low' },
+            ],
+          };
+        }
+        return { outcome: 'confirmed', rationale: 'Supported by the diff.' };
+      },
+    });
+
+    expect(calls).toHaveLength(3);
+    expect(calls[0]?.deployment).toBe('gpt-6-3-astra');
+    expect(JSON.parse(calls[0]!.userContent)).toMatchObject({
+      changedFiles: ['scripts/ai-code-review.mjs'],
+      omittedDiffBodies: ['docs/example.md (binary asset)'],
+      diff: diff.slice(0, 530000),
+    });
+    for (const [index, severity] of ['high', 'critical'].entries()) {
+      const request = calls[index + 1]!;
+      expect(request.deployment).toBe('gpt-6-3-astra');
+      expect(request.effort).toBe('high');
+      expect(JSON.parse(request.userContent)).toEqual({
+        finding: { id: `F-${severity.toUpperCase()}`, severity },
+        diff: diff.slice(0, 120000),
+      });
+    }
+    expect(artifact.coverage.omittedDiffBodies).toEqual(['docs/example.md (binary asset)']);
+    expect(artifact.findings).toEqual([
+      {
+        id: 'F-HIGH',
+        severity: 'high',
+        verification: {
+          deployment: 'gpt-6-3-astra',
+          outcome: 'confirmed',
+          rationale: 'Supported by the diff.',
+        },
+      },
+      {
+        id: 'F-CRITICAL',
+        severity: 'critical',
+        verification: {
+          deployment: 'gpt-6-3-astra',
+          outcome: 'confirmed',
+          rationale: 'Supported by the diff.',
+        },
+      },
+      { id: 'F-LOW', severity: 'low' },
+    ]);
   });
 });

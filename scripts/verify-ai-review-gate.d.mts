@@ -36,6 +36,7 @@ export interface ReviewPolicy {
       apiPath: string;
     }>;
     deployments: Record<string, unknown>;
+    rollbackDeployment: string;
     tierRouting: Record<
       'low' | 'medium' | 'high',
       {
