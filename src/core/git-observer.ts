@@ -371,7 +371,13 @@ function isInsideOrEqualDir(rootAbs: string, candidateAbs: string): boolean {
 const verifiedGitBinaries = new Set<string>();
 
 function assertTrustedGitPathSync(target: string, directory = false): void {
-  if (process.platform === 'win32') return;
+  if (process.platform === 'win32') {
+    const winTarget = target.replace(/\//g, '\\').toLowerCase();
+    if (!/^[a-z]:\\(?:program files|program files \(x86\)|windows\\system32)\\/.test(winTarget)) {
+      throw new MissionSpecError('OPERATION_FAILED', `Git executable path is not in a protected Windows installation directory: ${target}`);
+    }
+    return;
+  }
   const uid = typeof process.getuid === 'function' ? process.getuid() : null;
   if (uid === null) return;
   const parsed = path.parse(target);
@@ -683,7 +689,20 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
   const gitAdminDir = fs.realpathSync.native(rawAdminDir);
 
   const adminParent = path.dirname(gitAdminDir);
-  if (path.basename(adminParent) !== 'worktrees' || !path.basename(path.dirname(adminParent)).endsWith('.git')) {
+  const commonCandidate = path.dirname(adminParent);
+  const isCommonLayout = (): boolean => {
+    if (path.basename(adminParent) !== 'worktrees') return false;
+    if (path.basename(commonCandidate).endsWith('.git')) return true;
+    try {
+      const head = fs.lstatSync(path.join(commonCandidate, 'HEAD'));
+      const objects = fs.lstatSync(path.join(commonCandidate, 'objects'));
+      const refs = fs.lstatSync(path.join(commonCandidate, 'refs'));
+      return head.isFile() && !head.isSymbolicLink() && objects.isDirectory() && !objects.isSymbolicLink() && refs.isDirectory() && !refs.isSymbolicLink();
+    } catch {
+      return false;
+    }
+  };
+  if (!isCommonLayout()) {
     const parentWorktree = path.dirname(worktreeRoot);
     if (parentWorktree === worktreeRoot) {
       throw new MissionSpecError('OPERATION_FAILED', 'Gitfile target is not an authorized administrative directory.');
