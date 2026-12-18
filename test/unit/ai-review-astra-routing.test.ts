@@ -6,48 +6,51 @@ import {
   verifyAiReviewGate,
 } from '../../scripts/verify-ai-review-gate.mjs';
 
-describe('Astra 6.3 staged rollout', () => {
+describe('Astra 6.3 rollout', () => {
   const policy = loadReviewPolicy();
   const deployment = 'gpt-6-3-astra';
 
-  it('records the verified Azure model without claiming its proposed deployment is provisioned', () => {
-    expect(policy.azureFoundry.stagedDeployments).toEqual({
-      [deployment]: {
-        modelId: 'gpt-6.3-astra',
-        modelVersion: '2026-12-11',
-        sku: 'DataZoneStandard',
-        capacity: 250,
-        provisioned: false,
-      },
+  it('records the qualified Azure model and retains Astra 6.2 as an explicit manual rollback', () => {
+    expect(policy.azureFoundry.deployments[deployment]).toEqual({
+      modelId: 'gpt-6.3-astra',
+      modelVersion: '2026-12-11',
+      sku: 'DataZoneStandard',
+      capacity: 250,
     });
-    expect(policy.azureFoundry.deployments).not.toHaveProperty(deployment);
+    expect(policy.azureFoundry.rollbackDeployment).toBe('gpt-6-2-astra');
+    expect(policy.azureFoundry.deployments['gpt-6-2-astra']).toEqual({
+      modelId: 'gpt-6.2-astra',
+      modelVersion: '2026-11-17',
+      sku: 'DataZoneStandard',
+      capacity: 250,
+    });
   });
 
-  it('keeps the Sol primary and Astra 6.2 verifier/high-tier routes active across all risk tiers', () => {
+  it('keeps the Sol primary and routes every Astra verifier/high-tier route to 6.3', () => {
     expect(policy.azureFoundry.tierRouting).toEqual({
       low: {
         primaryDeployment: 'gpt-6-2-sol',
         reasoningEffort: 'medium',
-        verifyDeployment: 'gpt-6-2-astra',
+        verifyDeployment: deployment,
         verifyEffort: 'high',
       },
       medium: {
         primaryDeployment: 'gpt-6-2-sol',
         reasoningEffort: 'high',
-        verifyDeployment: 'gpt-6-2-astra',
+        verifyDeployment: deployment,
         verifyEffort: 'high',
       },
       high: {
-        primaryDeployment: 'gpt-6-2-astra',
+        primaryDeployment: deployment,
         reasoningEffort: 'high',
-        verifyDeployment: 'gpt-6-2-astra',
+        verifyDeployment: deployment,
         verifyEffort: 'high',
       },
     });
     for (const [path, tier, primary, verifier] of [
-      ['docs/getting-started.md', 'low', 'gpt-6-2-sol', 'gpt-6-2-astra'],
-      ['src/core/planner.ts', 'medium', 'gpt-6-2-sol', 'gpt-6-2-astra'],
-      ['.github/review-policy/policy.json', 'high', 'gpt-6-2-astra', 'gpt-6-2-astra'],
+      ['docs/getting-started.md', 'low', 'gpt-6-2-sol', deployment],
+      ['src/core/planner.ts', 'medium', 'gpt-6-2-sol', deployment],
+      ['.github/review-policy/policy.json', 'high', deployment, deployment],
     ] as const) {
       expect(classifyPullRequestRisk([path], policy)).toMatchObject({
         tier,
@@ -60,7 +63,7 @@ describe('Astra 6.3 staged rollout', () => {
     ]);
   });
 
-  it('rejects an unprovisioned staged deployment at the high-risk gate without changing human approval', () => {
+  it('rejects automatic rollback at the high-risk gate without changing human approval', () => {
     const headSha = 'a'.repeat(40);
     const changedFiles = ['.github/review-policy/policy.json'];
     const artifact: ReviewArtifact = {
@@ -72,7 +75,7 @@ describe('Astra 6.3 staged rollout', () => {
       round: 1,
       status: 'completed',
       endpointName: 'aif-starfleet-review',
-      deployment,
+      deployment: 'gpt-6-2-astra',
       reasoningEffort: 'high',
       durationMs: 1,
       summary: 'Clean policy update.',
@@ -90,17 +93,16 @@ describe('Astra 6.3 staged rollout', () => {
     };
 
     expect(verifyAiReviewGate({ ...gate, artifact }).reasons).toContain(
-      `Risk tier "high" requires deployment "gpt-6-2-astra", but artifact used "${deployment}".`,
+      `Risk tier "high" requires deployment "${deployment}", but artifact used "gpt-6-2-astra".`,
     );
-    expect(
-      verifyAiReviewGate({ ...gate, artifact: { ...artifact, deployment: 'gpt-6-2-astra' } })
-        .allowed,
-    ).toBe(true);
+    expect(verifyAiReviewGate({ ...gate, artifact: { ...artifact, deployment } }).allowed).toBe(
+      true,
+    );
     expect(
       verifyAiReviewGate({
         ...gate,
         humanApproved: false,
-        artifact: { ...artifact, deployment: 'gpt-6-2-astra' },
+        artifact: { ...artifact, deployment },
       }).allowed,
     ).toBe(false);
   });
