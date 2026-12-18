@@ -62,9 +62,9 @@ function trustedReleaseTool(worktree, suppliedEnv, name) {
     if (real) { dirs.push(real); seen.add(real); }
   }
   const safePath = dirs.join(DELIM);
-  const nodeDir = dn(process.execPath);
-  if (!seen.has(nodeDir) && isAbs(nodeDir) && outside(nodeDir) && isDir(lOpt(nodeDir))) {
-    const hosted = trustedInstallation(nodeDir);
+  const nodeDir = tryQ(() => rp(dn(process.execPath)));
+  if (nodeDir && !seen.has(nodeDir) && isAbs(nodeDir) && outside(nodeDir) && isDir(lOpt(nodeDir))) {
+    const hosted = trustedInstallation(nodeDir) || trustedInstallation(dn(process.execPath));
     if (hosted) { dirs.push(nodeDir); seen.add(nodeDir); }
   }
   const find = (names) => {
