@@ -57,7 +57,25 @@ function loadManagedSkillHashes(worktreeRoot: string): Map<string, string> {
 }
 
 function inspectWorkingPath(worktreeRoot: string, relPosixPath: string): WorkingPathObservation {
-  const absPath = path.join(worktreeRoot, ...relPosixPath.split('/'));
+  const parts = relPosixPath.split('/');
+  if (!relPosixPath || relPosixPath.includes('\\') || relPosixPath.includes('\0') || path.isAbsolute(relPosixPath) || /^[A-Za-z]:/.test(relPosixPath) || parts.some((part) => !part || part === '.' || part === '..')) {
+    throw new Error(`Invalid worktree-relative snapshot path: ${relPosixPath}`);
+  }
+  let parent = fs.realpathSync.native(worktreeRoot);
+  for (const segment of parts.slice(0, -1)) {
+    parent = path.join(parent, segment);
+    let parentStat: fs.Stats;
+    try {
+      parentStat = fs.lstatSync(parent);
+    } catch (err: unknown) {
+      const code = (err as { code?: string }).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return { kind: 'absent' };
+      throw err;
+    }
+    if (parentStat.isSymbolicLink()) return { kind: 'absent' };
+    if (!parentStat.isDirectory()) return { kind: 'absent' };
+  }
+  const absPath = path.join(parent, parts[parts.length - 1]!);
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(absPath);
@@ -80,12 +98,39 @@ function inspectWorkingPath(worktreeRoot: string, relPosixPath: string): Working
 
   if (stat.isFile()) {
     const mode = (stat.mode & 0o111) !== 0 ? '100755' : '100644';
-    const bytes = fs.readFileSync(absPath);
-    return {
-      kind: 'regular',
-      mode,
-      sha256: sha256Hex(bytes),
-    };
+    const savedCwd = process.cwd();
+    const dirFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_DIRECTORY ?? 0);
+    const dirFd = fs.openSync(parent, dirFlags);
+    let fileFd: number | null = null;
+    try {
+      const parentStat = fs.fstatSync(dirFd);
+      if (!parentStat.isDirectory()) throw new Error('Snapshot parent changed during inspection.');
+      process.chdir(parent);
+      const current = fs.lstatSync('.');
+      if (current.dev !== parentStat.dev || current.ino !== parentStat.ino) {
+        throw new Error('Snapshot parent identity changed during inspection.');
+      }
+      const leaf = parts[parts.length - 1]!;
+      const leafStat = fs.lstatSync(leaf);
+      if (leafStat.isSymbolicLink() || !leafStat.isFile() || leafStat.dev !== stat.dev || leafStat.ino !== stat.ino) {
+        throw new Error('Snapshot leaf identity changed during inspection.');
+      }
+      fileFd = fs.openSync(leaf, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+      const fileStat = fs.fstatSync(fileFd);
+      if (fileStat.dev !== leafStat.dev || fileStat.ino !== leafStat.ino) {
+        throw new Error('Snapshot file identity changed during inspection.');
+      }
+      const bytes = fs.readFileSync(fileFd);
+      const post = fs.lstatSync(leaf);
+      if (post.isSymbolicLink() || post.dev !== fileStat.dev || post.ino !== fileStat.ino) {
+        throw new Error('Snapshot file was replaced while reading.');
+      }
+      return { kind: 'regular', mode, sha256: sha256Hex(bytes) };
+    } finally {
+      if (fileFd !== null) fs.closeSync(fileFd);
+      process.chdir(savedCwd);
+      fs.closeSync(dirFd);
+    }
   }
 
   return { kind: 'absent' };

@@ -22,6 +22,7 @@ import {
   readWin32SystemAutoCrlfPureFsSync,
   resetWin32SystemAutoCrlfCacheForTest,
   resolveGitUserName,
+  resolveSourceCheckout,
 } from '../../src/core/git-observer.js';
 import type { CanonicalRequirement } from '../../src/core/types.js';
 
@@ -862,6 +863,54 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
 
     expect(snapshotObjects(partialRepo)).toEqual(beforeObjects);
     expect(fs.readdirSync(partialRepo).sort()).toEqual(beforeWorktree);
+  });
+
+  it('rejects implicit Git info symlinks and tracks the terminal branch of an indirect HEAD', async () => {
+    const repo = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(repo, 'tracked.txt'), 'tracked\n', 'utf8');
+    execFileSync('git', ['add', '.'], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'seed'], { cwd: repo });
+    const headOid = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
+    const gitDir = resolveSafeWorktreePath(repo, '.git', '.git');
+    const info = resolveSafeWorktreePath(repo, '.git/info', '.git');
+    fs.writeFileSync(path.join(info, 'exclude'), 'hidden.txt\n', 'utf8');
+    fs.writeFileSync(resolveSafeWorktreePath(repo, 'hidden.txt'), 'hidden\n', 'utf8');
+    expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+    fs.unlinkSync(path.join(info, 'exclude'));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-info-'));
+    tempDirs.push(outside);
+    fs.writeFileSync(path.join(outside, 'exclude'), 'hidden.txt\n', 'utf8');
+    const movedInfo = path.join(gitDir, 'saved-info');
+    fs.renameSync(info, movedInfo);
+    fs.symlinkSync(outside, info);
+    await expect(getDirtyApplicationPaths(repo)).rejects.toThrow();
+    fs.unlinkSync(info);
+    fs.renameSync(movedInfo, info);
+    expect(await getDirtyApplicationPaths(repo)).toContain('hidden.txt');
+    execFileSync('git', ['branch', 'one', headOid], { cwd: repo });
+    execFileSync('git', ['branch', 'two', headOid], { cwd: repo });
+    fs.writeFileSync(path.join(gitDir, 'refs', 'heads', 'alias'), 'ref: refs/heads/one\n', 'utf8');
+    fs.writeFileSync(path.join(gitDir, 'HEAD'), 'ref: refs/heads/alias\n', 'utf8');
+    expect(await resolveSourceCheckout(repo)).toEqual({ kind: 'branch', ref: 'refs/heads/one' });
+    fs.writeFileSync(path.join(gitDir, 'refs', 'heads', 'alias'), 'ref: refs/heads/two\n', 'utf8');
+    expect(await resolveSourceCheckout(repo)).toEqual({ kind: 'branch', ref: 'refs/heads/two' });
+  });
+
+  it('does not read a tracked child through a working-tree parent replaced by a symlink', async () => {
+    const repo = makeInitializedRepo();
+    const dir = resolveSafeWorktreePath(repo, 'dir');
+    fs.mkdirSync(dir);
+    const tracked = resolveSafeWorktreePath(repo, 'dir/tracked.txt');
+    fs.writeFileSync(tracked, 'tracked\n', 'utf8');
+    execFileSync('git', ['add', '.'], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'seed'], { cwd: repo });
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-snapshot-outside-'));
+    tempDirs.push(outside);
+    fs.writeFileSync(path.join(outside, 'tracked.txt'), 'outside-secret\n', 'utf8');
+    fs.renameSync(dir, resolveSafeWorktreePath(repo, 'original'));
+    fs.symlinkSync(outside, dir);
+    const snap = await captureGitTwoLayerSnapshot(repo);
+    expect(snap.workingLayer['dir/tracked.txt']).toEqual({ kind: 'absent' });
   });
 
   it('reads Windows system core.autocrlf directly from gitconfig without spawning git or activating system Trace2', () => {

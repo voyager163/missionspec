@@ -370,6 +370,34 @@ function isInsideOrEqualDir(rootAbs: string, candidateAbs: string): boolean {
 
 const verifiedGitBinaries = new Set<string>();
 
+function assertTrustedGitPathSync(target: string, directory = false): void {
+  if (process.platform === 'win32') return;
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  if (uid === null) return;
+  const parsed = path.parse(target);
+  const segments = target.slice(parsed.root.length).split(path.sep).filter(Boolean);
+  let cur = parsed.root;
+  for (let i = -1; i < segments.length; i++) {
+    if (i >= 0) cur = path.join(cur, segments[i]!);
+    const st = fs.lstatSync(cur);
+    if (st.isSymbolicLink()) {
+      throw new MissionSpecError('OPERATION_FAILED', `Git executable path contains a symlink: ${cur}`);
+    }
+    if ((i < segments.length - 1 || directory) && !st.isDirectory()) {
+      throw new MissionSpecError('OPERATION_FAILED', `Git executable parent is not a directory: ${cur}`);
+    }
+    if (!directory && i === segments.length - 1 && !st.isFile()) {
+      throw new MissionSpecError('OPERATION_FAILED', `Git executable is not a regular file: ${cur}`);
+    }
+    if (st.uid !== 0 && st.uid !== uid) {
+      throw new MissionSpecError('OPERATION_FAILED', `Git executable path is owned by another user: ${cur}`);
+    }
+    if ((st.mode & 0o022) !== 0 && ((!directory && i === segments.length - 1) || (st.mode & 0o1000) === 0)) {
+      throw new MissionSpecError('OPERATION_FAILED', `Git executable path is replaceable: ${cur}`);
+    }
+  }
+}
+
 function resolveTrustedGitExecutableSync(
   disallowedRoots: readonly string[],
   sourceEnv: NodeJS.ProcessEnv = process.env,
@@ -390,6 +418,7 @@ function resolveTrustedGitExecutableSync(
       const dirStat = fs.statSync(cleaned);
       if (!dirStat.isDirectory()) continue;
       dirReal = fs.realpathSync.native(cleaned);
+      assertTrustedGitPathSync(dirReal, true);
     } catch {
       continue;
     }
@@ -407,6 +436,7 @@ function resolveTrustedGitExecutableSync(
         const lstat = fs.lstatSync(realBin);
         if (!lstat.isFile() || lstat.isSymbolicLink()) continue;
         if (blocked.some((b) => isInsideOrEqualDir(b, realBin))) continue;
+        assertTrustedGitPathSync(realBin);
         chosenGitReal = realBin;
         chosenStat = lstat;
         break;
@@ -651,6 +681,20 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
     throw new MissionSpecError('OPERATION_FAILED', 'Linked worktree gitdir is not a directory.');
   }
   const gitAdminDir = fs.realpathSync.native(rawAdminDir);
+
+  const adminParent = path.dirname(gitAdminDir);
+  if (path.basename(adminParent) !== 'worktrees' || !path.basename(path.dirname(adminParent)).endsWith('.git')) {
+    const parentWorktree = path.dirname(worktreeRoot);
+    if (parentWorktree === worktreeRoot) {
+      throw new MissionSpecError('OPERATION_FAILED', 'Gitfile target is not an authorized administrative directory.');
+    }
+    const enclosing = resolveVerifiedGitConfigRootsSync(parentWorktree);
+    const modulesRoot = path.join(enclosing.gitCommonDir, 'modules');
+    assertNoSymlinkInAbsoluteChainSync(modulesRoot, 'enclosing gitCommonDir/modules');
+    if (!isInsideOrEqualDir(fs.realpathSync.native(modulesRoot), gitAdminDir)) {
+      throw new MissionSpecError('OPERATION_FAILED', 'Gitfile target is not registered under an enclosing .git/modules directory.');
+    }
+  }
 
   const commonDirRead = readPinnedRegularFileInRootSync(gitAdminDir, 'commondir', {
     required: false,
@@ -1066,13 +1110,18 @@ function verifyGitAdminAndObjectStoreSync(state: InspectedRepoGitState): {
   if (state.gitAdminDir !== state.gitCommonDir) {
     verifyNoSymlinkUnderRefsSync(state.gitAdminDir);
   }
+  for (const gitDir of new Set([state.gitAdminDir, state.gitCommonDir])) {
+    for (const name of ['info/exclude', 'info/attributes']) {
+      readPinnedRegularFileInRootSync(gitDir, name, { required: false, label: name });
+    }
+  }
   const headText = headRead!.bytes.toString('utf8').trim();
   let headRef = null as string | null;
   let headOid = null as string | null;
   if (headText.startsWith('ref:')) {
     const startRef = headText.slice(4).trim();
     const resolved = resolvePinnedRefOidSync(state.gitAdminDir, state.gitCommonDir, startRef);
-    headRef = startRef;
+    headRef = resolved.leafRef;
     headOid = resolved.oid;
   } else if (/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(headText)) {
     headOid = headText.toLowerCase();
@@ -1458,6 +1507,7 @@ export async function runGit(
   const env = createObservationalGitEnv({ ...process.env, PATH: trustedGit.safePathEnv });
 
   try {
+    verifyConfigStampsUnchangedSync(state.configStamps);
     const { stdout, stderr } = await execFileAsync(trustedGit.gitExecutablePath, gitArgs, {
       cwd: state.worktreeRoot,
       encoding: 'utf8',
