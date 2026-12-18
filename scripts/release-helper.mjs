@@ -69,7 +69,28 @@ function trustedReleaseTool(worktree, suppliedEnv, name) {
     }
     return N;
   };
-  const node = () => trusted(process.execPath) ?? find(WIN ? ['node.exe'] : ['node']);
+  const node = () => {
+    const current = tryQ(() => {
+      const real = rp(process.execPath);
+      if (!outside(real)) return N;
+      const stat = lSt(real);
+      if (!isFile(stat) || (UID !== N && stat.u !== 0 && stat.u !== UID)) return N;
+      const currentPath = real.replace(/\\/g, '/').toLowerCase();
+      const hosted = currentPath.startsWith('/opt/hostedtoolcache/') ||
+        currentPath.startsWith('/actions-runner/_work/_tool/') ||
+        currentPath.startsWith('/opt/homebrew/') ||
+        currentPath.startsWith('/home/linuxbrew/.linuxbrew/') ||
+        currentPath.startsWith('/usr/local/') ||
+        currentPath.startsWith('/usr/bin/') ||
+        currentPath.startsWith('/bin/') ||
+        /^[a-z]:\/program files(?: \(x86\))?\//.test(currentPath) ||
+        /^[a-z]:\/windows\/system32\//.test(currentPath);
+      if (!hosted) return N;
+      if (!WIN) accS(real, X_OK);
+      return real;
+    });
+    return current ?? trusted(process.execPath) ?? find(WIN ? ['node.exe'] : ['node']);
+  };
   if (name === 'gh') {
     const bin = find(WIN ? ['gh.exe'] : ['gh']);
     must(bin, 'Unable to locate trusted system GitHub CLI executable');
