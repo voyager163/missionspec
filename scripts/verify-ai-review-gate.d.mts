@@ -36,6 +36,16 @@ export interface ReviewPolicy {
       apiPath: string;
     }>;
     deployments: Record<string, unknown>;
+    stagedDeployments?: Record<
+      string,
+      {
+        modelId: string;
+        modelVersion: string;
+        sku: string;
+        capacity: number;
+        provisioned: boolean;
+      }
+    >;
     tierRouting: Record<
       'low' | 'medium' | 'high',
       {
