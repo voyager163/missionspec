@@ -62,6 +62,11 @@ function trustedReleaseTool(worktree, suppliedEnv, name) {
     if (real) { dirs.push(real); seen.add(real); }
   }
   const safePath = dirs.join(DELIM);
+  const nodeDir = dn(process.execPath);
+  if (!seen.has(nodeDir) && isAbs(nodeDir) && outside(nodeDir) && isDir(lOpt(nodeDir))) {
+    const hosted = trustedInstallation(nodeDir);
+    if (hosted) { dirs.push(nodeDir); seen.add(nodeDir); }
+  }
   const find = (names) => {
     for (const dir of dirs) for (const leaf of names) {
       const candidate = trusted(pj(dir, leaf));
@@ -107,9 +112,9 @@ function trustedReleaseTool(worktree, suppliedEnv, name) {
     must(npmCli, 'Unable to locate trusted system npm CLI script');
     return {bin: nodeBin, args: [npmCli], safePath};
   }
-  const nodeDir = dn(nodeBin);
-  if (lc(npmBin).endsWith('npm-cli.js')) return {bin: nodeBin, args: [npmBin], safePath: [nodeDir, ...dirs.filter((dir) => dir !== nodeDir)].join(DELIM)};
-  return {bin: npmBin, args: [], safePath: [nodeDir, ...dirs.filter((dir) => dir !== nodeDir)].join(DELIM)};
+  const resolvedNodeDir = dn(nodeBin);
+  if (lc(npmBin).endsWith('npm-cli.js')) return {bin: nodeBin, args: [npmBin], safePath: [resolvedNodeDir, ...dirs.filter((dir) => dir !== resolvedNodeDir)].join(DELIM)};
+  return {bin: npmBin, args: [], safePath: [resolvedNodeDir, ...dirs.filter((dir) => dir !== resolvedNodeDir)].join(DELIM)};
 }
 
 function releaseToolEnv(suppliedEnv, name, safePath) {
