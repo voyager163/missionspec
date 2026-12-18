@@ -96,7 +96,9 @@ function trustedReleaseTool(worktree, suppliedEnv, name) {
     must(bin, 'Unable to locate trusted system GitHub CLI executable');
     return {bin, args: [], safePath};
   }
-  const nodeBin = node(), npmBin = find(WIN ? ['npm.exe', 'npm.cmd'] : ['npm']);
+  const nodeBin = node();
+  const npmBin = find(WIN ? ['npm.exe', 'npm.cmd'] : ['npm']) ??
+    (nodeBin ? trusted(pj(dn(nodeBin), 'npm')) ?? trusted(pj(dn(nodeBin), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), F) : N);
   must(nodeBin, 'Unable to locate trusted system Node executable');
   must(npmBin, 'Unable to locate trusted system npm executable');
   if (WIN && lc(npmBin).endsWith('.cmd')) {
@@ -106,6 +108,7 @@ function trustedReleaseTool(worktree, suppliedEnv, name) {
     return {bin: nodeBin, args: [npmCli], safePath};
   }
   const nodeDir = dn(nodeBin);
+  if (lc(npmBin).endsWith('npm-cli.js')) return {bin: nodeBin, args: [npmBin], safePath: [nodeDir, ...dirs.filter((dir) => dir !== nodeDir)].join(DELIM)};
   return {bin: npmBin, args: [], safePath: [nodeDir, ...dirs.filter((dir) => dir !== nodeDir)].join(DELIM)};
 }
 
