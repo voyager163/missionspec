@@ -252,7 +252,7 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
     });
 
     expect(calls).toHaveLength(3);
-    expect(calls[0]?.deployment).toBe('gpt-6-2-astra');
+    expect(calls[0]?.deployment).toBe('gpt-6-3-astra');
     expect(JSON.parse(calls[0]!.userContent)).toMatchObject({
       changedFiles: ['scripts/ai-code-review.mjs'],
       omittedDiffBodies: ['docs/example.md (binary asset)'],
@@ -260,7 +260,7 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
     });
     for (const [index, severity] of ['high', 'critical'].entries()) {
       const request = calls[index + 1]!;
-      expect(request.deployment).toBe('gpt-6-2-astra');
+      expect(request.deployment).toBe('gpt-6-3-astra');
       expect(request.effort).toBe('high');
       expect(JSON.parse(request.userContent)).toEqual({
         finding: { id: `F-${severity.toUpperCase()}`, severity },
@@ -273,7 +273,7 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
         id: 'F-HIGH',
         severity: 'high',
         verification: {
-          deployment: 'gpt-6-2-astra',
+          deployment: 'gpt-6-3-astra',
           outcome: 'confirmed',
           rationale: 'Supported by the diff.',
         },
@@ -282,7 +282,7 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
         id: 'F-CRITICAL',
         severity: 'critical',
         verification: {
-          deployment: 'gpt-6-2-astra',
+          deployment: 'gpt-6-3-astra',
           outcome: 'confirmed',
           rationale: 'Supported by the diff.',
         },
