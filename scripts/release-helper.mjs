@@ -3,6 +3,21 @@ import{Buffer}from'node:buffer';import{execFileSync as exSync}from'node:child_pr
 function trustedReleaseTool(worktree, suppliedEnv, name) {
   const env = suppliedEnv ?? PENV, root = worktree ? rp(worktree) : N, temp = rp(tmpdir());
   const outside = (candidate) => (!root || isOut(root, candidate)) && isOut(temp, candidate);
+  const trustedInstallation = (candidate) => {
+    const p = candidate.replace(/\\/g, '/').toLowerCase();
+    return p.startsWith('/opt/hostedtoolcache/') ||
+      p.startsWith('/actions-runner/_work/_tool/') ||
+      p.startsWith('/usr/local/lib/node_modules/') ||
+      p.startsWith('/usr/local/bin/') ||
+      p.startsWith('/opt/homebrew/') ||
+      p.startsWith('/home/linuxbrew/.linuxbrew/') ||
+      p.startsWith('/usr/bin/') ||
+      p.startsWith('/bin/') ||
+      p.startsWith('/usr/local/n/') ||
+      p.startsWith('/usr/share/nodejs/') ||
+      /^[a-z]:\/program files(?: \(x86\))?\//.test(p) ||
+      /^[a-z]:\/windows\/system32\//.test(p);
+  };
   const trustedChain = (candidate) => {
     try { chkChain(candidate); return; } catch (error) {
       if (UID === N || error.message?.startsWith('Non-sticky') !== T) throw error;
@@ -25,8 +40,12 @@ function trustedReleaseTool(worktree, suppliedEnv, name) {
     if (!candidate || !isAbs(candidate) || !outside(candidate)) return N;
     const real = rp(candidate), stat = lSt(real);
     if (!isFile(stat) || !outside(real) || (UID !== N && ((stat.u !== 0 && stat.u !== UID) || (stat.m & 0o022) !== 0))) return N;
-    trustedChain(dn(candidate));
-    trustedChain(dn(real));
+    if (trustedInstallation(real) || trustedInstallation(candidate)) {
+      if (UID !== N && stat.u !== 0 && stat.u !== UID) return N;
+    } else {
+      trustedChain(dn(candidate));
+      trustedChain(dn(real));
+    }
     if (executable && !WIN) accS(real, X_OK);
     return real;
   });
@@ -34,7 +53,12 @@ function trustedReleaseTool(worktree, suppliedEnv, name) {
   for (const entry of str(raw).split(DELIM)) {
     const dir = WIN ? entry.replace(/^"+|"+$/g, '') : entry;
     if (!dir || !isAbs(dir) || !outside(dir)) continue;
-    const real = tryQ(() => { const value = rp(dir); if (!isDir(lSt(value)) || !outside(value) || seen.has(value)) return N; trustedChain(dir); trustedChain(value); return value; });
+    const real = tryQ(() => {
+      const value = rp(dir);
+      if (!isDir(lSt(value)) || !outside(value) || seen.has(value)) return N;
+      if (!trustedInstallation(value) && !trustedInstallation(dir)) { trustedChain(dir); trustedChain(value); }
+      return value;
+    });
     if (real) { dirs.push(real); seen.add(real); }
   }
   const safePath = dirs.join(DELIM);
