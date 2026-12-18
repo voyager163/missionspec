@@ -159,61 +159,61 @@ export function readRegularNonSymlinkWorktreeFile(realRoot, relPosixPath, allowe
   }
   const dirFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_DIRECTORY ?? 0);
   const fileFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
-  const sameDir = (a, b) => Boolean(a && b && !a.isSymbolicLink() && a.isDirectory() && !b.isSymbolicLink() && b.isDirectory() && a.dev === b.dev && a.ino === b.ino);
-  const sameFile = (a, b) => Boolean(a && b && !a.isSymbolicLink() && a.isFile() && !b.isSymbolicLink() && b.isFile() && a.dev === b.dev && a.ino === b.ino);
-  const savedCwd = process.cwd();
+  const same = (a, b, dir) => Boolean(a && b && !a.isSymbolicLink() && !b.isSymbolicLink() && (dir ? a.isDirectory() && b.isDirectory() : a.isFile() && b.isFile()) && a.dev === b.dev && a.ino === b.ino);
+  const sameDir = (a, b) => same(a, b, true), sameFile = (a, b) => same(a, b, false);
+  const savedCwd = process.cwd(), openDirs = [];
   let cwdRestored = false, fileFd = null;
-  const openDirs = [];
+  const assert = (ok, text) => { if (!ok) throw new Error(`${text}: ${relPosixPath}`); };
   try {
     const rootSt = fs.lstatSync(canonicalRoot);
-    if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) throw new Error(`Invalid canonical root "${canonicalRoot}".`);
+    assert(!rootSt.isSymbolicLink() && rootSt.isDirectory(), 'Invalid canonical root');
     const rootFd = fs.openSync(canonicalRoot, dirFlags);
     const rootRec = { absPath: canonicalRoot, fd: rootFd, stat: null };
     openDirs.push(rootRec);
     const rootFdSt = fs.fstatSync(rootFd);
-    if (!sameDir(rootFdSt, rootSt)) throw new Error(`Root directory identity changed at "${canonicalRoot}".`);
+    assert(sameDir(rootFdSt, rootSt), 'Root changed');
     rootRec.stat = rootFdSt;
     process.chdir(canonicalRoot);
-    if (!sameDir(fs.lstatSync('.'), rootFdSt)) throw new Error(`Pinned root cwd identity mismatch at "${canonicalRoot}".`);
+    assert(sameDir(fs.lstatSync('.'), rootFdSt), 'Pinned root mismatch');
     let curAbs = canonicalRoot;
     const segments = relPosixPath.split('/');
     for (let i = 0; i < segments.length - 1; i++) {
       const seg = segments[i];
       assertSingleBasenameSegment(seg, relPosixPath);
-      if (!sameDir(fs.lstatSync('.'), openDirs[openDirs.length - 1].stat)) throw new Error(`Pinned parent cwd changed while walking "${relPosixPath}".`);
+      assert(sameDir(fs.lstatSync('.'), openDirs[openDirs.length - 1].stat), 'Pinned parent changed');
       const expDirSt = fs.lstatSync(seg);
-      if (expDirSt.isSymbolicLink() || !expDirSt.isDirectory()) throw new Error(`Expected non-symlink directory along "${relPosixPath}".`);
+      assert(!expDirSt.isSymbolicLink() && expDirSt.isDirectory(), 'Expected non-symlink directory');
       const dirFd = fs.openSync(seg, dirFlags);
       curAbs = path.join(curAbs, seg);
       const rec = { absPath: curAbs, fd: dirFd, stat: null };
       openDirs.push(rec);
       const dirFdSt = fs.fstatSync(dirFd);
-      if (!sameDir(dirFdSt, expDirSt)) throw new Error(`Directory identity changed while walking "${relPosixPath}".`);
+      assert(sameDir(dirFdSt, expDirSt), 'Directory changed');
       rec.stat = dirFdSt;
       process.chdir(seg);
-      if (!sameDir(fs.lstatSync('.'), dirFdSt)) throw new Error(`Pinned directory cwd mismatch while walking "${relPosixPath}".`);
+      assert(sameDir(fs.lstatSync('.'), dirFdSt), 'Pinned directory mismatch');
     }
     const leafDirSt = openDirs[openDirs.length - 1].stat, base = segments[segments.length - 1];
     assertSingleBasenameSegment(base, relPosixPath);
-    if (path.join(curAbs, base) !== resolvedPath) throw new Error(`Resolved path mismatch for "${relPosixPath}".`);
+    assert(path.join(curAbs, base) === resolvedPath, 'Resolved path mismatch');
     const expFileSt = fs.lstatSync(base);
-    if (expFileSt.isSymbolicLink() || !expFileSt.isFile()) throw new Error(`Expected regular non-symlink file at "${relPosixPath}".`);
+    assert(!expFileSt.isSymbolicLink() && expFileSt.isFile(), 'Expected regular non-symlink file');
     fileFd = fs.openSync(base, fileFlags);
     const fileFdSt = fs.fstatSync(fileFd);
-    if (!sameFile(fileFdSt, expFileSt)) throw new Error(`File identity changed while opening "${relPosixPath}".`);
-    if (!sameDir(fs.lstatSync('.'), leafDirSt)) throw new Error(`Leaf parent directory changed while opening "${relPosixPath}".`);
-    if (!sameFile(fs.lstatSync(base), fileFdSt)) throw new Error(`Leaf file path changed after opening "${relPosixPath}".`);
+    assert(sameFile(fileFdSt, expFileSt), 'File changed while opening');
+    assert(sameDir(fs.lstatSync('.'), leafDirSt), 'Leaf parent changed');
+    assert(sameFile(fs.lstatSync(base), fileFdSt), 'Leaf path changed');
     const bytes = fs.readFileSync(fileFd);
     process.chdir(savedCwd);
     cwdRestored = true;
-    if (!sameFile(fs.fstatSync(fileFd), fileFdSt)) throw new Error(`Leaf file descriptor changed during read of "${relPosixPath}".`);
+    assert(sameFile(fs.fstatSync(fileFd), fileFdSt), 'Leaf descriptor changed');
     const postInSt = fs.lstatSync(realRoot);
-    if (postInSt.isSymbolicLink() || !postInSt.isDirectory() || fs.realpathSync.native(realRoot) !== canonicalRoot) throw new Error(`Worktree root path changed during read of "${relPosixPath}".`);
-    if (!sameDir(fs.lstatSync(canonicalRoot), rootFdSt)) throw new Error(`Canonical root path changed during read of "${relPosixPath}".`);
+    assert(!postInSt.isSymbolicLink() && postInSt.isDirectory() && fs.realpathSync.native(realRoot) === canonicalRoot, 'Worktree root changed');
+    assert(sameDir(fs.lstatSync(canonicalRoot), rootFdSt), 'Canonical root changed');
     for (const r of openDirs) {
-      if (!sameDir(fs.fstatSync(r.fd), r.stat) || !sameDir(fs.lstatSync(r.absPath), r.stat)) throw new Error(`Ancestor directory path changed during read of "${relPosixPath}".`);
+      assert(sameDir(fs.fstatSync(r.fd), r.stat) && sameDir(fs.lstatSync(r.absPath), r.stat), 'Ancestor path changed');
     }
-    if (!sameFile(fs.lstatSync(resolvedPath), fileFdSt)) throw new Error(`Leaf file path changed during read of "${relPosixPath}".`);
+    assert(sameFile(fs.lstatSync(resolvedPath), fileFdSt), 'Leaf path changed during read');
     return { bytes, sha256: sha256Hex(bytes) };
   } finally {
     if (fileFd !== null) { try { fs.closeSync(fileFd); } catch { /* ignore */ } }
