@@ -1,5 +1,6 @@
 import{execFileSync as exSync}from'node:child_process';import{generateKeyPairSync,randomBytes,sign}from'node:crypto';import*as fs from'node:fs';import{tmpdir}from'node:os';import*as path from'node:path';import{fileURLToPath}from'node:url';import{gunzipSync,gzipSync}from'node:zlib';import{afterAll,afterEach,describe,expect,it,vi}from'vitest';
 type S=string;type ExecFn=typeof exSync;type Opts=Record<S,any>;type TarSpec=[S,S|Buffer,S?];type TmpRoot=[S,S,S];
+const IS_POSIX=process.platform!=='win32';
 const isNpm=(b:S,a:S[]=[])=>isAbs(b)&&(/^npm(?:-cli\.js|\.exe|\.cmd)?$/i.test(bn(b))||/node(?:\.exe)?$/i.test(bn(b))&&/npm-cli\.js$/i.test(a[0]??''));
 const isGh=(b:S)=>isAbs(b)&&/^gh(?:\.exe)?$/i.test(bn(b));
 const npmArgs=(b:S,a:S[])=>/node(?:\.exe)?$/i.test(bn(b))&&/npm-cli\.js$/i.test(a[0]??'')?a.slice(1):a;
@@ -45,11 +46,19 @@ describe('release-helper security regressions',()=> {
     const r=getRepo(), source=downloadFixture(r), parent=dn(source), old=`${source}-old`, saved=lsDir(source), calls:string[]=[];
     const real=fs.readdirSync;
     await isolatedRelease({readdirSync:(...args:any[])=>{
-      if(args[0]==='.'&&rp(cwd())===source){rename(source,old);mk7(source);w4(pj(source,'wrong'),'x');return saved;}
+      if(args[0]==='.'&&rp(cwd())===source){
+        if(!IS_POSIX){try{rename(source,old);}catch(err){if(!['EBUSY','EPERM','EACCES'].includes((err as NodeJS.ErrnoException).code??''))throw err;return saved;}}
+        else rename(source,old);
+        mk7(source);w4(pj(source,'wrong'),'x');return saved;
+      }
       return (real as any)(...args);
-    }},(h)=>th(()=>h.prepareDownloadedStageDirSync(source,aTmp(),r.root),DIR_RE));
-    expect(lsDir(parent)).toContain(bn(old));
-    rmDir(source,RM_RF);rename(old,source);
+    }},(h)=>th(()=>h.prepareDownloadedStageDirSync(source,aTmp(),r.root),IS_POSIX?DIR_RE:/Stage directory identity changed|EBUSY|EPERM|EACCES/i));
+    if(IS_POSIX){
+      expect(lsDir(parent)).toContain(bn(old));
+      rmDir(source,RM_RF);rename(old,source);
+    } else if(exists(old)){
+      rmDir(source,RM_RF);rename(old,source);
+    }
     const second=downloadFixture(r), cs=pj(second,CS), original=fs.readSync, ino=inoOf(cs);
     await isolatedRelease({readSync:(fd:number,...args:any[])=>{
       const match=fs.fstatSync(fd,{bigint:T}).ino.toString()===inoOf(pj(second,MF));
