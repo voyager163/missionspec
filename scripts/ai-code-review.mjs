@@ -89,7 +89,7 @@ export async function runAiCodeReview({
       riskTier: risk.tier,
       changedFiles,
       omittedDiffBodies,
-      diff: diffText.slice(0, 480000),
+      diff: diffText.slice(0, 530000),
     },
     null,
     2,
@@ -225,7 +225,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 
   const diffChunks = [];
   let totalChars = 0;
-  const maxBudget = 450000;
+  const maxBudget = 500000;
 
   for (const file of prioritizedFiles) {
     if (file.endsWith('.png') || file.endsWith('.ttf')) {
