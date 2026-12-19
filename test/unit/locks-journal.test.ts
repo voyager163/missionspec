@@ -60,13 +60,15 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
 
   it('invalidates inherited locks in deferred nested async contexts', async () => {
     const dir = makeTempDir();
-    let deferred: (() => Promise<void>) | undefined;
+    let release!: () => void, deferred!: Promise<void>;
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
     await withOrderedLocks(dir, [{ kind: 'writer' }], async () => {
       await withOrderedLocks(dir, [{ kind: 'change', targetId: 'nested' }], async () => {
-        deferred = () => withOrderedLocks(dir, [{ kind: 'archive' }], async () => {});
+        deferred = barrier.then(() => withOrderedLocks(dir, [{ kind: 'archive' }], async () => {}));
       });
     });
-    await expect(deferred!()).resolves.toBeUndefined();
+    release();
+    await expect(deferred).resolves.toBeUndefined();
   });
 
   it('supports fault injection crash points and async barriers', async () => {

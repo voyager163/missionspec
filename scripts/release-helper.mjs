@@ -100,8 +100,7 @@ s-runner/_work/_tool/',
     return { bin, args: [], safePath };
   }
   const nodeBin = node();
-  const npmBin =
-    find(WIN ? ['npm.exe', 'npm.cmd'] : ['npm']) ?? (nodeBin ? (trusted(pj(dn(nodeBin), 'npm')) ?? trusted(pj(dn(nodeBin), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), F)) : N);
+  const npmBin = find(WIN ? ['npm.exe', 'npm.cmd'] : ['npm']) ?? (nodeBin ? (trusted(pj(dn(nodeBin), 'npm')) ?? trusted(pj(dn(nodeBin), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), F)) : N);
   must(nodeBin, 'Unable to locate trusted system Node executable');
   must(npmBin, 'Unable to locate trusted system npm executable; install npm in a directory whose parents are not group- or world-writable');
   if (WIN && lc(npmBin).endsWith('.cmd')) {
@@ -284,9 +283,7 @@ const {
   PF_B = `${MP}\
 stage-build-`,
   PF_D = `${MP}dl-stage-`,
-  [KC, KB, KS, K_RT, K_RN, K_IT, K_RSD, K_RWR, K_GR0] = sp(
-    'CANDIDATE_COMMIT_SHA TRUSTED_PROTECTED_BASE_SHA GITHUB_SHA GITHUB_REF_TYPE GITHUB_REF_NAME INPUT_RELEASE_TAG RELEASE_STAGE_DIR RELEASE_WORKTREE_ROOT GITHUB_REPOSITORY',
-  ),
+  [KC, KB, KS, K_RT, K_RN, K_IT, K_RSD, K_RWR, K_GR0] = sp('CANDIDATE_COMMIT_SHA TRUSTED_PROTECTED_BASE_SHA GITHUB_SHA GITHUB_REF_TYPE GITHUB_REF_NAME INPUT_RELEASE_TAG RELEASE_STAGE_DIR RELEASE_WORKTREE_ROOT GITHUB_REPOSITORY'),
   OCT = 'application/octet-stream',
   M_KEYS = sp('packageName packageVersion githubRepo expectedTag headCommit qualificationBundleSha256'),
   [K_PN, K_PV, K_GR, K_ET, K_HC, K_QB] = M_KEYS,
@@ -949,8 +946,7 @@ ess'
         .split(/\r?\n/)
         .forEach((l, i) => {
           const t = l.trim();
-          if (t && !/^[#;]/.test(t) && /registry|^\/\/|\/\/[^/]+:|(?:^|:|_)(?:auth|token|password)/i.test(t) && !/^(?:@msn-control:)?registry=https:\/\/registry\.npmjs\.org\/?$/.test(t))
-            fail(`Bad registry in .npmrc at line ${i + 1}`);
+          if (t && !/^[#;]/.test(t) && /registry|^\/\/|\/\/[^/]+:|(?:^|:|_)(?:auth|token|password)/i.test(t) && !/^(?:@msn-control:)?registry=https:\/\/registry\.npmjs\.org\/?$/.test(t)) fail(`Bad registry in .npmrc at line ${i + 1}`);
         });
     }
     for (const [k, v] of oEnt(env ?? {})) if (/^npm_config_(?:.*_)?registry$/i.test(k) && hasTxt(v)) normReg(v, k);
@@ -1109,10 +1105,7 @@ ithub.com repository',
     chkAnc(ex, rt, gc, wtB.headOid, hc ? reqSha(hc, K_HC) : hdSha(ex, rt, gc));
     const tP = tarMan(tgz);
     chkPub(tP);
-    must(
-      tP.name === pN && tP.version === pV && !tP.private && !wP.private && sp('publishConfig repository bin').every((k) => jcs(tP[k] ?? N) === jcs(wP[k] ?? N)),
-      'Tarball package/package.json mismatch',
-    );
+    must(tP.name === pN && tP.version === pV && !tP.private && !wP.private && sp('publishConfig repository bin').every((k) => jcs(tP[k] ?? N) === jcs(wP[k] ?? N)), 'Tarball package/package.json mismatch');
     return { raw: [tgz, csB, bB], shas: [act.sha256, cS, bS] };
   },
   tmpParOf = (o) => o.snapshotParentDir ?? (hasTxt(o.env?.TMPDIR) ? o.env.TMPDIR : U),
@@ -1272,7 +1265,7 @@ ithub.com repository',
     x.mS(lOpt(l), s);
     return s;
   },
-  prepareStageTargetSync = (dIn, wt) => {
+  prepareStageTargetSync = (dIn, wt, allowExisting = false) => {
     const rF = chkBound(dIn, wt),
       pR = dn(rF),
       fL = chkB(bn(rF)),
@@ -1280,7 +1273,7 @@ ithub.com repository',
     const had = lsS(pR).some((e) => e === jL || e.startsWith(`${jL}.tmp-`));
     const recovered = had ? recoverStageJournalSync(rF, wt) : N;
     const pSt = pinD(pR),
-      fSt0 = inPar(pR, pSt.dev, pSt.ino, rF, (x) => assertStageEmptyOrAbsentSync(x, fL, rF, !!recovered));
+      fSt0 = inPar(pR, pSt.dev, pSt.ino, rF, (x) => assertStageEmptyOrAbsentSync(x, fL, rF, !!recovered || allowExisting));
     return { rF, fL, pR, pSt, fSt0, recovered: !!recovered && !!fSt0 && lsS(rF).length > 0 };
   },
   okRec = (n) => n === KOWN || n === KSTL || n.startsWith(`${KOWN}.tmp-`),
@@ -1794,13 +1787,7 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
           pE[`npm_config_${k}`] = pE[`NPM_CONFIG_${k.toUpperCase()}`] = [REG, pub.uCfg, pub.gCfg][i];
         });
         await withSrv(tgz, sa[K_FN], async (u) =>
-          runC(
-            ex,
-            npm.bin,
-            [...npm.args, ...sp(`stage publish ${u} --provenance --access public --registry ${REG} --@msn-control:registry=${REG} --${KU}`), pub.uCfg, `--${KG}`, pub.gCfg],
-            pub.cwd,
-            pE,
-          ),
+          runC(ex, npm.bin, [...npm.args, ...sp(`stage publish ${u} --provenance --access public --registry ${REG} --@msn-control:registry=${REG} --${KU}`), pub.uCfg, `--${KG}`, pub.gCfg], pub.cwd, pE),
         );
       });
       return { action: 'staged-publish', registryUrl: url };
@@ -1830,8 +1817,13 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
     const { manifest: m, files: fs0 } = readDownloadedStageFiles(src);
     for (const k of [KC, KB]) if (isDef(env?.[k])) must(m[K_HC] === reqSha(env[k], k), `${K_HC}!=${k}`);
     must(m[K_HC] === hdSha(ex, rt, gitCtx(rt, env)), `${K_HC}!=HEAD`);
-    const loc = prepareStageTargetSync(sd, rt);
-    if (loc.recovered) {
+    const loc = prepareStageTargetSync(sd, rt, true);
+    if (loc.recovered || (loc.fSt0 && lsS(loc.rF).length > 0)) {
+      if (!loc.recovered) {
+        if (!lsS(loc.rF).includes(MF)) fail(`Stage dir "${loc.rF}" must be absent or empty`);
+        bindDir(loc.rF, rt, loc.pSt);
+        must(sameD(lOpt(loc.rF), loc.fSt0), `Stage dir "${loc.rF}" identity changed`);
+      }
       const recoveredManifest = readStageManifestSync(loc.rF, m, rt);
       must(jcs(recoveredManifest) === jcs(m), 'Recovered release stage mismatch');
       verifyStageArtifactsSync({ ...m, [K_RR]: rt, [K_SD]: loc.rF, env, [K_EX]: ex });
@@ -1878,8 +1870,7 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
           revTag(rt, env, t0, ex, v.shas[2]);
           chkRem();
         },
-        chkR = (r, dr2, eid) =>
-          isObj(r) && posI(r.id) && (!eid || r.id === eid) && isArr(r.assets) && typeof r.draft === 'boolean' && (!isDef(dr2) || r.draft === dr2) && r.tag_name === tag ? r : badR(),
+        chkR = (r, dr2, eid) => (isObj(r) && posI(r.id) && (!eid || r.id === eid) && isArr(r.assets) && typeof r.draft === 'boolean' && (!isDef(dr2) || r.draft === dr2) && r.tag_name === tag ? r : badR()),
         byId = (i, d) => chkR(api(`${relP}/${i}`), d, i),
         tagR = () => {
           try {
@@ -1932,16 +1923,7 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
       if (!dr && !m.length) return out(A_VE);
       for (const [n, b] of m) {
         const up = pJson(
-          str(
-            runIn(
-              ex,
-              ghTool.bin,
-              [...sp(`api --method POST https://uploads.github.com/${relP}/${id}/assets?name=${enc(n)} -H`), `Content-Type: ${OCT}`, '-H', `Content-Length: ${b.byteLength}`, '--input', '-'],
-              cwd,
-              gE,
-              b,
-            ),
-          ),
+          str(runIn(ex, ghTool.bin, [...sp(`api --method POST https://uploads.github.com/${relP}/${id}/assets?name=${enc(n)} -H`), `Content-Type: ${OCT}`, '-H', `Content-Length: ${b.byteLength}`, '--input', '-'], cwd, gE, b)),
           n,
         );
         must(isObj(up) && posI(up.id) && up.name === n && okUp(up), `Upload "${n}"`);

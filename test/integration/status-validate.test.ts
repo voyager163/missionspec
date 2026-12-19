@@ -21,6 +21,7 @@ import {
   parseAndAssertSupportedGitVersion,
   parseSystemAutoCrlfFromConfigText,
   partitionGitPathArgs,
+  partitionGitStdinPaths,
   readPinnedRegularFileInRootSync,
   readGlobalGitAutoCrlfPureFsSync,
   readGlobalGitUserNamePureFsSync,
@@ -984,6 +985,10 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     tempDirs.push(parent);
     const linked = path.join(parent, 'linked');
     execFileSync('git', ['worktree', 'add', '--detach', linked, 'HEAD'], { cwd: repo });
+    const linkedAdmin = path.resolve(linked, execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-dir'], { cwd: linked, encoding: 'utf8' }).trim());
+    fs.writeFileSync(path.join(linkedAdmin, 'config'), '[user]\nname = Private Admin\n[core]\nbare = true\n');
+    expect(execFileSync('git', ['config', '--get', 'user.name'], { cwd: linked, encoding: 'utf8' }).trim()).toBe('Tester');
+    expect(await resolveGitUserName(linked)).toBe('Tester');
     execFileSync('git', ['config', '--worktree', 'user.name', 'Main Only'], { cwd: repo });
     execFileSync('git', ['config', '--worktree', 'core.worktree', repo], { cwd: repo });
     expect(await resolveGitUserName(repo)).toBe('Main Only');
@@ -1007,7 +1012,6 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     execFileSync('git', ['pack-refs', '--all', '--prune'], { cwd: repo });
     execFileSync('git', ['commit', '--allow-empty', '-m', 'advance packed branch'], { cwd: repo });
     expect(await resolveHeadSha(repo)).toBe(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim());
-    const linkedAdmin = path.resolve(linked, execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-dir'], { cwd: linked, encoding: 'utf8' }).trim());
     fs.mkdirSync(path.join(linkedAdmin, 'refs', 'heads'), { recursive: true });
     fs.writeFileSync(path.join(linkedAdmin, 'refs', 'heads', 'main'), `${'f'.repeat(40)}\n`);
     fs.writeFileSync(path.join(linkedAdmin, 'HEAD'), 'ref: refs/heads/main\n');
@@ -1248,6 +1252,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(groups.length).toBeGreaterThan(1);
     expect(groups.flat()).toEqual(paths);
     expect(groups.every((g) => g.length <= 128)).toBe(true);
+    expect(partitionGitStdinPaths(Array.from({ length: 12800 }, (_, i) => `file-${i}`))).toHaveLength(7);
   });
 
   it('rejects in-place file changes during streaming and non-UTF-8 Git paths', async () => {

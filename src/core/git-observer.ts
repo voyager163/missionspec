@@ -113,13 +113,14 @@ function execFileWithInputAsync(
   executable: string,
   args: readonly string[],
   options: { cwd: string; maxBuffer: number; windowsHide: boolean; env: NodeJS.ProcessEnv },
-  input: string,
+  input?: string,
 ): Promise<{ stdout: Buffer; stderr: Buffer }> {
   return new Promise((resolve, reject) => {
-    const child = execFile(executable, args, { ...options, shell: false, encoding: 'buffer' }, (error, stdout, stderr) => {
+    const child = execFile(executable, args, { ...options, ...(input === undefined || input.length === 0 ? { stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'] } : {}), shell: false, encoding: 'buffer' }, (error, stdout, stderr) => {
       if (error) reject(Object.assign(error, { stdout, stderr }));
       else resolve({ stdout, stderr });
     });
+    if (input === undefined || input.length === 0) return;
     if (!child.stdin) { reject(new Error('Git input pipe unavailable.')); return; }
     child.stdin.on('error', reject); child.stdin.end(input);
   });
@@ -1248,7 +1249,7 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
   };
 
   inspectConfigAt(gitCommonDir, 'config', true, 0, new Set(), true);
-  if (gitAdminDir !== gitCommonDir) inspectConfigAt(gitAdminDir, 'config', false, 0, new Set(), true);
+  if (gitAdminDir !== gitCommonDir) inspectConfigAt(gitAdminDir, 'config', false, 0, new Set(), false);
   inspectConfigAt(gitAdminDir, 'config.worktree', false, 0, new Set(), worktreeConfigEnabled);
 
   const neutralizationArgs: string[] = [];
@@ -1816,7 +1817,7 @@ export async function runGit(
     };
     const output = options?.input === undefined && !options?.binary && !pathname
       ? await execFileAsync(trustedGit.gitExecutablePath, gitArgs, { ...execOptions, encoding: 'utf8' })
-      : await execFileWithInputAsync(trustedGit.gitExecutablePath, gitArgs, execOptions, options?.input ?? '');
+      : await execFileWithInputAsync(trustedGit.gitExecutablePath, gitArgs, execOptions, options?.input);
     verifyConfigStampsUnchangedSync(state.configStamps);
     return { stdout: options?.binary ? gitOutputBuffer(output.stdout) : gitOutputText(output.stdout, pathname), stderr: gitOutputText(output.stderr), exitCode: 0 };
   } catch (err: unknown) {
@@ -1915,12 +1916,18 @@ export function partitionGitPathArgs(paths: readonly string[], baseArgs: readonl
   return groups;
 }
 
+export function partitionGitStdinPaths(paths: readonly string[]): string[][] {
+  const groups: string[][] = [];
+  for (let i = 0; i < paths.length; i += 2048) groups.push(paths.slice(i, i + 2048));
+  return groups;
+}
+
 export async function findCleanLfsWorkingPaths(worktreeRoot: string, relPaths: readonly string[]): Promise<Set<string>> {
   const clean = new Set<string>(), paths = [...new Set(relPaths)].sort();
   if (paths.length === 0) return clean;
   const records = new Map<string, string>();
   const lfs: string[] = [];
-  for (const group of partitionGitPathArgs(paths, [], '', false)) {
+  for (const group of partitionGitStdinPaths(paths)) {
     const attr = await runGit(worktreeRoot, ['--literal-pathspecs', 'check-attr', '-z', '--stdin', 'filter'], { input: `${group.join('\0')}\0` });
     const fields = attr.stdout.split('\0');
     for (let i = 0; i + 2 < fields.length; i += 3) {

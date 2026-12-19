@@ -105,13 +105,7 @@ const readQualificationFd3Manifest = async (fd = 3, expectedToken = pEnv[qualifi
   }
   const envelope = sJs(raw, 'manifest');
   must(
-    isO(envelope) &&
-      oKs(envelope).length === 2 &&
-      'manifest' in envelope &&
-      typeof envelope.fd3Token === 'string' &&
-      /^[0-9a-f]{64}$/.test(envelope.fd3Token) &&
-      envelope.fd3Token === expectedToken &&
-      isO(envelope.manifest),
+    isO(envelope) && oKs(envelope).length === 2 && 'manifest' in envelope && typeof envelope.fd3Token === 'string' && /^[0-9a-f]{64}$/.test(envelope.fd3Token) && envelope.fd3Token === expectedToken && isO(envelope.manifest),
     `Invalid snapshot fd ${fd} token or manifest.`,
   );
   return envelope.manifest;
@@ -124,7 +118,7 @@ const handoffWorkingBytes = (root, rel) => {
     st = ls0(abs);
   if (!st) return { kind: 'absent', mode: null, bytes: null };
   if (isSym(st)) return { kind: 'symlink', mode: '120000', bytes: tBf(fs.readlinkSync(abs)) };
-  if (st.isFile()) return { kind: 'regular', mode: st.mode & 73 ? '100755' : '100644', bytes: rBy(root, rel) };
+  if (st.isFile()) return { kind: 'regular', mode: st.mode & 64 ? '100755' : '100644', bytes: rBy(root, rel) };
   return { kind: 'special', mode: st.mode.toString(8), bytes: null };
 };
 const captureHandoffLayers = (root) => {
@@ -165,8 +159,7 @@ const compareHandoffLayers = (sender, receiver) => {
   const indexLayerMatched =
     handoffBytesEqual(sender.indexRaw, receiver.indexRaw) &&
     handoffEntriesEqual(sender.index, receiver.index, (a, b) => a.length === b.length && a.every((x, i) => x.mode === b[i].mode && x.oid === b[i].oid && x.stage === b[i].stage && handoffBytesEqual(x.bytes, b[i].bytes)));
-  const workingLayerMatched =
-    handoffEntriesEqual(sender.working, receiver.working, (a, b) => a.kind === b.kind && a.mode === b.mode && handoffBytesEqual(a.bytes, b.bytes)) && sender.untrackedDigest === receiver.untrackedDigest;
+  const workingLayerMatched = handoffEntriesEqual(sender.working, receiver.working, (a, b) => a.kind === b.kind && a.mode === b.mode && handoffBytesEqual(a.bytes, b.bytes)) && sender.untrackedDigest === receiver.untrackedDigest;
   return { indexLayerMatched, workingLayerMatched };
 };
 const validateHandoffLayers = (sender, receiver) => {
@@ -357,8 +350,7 @@ const resolveQualificationNpm = ({
       const target = realpath(file);
       const info = stat(target);
       if (!outside(target) || !info.isFile()) return null;
-      if (platform !== 'win32' && typeof process.getuid === 'function' && typeof info.uid === 'number' && typeof info.mode === 'number' && ((info.uid !== 0 && info.uid !== process.getuid()) || (info.mode & 18) !== 0))
-        return null;
+      if (platform !== 'win32' && typeof process.getuid === 'function' && typeof info.uid === 'number' && typeof info.mode === 'number' && ((info.uid !== 0 && info.uid !== process.getuid()) || (info.mode & 18) !== 0)) return null;
       if (executable && platform !== 'win32') access(target, fs.constants.X_OK);
       return target;
     } catch (error) {
@@ -1866,10 +1858,7 @@ ee=',
       !args[0].startsWith('-') &&
       (!literal || args[0] === 'check-attr' || args[0] === 'ls-files') &&
       (!IGC.has(args[0]) || !spI(vDirs.gitAdminDir, vDirs.gitCommonDir)) &&
-      (GTP.has(args.join('\0')) ||
-        attr ||
-        ls ||
-        (args[0] === 'diff' && dArgs.length >= 3 && dArgs.length <= 6 && sp0('--cached --no-ext-diff --no-textconv').every((f) => dArgs.includes(f)) && dArgs.every((t) => DFL.has(t))))
+      (GTP.has(args.join('\0')) || attr || ls || (args[0] === 'diff' && dArgs.length >= 3 && dArgs.length <= 6 && sp0('--cached --no-ext-diff --no-textconv').every((f) => dArgs.includes(f)) && dArgs.every((t) => DFL.has(t))))
     );
   },
   oGL = (l) =>
@@ -3714,13 +3703,7 @@ ${mid}line4-unstaged
       noMark();
       dAft = await mkDmg('dmga', CBK, DMG_AFT);
       const daQ = await qRun(dAft, CBK, CRI, true),
-        afO =
-          aQ.status?.state === 'archived' &&
-          aQ.specList?.capabilities?.[0]?.capability === 'installer' &&
-          aQ.specShow?.record?.id === CRI &&
-          aQ.validate?.valid === true &&
-          daQ.resList.every(isErr1) &&
-          hasFind(daQ.validateRes);
+        afO = aQ.status?.state === 'archived' && aQ.specList?.capabilities?.[0]?.capability === 'installer' && aQ.specShow?.record?.id === CRI && aQ.validate?.valid === true && daQ.resList.every(isErr1) && hasFind(daQ.validateRes);
       return wMd({
         beforeArchive: toPhase(
           bfO,
@@ -4149,9 +4132,7 @@ ove',
       const dpS = await loadBadSnap(),
         chkDep = () => verifyEntireSnapshotAgainstManifestSync(dpS.snapDir, dpS.manifest);
       try {
-        must(
-          dpS.distMod.vA === '1.0.0' && dpS.distMod.vB === '2.0.0' && [...fSn(dpS.snapDir).values()].every((e) => e.kind !== 'symlink') && lsD(pj_(dpS.snapDir, '.pkgs')).filter((n) => n.startsWith('dep-')).length === 2,
-        );
+        must(dpS.distMod.vA === '1.0.0' && dpS.distMod.vB === '2.0.0' && [...fSn(dpS.snapDir).values()].every((e) => e.kind !== 'symlink') && lsD(pj_(dpS.snapDir, '.pkgs')).filter((n) => n.startsWith('dep-')).length === 2);
         chkDep();
         for (const r of [DST, VRF, 'node_modules/@s/a/index.js']) {
           const tAbs = pj_(dpS.snapDir, ...r.split('/')),
@@ -5021,9 +5002,7 @@ tion package identity mismatch.',
               req = pJs(utf8(bytes), RQF),
               att = qAt(req);
             cLP(r, lws(), req, j);
-            must(
-              sSC(req, j, j.packageJsonSha256) && ok6(hSha2) && att?.harnessScriptSha256 === j.harnessScriptSha256 && att.harnessScriptSha256 === hSha2 && jcs(att) === jcs(qAt(mSR(req, { harnessScriptSha256: hSha2 }))),
-            );
+            must(sSC(req, j, j.packageJsonSha256) && ok6(hSha2) && att?.harnessScriptSha256 === j.harnessScriptSha256 && att.harnessScriptSha256 === hSha2 && jcs(att) === jcs(qAt(mSR(req, { harnessScriptSha256: hSha2 }))));
           });
         }
         const fmt = j.priorBundleFormat ?? (j.priorSha256 === null ? 'none' : 'signed'),
@@ -5125,6 +5104,7 @@ export {
   cleanDirs as cleanupTempDirsSync,
   mDR as createDisposableDamagedFixtureRepo,
   exT as extractAndVerifyTarballFromBuffer,
+  handoffWorkingBytes,
   isAnonymousQualificationFd3,
   oGr as isAllowedReadOnlyGitBookkeepingArgs,
   oGL as isAllowedReadOnlyGitLaunch,

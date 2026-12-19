@@ -23,8 +23,7 @@ const {
   runQualificationNpm,
   validateSignatureRequest,
 } = qualificationHarness;
-const { canonicalizeJcs, createSyntheticQualificationBundle, createTestOnlyQualificationBundleVerifier, createUnsignedQualificationSigningRequest } =
-  qualificationVerifier;
+const { canonicalizeJcs, createSyntheticQualificationBundle, createTestOnlyQualificationBundleVerifier, createUnsignedQualificationSigningRequest } = qualificationVerifier;
 
 const requestRel = '.missionspec/.runtime/unsigned-qualification-signing-request.json';
 const bundleRel = 'docs/qualification/v1-qualification-bundle.json';
@@ -77,12 +76,7 @@ async function fixture() {
   fs.writeFileSync(path.join(gitDir, 'missionspec', 'worktree-id.json'), pretty({ schemaVersion: 1, sourceWorktreeId: worktreeId }));
   const ws = await resolveQualificationWorkspace(root);
   const harnessSha = sha(read(root, harnessRel));
-  const base = JSON.parse(
-    JSON.stringify(createSyntheticQualificationBundle(), (key, value) => (key === 'isSyntheticSelfTest' ? undefined : value)).replace(
-      /([0-9a-f])\1{63}/g,
-      (match: string) => sha(match[0]!),
-    ),
-  );
+  const base = JSON.parse(JSON.stringify(createSyntheticQualificationBundle(), (key, value) => (key === 'isSyntheticSelfTest' ? undefined : value)).replace(/([0-9a-f])\1{63}/g, (match: string) => sha(match[0]!)));
   Object.assign(base, {
     sourceWorktreeId: ws.sourceWorktreeId,
     sourceCheckout: ws.sourceCheckout,
@@ -301,11 +295,7 @@ describe('qualification signature recovery', () => {
   });
 
   it('accepts compact and CRLF requests during signing and retries idempotently after automatic recovery', async () => {
-    for (const rawFormat of [
-      (request: unknown) => JSON.stringify(request),
-      (request: unknown) => pretty(request).replace(/\n/g, '\r\n'),
-      (request: unknown) => `  ${JSON.stringify(request)}\t`,
-    ]) {
+    for (const rawFormat of [(request: unknown) => JSON.stringify(request), (request: unknown) => pretty(request).replace(/\n/g, '\r\n'), (request: unknown) => `  ${JSON.stringify(request)}\t`]) {
       const f = await fixture(),
         raw = rawFormat(f.request),
         signed = f.signed(),
@@ -322,9 +312,7 @@ describe('qualification signature recovery', () => {
       expect(read(f.root, bundleRel)).toBe(next);
       expect(exists(f.root, requestRel)).toBe(false);
       expect(fs.existsSync(staged.journalPath)).toBe(false);
-      await expect(applyQualificationSignatureWithTestKey(f.key, f.root, 'A'.repeat(86) + '==', sha(raw))).rejects.toThrow(
-        /signature does not match recovered bundle|request SHA-256 mismatch/,
-      );
+      await expect(applyQualificationSignatureWithTestKey(f.key, f.root, 'A'.repeat(86) + '==', sha(raw))).rejects.toThrow(/signature does not match recovered bundle|request SHA-256 mismatch/);
       expect(read(f.root, bundleRel)).toBe(next);
     }
   });
@@ -335,9 +323,7 @@ describe('qualification signature recovery', () => {
       sig = f.sign(f.request);
     put(f.root, bundleRel, next);
     await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha('wrong'))).rejects.toThrow(/request SHA-256 mismatch/);
-    await expect(applyQualificationSignatureWithTestKey(f.key, f.root, 'A'.repeat(86) + '==', sha(pretty(f.request)))).rejects.toThrow(
-      /signature does not match recovered bundle/,
-    );
+    await expect(applyQualificationSignatureWithTestKey(f.key, f.root, 'A'.repeat(86) + '==', sha(pretty(f.request)))).rejects.toThrow(/signature does not match recovered bundle/);
     await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(pretty(f.request)))).resolves.toEqual(f.signed());
     const crlf = `${JSON.stringify(f.request, null, 2).replace(/\n/g, '\r\n')}\r\n`;
     await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(crlf))).resolves.toEqual(f.signed());
@@ -395,10 +381,19 @@ describe('qualification HEAD portability', () => {
     ]) {
       expect(isAllowedReadOnlyGitBookkeepingArgs([...prefix, ...args], { effectiveEnv: env })).toBe(true);
     }
-    expect(
-      isAllowedReadOnlyGitBookkeepingArgs([...prefix, '--literal-pathspecs', 'check-attr', '-z', 'filter', '--', '../escape'], { effectiveEnv: env }),
-    ).toBe(false);
+    expect(isAllowedReadOnlyGitBookkeepingArgs([...prefix, '--literal-pathspecs', 'check-attr', '-z', 'filter', '--', '../escape'], { effectiveEnv: env })).toBe(false);
     expect(isAllowedReadOnlyGitBookkeepingArgs([...prefix, 'ls-files', '--stage', '-t', '-z', '--others'], { effectiveEnv: env })).toBe(false);
+  });
+
+  it('uses only the owner execute bit for handoff working modes', async () => {
+    if (process.platform === 'win32') return;
+    const f = await fixture(),
+      file = path.join(f.root, 'mode.bin');
+    fs.writeFileSync(file, 'mode');
+    for (const mode of [0o654, 0o645]) {
+      fs.chmodSync(file, mode);
+      expect(qualificationHarness.handoffWorkingBytes(f.root, 'mode.bin').mode).toBe('100644');
+    }
   });
 
   it('follows indirect HEAD refs to the leaf branch and OID', async () => {
