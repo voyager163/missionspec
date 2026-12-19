@@ -76,7 +76,7 @@ function gitMarkerPath(line, marker) {
 }
 
 function diffSectionPaths(text) {
-  const lines = text.split('\n');
+  const lines = diffLines(text).map((line) => line.replace(/\n$/, ''));
   const header = lines[0]?.replace(/\r$/, '') ?? '';
   const pairs = gitHeaderPaths(header);
   let oldPath = null;
@@ -106,7 +106,7 @@ function diffSectionPaths(text) {
 }
 
 function splitDiffSections(diffText) {
-  const headers = [...diffText.matchAll(/^diff --git [^\n]*/gm)];
+  const headers = diffRecords(diffText).filter(({ text }) => text.startsWith('diff --git '));
   if (headers.length === 0) return { prefix: diffText, sections: [] };
 
   return {
@@ -144,11 +144,27 @@ function findingLine(line) {
 }
 
 function diffLines(text) {
-  return text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  if (text.length === 0) return [];
+  const lines = text.split('\n');
+  return lines.flatMap((line, index) =>
+    index < lines.length - 1 ? [`${line}\n`] : line.length > 0 ? [line] : [],
+  );
+}
+
+function diffRecords(text) {
+  let offset = 0;
+  return diffLines(text).map((line) => {
+    const record = { text: line, index: offset };
+    offset += line.length;
+    return record;
+  });
 }
 
 function splitHunks(text) {
-  const headers = [...text.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@[^\n]*(?:\n|$)/gm)];
+  const headers = diffRecords(text).flatMap((record) => {
+    const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@[^\n]*(?:\n|$)/.exec(record.text);
+    return match ? [{ ...record, match }] : [];
+  });
   if (headers.length === 0) return { header: text, hunks: [] };
 
   return {
@@ -157,12 +173,12 @@ function splitHunks(text) {
       const hunkText = text.slice(header.index, headers[index + 1]?.index ?? text.length);
       return {
         text: hunkText,
-        header: header[0],
-        lines: diffLines(hunkText.slice(header[0].length)),
-        oldStart: Number(header[1]),
-        oldCount: header[2] === undefined ? 1 : Number(header[2]),
-        newStart: Number(header[3]),
-        newCount: header[4] === undefined ? 1 : Number(header[4]),
+        header: header.text,
+        lines: diffLines(hunkText.slice(header.text.length)),
+        oldStart: Number(header.match[1]),
+        oldCount: header.match[2] === undefined ? 1 : Number(header.match[2]),
+        newStart: Number(header.match[3]),
+        newCount: header.match[4] === undefined ? 1 : Number(header.match[4]),
       };
     }),
   };
@@ -229,6 +245,17 @@ function hunkPosition(hunk, index) {
   return { oldLine, newLine };
 }
 
+function truncateAnchorLine(text, budget) {
+  const ending = text.endsWith('\n') ? '\n' : '';
+  const content = ending ? text.slice(0, -1) : text;
+  const marker = ' [line excerpt omitted] ';
+  const available = budget - marker.length - ending.length;
+  if (available < 2) return '';
+  const head = Math.ceil(available / 2);
+  const tail = available - head;
+  return content.slice(0, head) + marker + content.slice(content.length - tail) + ending;
+}
+
 function selectHunk(hunk, budget, line, preferOld) {
   if (hunk.text.length <= budget) return hunk.text;
   if (hunk.header.length > budget) return '';
@@ -251,7 +278,7 @@ function selectHunk(hunk, budget, line, preferOld) {
   let end = anchor + 1;
   let anchorText = hunk.lines[anchor];
   if (anchorText.length > remaining) {
-    anchorText = remaining > 1 ? `${anchorText.slice(0, remaining - 1)}\n` : '\n';
+    anchorText = truncateAnchorLine(anchorText, remaining);
     remaining = 0;
   } else {
     remaining -= anchorText.length;
@@ -297,27 +324,38 @@ function selectHunk(hunk, budget, line, preferOld) {
 function takeGlobalPrefix(text, budget) {
   if (text.length <= budget) return text;
   if (budget <= 0) return '';
-  const headers = /^diff --git /m.test(text);
-  if (!headers) return text.slice(0, budget);
+  const records = diffRecords(text);
+  if (!records.some(({ text: line }) => line.startsWith('diff --git ')))
+    return text.slice(0, budget);
 
-  let offset = 0;
   let inHunk = false;
   let sectionStart = null;
-  for (const line of diffLines(text)) {
-    const start = offset;
-    offset += line.length;
+  let sectionHeaderComplete = false;
+  for (const { text: line, index: start } of records) {
+    const offset = start + line.length;
     const sectionHeader = line.startsWith('diff --git ');
     const hunkHeader = line.startsWith('@@ ');
     if (sectionHeader) {
       inHunk = false;
       sectionStart = start;
+      sectionHeaderComplete = false;
     }
     if (hunkHeader) inHunk = true;
+    if (
+      line.startsWith('+++ ') ||
+      line.startsWith('Binary files ') ||
+      line.startsWith('GIT binary patch')
+    ) {
+      sectionHeaderComplete = true;
+    }
     if (start < budget && offset > budget) {
       if (hunkHeader) return text.slice(0, start);
       if (sectionHeader || (sectionStart !== null && !inHunk)) {
         return text.slice(0, sectionStart ?? start);
       }
+    }
+    if (offset === budget && sectionStart !== null && !inHunk && !sectionHeaderComplete) {
+      return text.slice(0, sectionStart);
     }
     if (offset >= budget) return text.slice(0, budget);
   }

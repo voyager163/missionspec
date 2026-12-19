@@ -1,4 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const repo = 'voyager163/missionspec';
@@ -14,7 +17,11 @@ ${hunks}`;
 }
 
 function hunk(start: number, lines: string[]): string {
-  return `@@ -${start},${lines.length} +${start},${lines.length} @@ section
+  const oldCount = lines.filter((line) => line.startsWith(' ') || line.startsWith('-')).length;
+  const newCount = lines.filter((line) => line.startsWith(' ') || line.startsWith('+')).length;
+  const oldStart = oldCount === 0 ? start - 1 : start;
+  const newStart = newCount === 0 ? start - 1 : start;
+  return `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@ section
 ${lines.join('\n')}\n`;
 }
 
@@ -130,7 +137,7 @@ describe('AI review evidence selection', () => {
     expect(diff).toContain(
       'index 1111111..2222222 100644\n--- a/src/core/git-snapshot.ts\n+++ b/src/core/git-snapshot.ts\n',
     );
-    expect(diff).toContain('@@ -41,2 +41,2 @@ section\n');
+    expect(diff).toContain('@@ -41,1 +41,2 @@ section\n');
     expect(diff).toContain('diff --git a/scripts/large.mjs b/scripts/large.mjs');
     expect(diff).not.toContain('DECOY');
     expect(diff.length).toBeLessThanOrEqual(120000);
@@ -162,7 +169,7 @@ describe('AI review evidence selection', () => {
       finding: { file: target, line: 1750 },
     });
     const diff = JSON.parse(independent).diff as string;
-    expect(diff).toContain('@@ -1500,500 +1500,500 @@ section\n');
+    expect(diff).toContain('@@ -1499,0 +1500,500 @@ section\n');
     expect(diff).toContain('MIDDLE TARGET');
     expect(diff).not.toContain('LATE-HUNK-SHOULD-NOT-BE-INCLUDED');
     expect(diff.indexOf('diff --git a/src/core/git-snapshot.ts')).toBe(0);
@@ -245,7 +252,7 @@ ${removed.join('\n')}
     expect(
       diff.startsWith('diff --git a/src/core/git-snapshot.ts b/src/core/git-snapshot.ts\n'),
     ).toBe(true);
-    expect(diff).toContain('@@ -1,1800 +1,1800 @@ section\n');
+    expect(diff).toContain('@@ -0,0 +1,1800 @@ section\n');
     expect(diff).toContain('[earlier diff lines omitted]');
     expect(diff).toMatch(/excerpt starts at old \d+, new \d+/);
     expect(diff).toContain('[later diff lines omitted]');
@@ -256,6 +263,45 @@ ${removed.join('\n')}
     expect(diff).not.toContain('line 1800');
     expect(diff.length).toBeLessThanOrEqual(120000);
     expect(diff.length).toBeGreaterThan(119000);
+  });
+
+  it('marks an oversized finding line and preserves evidence from both ends', async () => {
+    const target = 'src/core/git-snapshot.ts';
+    const line = `+PREFIX ${'x'.repeat(130000)} TARGET at the end`;
+    const diffText = fileDiff(target, hunk(1, [line]));
+    const { independent } = await verifyFinding({
+      changedFiles: [target],
+      diffText,
+      finding: { file: target, line: 1 },
+    });
+    const diff = JSON.parse(independent).diff as string;
+    expect(diff).toContain('+PREFIX');
+    expect(diff).toContain('[line excerpt omitted]');
+    expect(diff).toContain('TARGET at the end');
+    expect(diff.length).toBeLessThanOrEqual(120000);
+  });
+
+  it('treats carriage returns and Unicode separators as content rather than Git record boundaries', async () => {
+    const target = 'src/core/git-snapshot.ts';
+    const decoy = 'src/decoy.ts';
+    const embedded = [
+      `+payload\rdiff --git a/${decoy} b/${decoy}`,
+      '+payload\u2028@@ -99 +99 @@ fake hunk',
+      '+TARGET after embedded separators',
+      ...Array.from({ length: 1100 }, () => paddedLine('filler')),
+    ];
+    const diffText = fileDiff(target, hunk(1, embedded));
+    const { independent } = await verifyFinding({
+      changedFiles: [target],
+      diffText,
+      finding: { file: target, line: 3 },
+    });
+    const diff = JSON.parse(independent).diff as string;
+    expect(diff).toContain(`+payload\rdiff --git a/${decoy} b/${decoy}`);
+    expect(diff).toContain('+payload\u2028@@ -99 +99 @@ fake hunk');
+    expect(diff).toContain('+TARGET after embedded separators');
+    expect(diff.split('\n').some((line) => line.startsWith(`diff --git a/${decoy}`))).toBe(false);
+    expect(diff.split('\n').some((line) => line.startsWith('@@ -99 +99 @@'))).toBe(false);
   });
 
   it('omits a global file header instead of slicing it when the target leaves little room', async () => {
@@ -274,6 +320,36 @@ ${removed.join('\n')}
     expect(diff).not.toContain('diff --git a/scripts/');
     expect(diff).not.toContain('GLOBAL');
     expect(diff.length).toBeLessThanOrEqual(120000);
+  });
+
+  it('omits incomplete global headers at exact LF boundaries but retains a complete header', async () => {
+    const target = 'src/core/git-snapshot.ts';
+    const global = fileDiff('scripts/global.mjs', hunk(1, ['+GLOBAL']));
+    const records = global.split('\n');
+    const afterDiff = records[0]!.length + 1;
+    const afterIndex = afterDiff + records[1]!.length + 1;
+    const afterHeader = afterIndex + records[2]!.length + records[3]!.length + 2;
+    const base = fileDiff(target, hunk(1, ['+TARGET']));
+
+    for (const boundary of [afterDiff, afterIndex, afterHeader]) {
+      const padding = 120000 - boundary - base.length;
+      const own = fileDiff(target, hunk(1, [`+TARGET${'x'.repeat(padding)}`]));
+      expect(own.length).toBe(120000 - boundary);
+      const { independent } = await verifyFinding({
+        changedFiles: [target, 'scripts/global.mjs'],
+        diffText: own + global,
+        finding: { file: target, line: 1 },
+      });
+      const diff = JSON.parse(independent).diff as string;
+      expect(diff).toContain('TARGET');
+      if (boundary === afterHeader) {
+        expect(diff).toContain('diff --git a/scripts/global.mjs b/scripts/global.mjs\n');
+        expect(diff).toContain('+++ b/scripts/global.mjs\n');
+      } else {
+        expect(diff).not.toContain('diff --git a/scripts/global.mjs');
+      }
+      expect(diff).not.toContain('+GLOBAL');
+    }
   });
 
   it('matches quoted Git paths and renamed files without matching similar path names', async () => {
@@ -301,6 +377,34 @@ rename to "src/odd [new].ts"
     expect(diff).toContain('rename from "src/odd [old].ts"\nrename to "src/odd [new].ts"\n');
     expect(diff).toContain('TARGET renamed');
     expect(diff).toContain('DECOY');
+  });
+
+  it('selects a real Git diff with valid old and new hunk counts', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'missionspec-ai-review-'));
+    const target = 'src/core/git-snapshot.ts';
+    const git = (args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' });
+    try {
+      git(['init', '-b', 'main']);
+      git(['config', 'user.email', 'test@example.com']);
+      git(['config', 'user.name', 'Tester']);
+      git(['config', 'core.autocrlf', 'false']);
+      mkdirSync(join(dir, 'src', 'core'), { recursive: true });
+      writeFileSync(join(dir, target), 'baseline\nkeep\n');
+      git(['add', '--', `:(literal)${target}`]);
+      git(['-c', 'commit.gpgsign=false', 'commit', '-m', 'baseline']);
+      writeFileSync(join(dir, target), 'baseline\nTARGET from Git\nkeep\n');
+      const diffText = git(['diff', '--', `:(literal)${target}`]);
+      expect(diffText).toContain(`diff --git a/${target} b/${target}\n`);
+      expect(diffText).toContain('@@ -1,2 +1,3 @@');
+      const { independent } = await verifyFinding({
+        changedFiles: [target],
+        diffText,
+        finding: { file: target, line: 2 },
+      });
+      expect(JSON.parse(independent).diff).toContain('+TARGET from Git');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('includes both same-path sections and prioritizes the addition for a file-type change', async () => {
