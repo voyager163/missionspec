@@ -1030,6 +1030,54 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect((await captureGitTwoLayerSnapshot(linked)).workingLayer['vendor/sub']).toMatchObject({ kind: 'regular', mode: '160000' });
   });
 
+  it('excludes nested MissionSpec metadata from submodule dirtiness and snapshots', async () => {
+    const origin = makeInitializedRepo();
+    fs.mkdirSync(resolveSafeWorktreePath(origin, '.missionspec'));
+    fs.writeFileSync(resolveSafeWorktreePath(origin, '.missionspec/state.txt'), 'one\n');
+    fs.writeFileSync(resolveSafeWorktreePath(origin, 'seed.txt'), 'seed\n');
+    execFileSync('git', ['add', '.'], { cwd: origin });
+    execFileSync('git', ['commit', '-m', 'seed'], { cwd: origin });
+    const parent = makeInitializedRepo();
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub'], { cwd: parent });
+    execFileSync('git', ['commit', '-m', 'register submodule'], { cwd: parent });
+    const sub = resolveSafeWorktreePath(parent, 'vendor/sub');
+    const nested = resolveSafeWorktreePath(sub, '.missionspec/state.txt');
+    const baseline = await captureGitTwoLayerSnapshot(parent);
+    fs.writeFileSync(nested, 'two\n');
+    const first = await captureGitTwoLayerSnapshot(parent);
+    expect(await getDirtyApplicationPaths(parent)).toEqual([]);
+    expect(compareGitTwoLayerSnapshot(baseline, first).workingDriftPaths).toEqual([]);
+    execFileSync('git', ['add', '.missionspec/state.txt'], { cwd: sub });
+    fs.writeFileSync(nested, 'three\n');
+    fs.writeFileSync(resolveSafeWorktreePath(sub, '.missionspec/new.txt'), 'new\n');
+    const second = await captureGitTwoLayerSnapshot(parent);
+    expect(await getDirtyApplicationPaths(parent)).toEqual([]);
+    expect(compareGitTwoLayerSnapshot(first, second).workingDriftPaths).toEqual([]);
+    fs.writeFileSync(resolveSafeWorktreePath(sub, 'seed.txt'), 'dirty\n');
+    expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
+    expect(compareGitTwoLayerSnapshot(second, await captureGitTwoLayerSnapshot(parent)).workingDriftPaths).toContain('vendor/sub');
+  });
+
+  it('applies global includes in position order for user.name and core.autocrlf', () => {
+    const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-global-order-')));
+    tempDirs.push(home);
+    const config = path.join(home, '.gitconfig');
+    const shared = path.join(home, 'shared.cfg');
+    const nested = path.join(home, 'nested.cfg');
+    fs.writeFileSync(nested, '[user]\nname = Nested\n[core]\nautocrlf = input\n');
+    fs.writeFileSync(shared, '[include]\npath = nested.cfg\n');
+    const env = { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home };
+    const values = () => [readGlobalGitUserNamePureFsSync(env), readGlobalGitAutoCrlfPureFsSync(env)];
+    fs.writeFileSync(config, '[user]\nname = Before\n[core]\nautocrlf = false\n[include]\npath = shared.cfg\n');
+    expect(values()).toEqual(['Nested', 'input']);
+    fs.writeFileSync(config, '[include]\npath = shared.cfg\n[user]\nname = After\n[core]\nautocrlf = true\n');
+    expect(values()).toEqual(['After', 'true']);
+    fs.writeFileSync(config, '[user]\nname = First\n[include]\npath = shared.cfg\n[core]\nautocrlf = false\n');
+    expect(values()).toEqual(['Nested', 'false']);
+    fs.writeFileSync(config, '[include]\npath = shared.cfg\n[user]\nname =\n[core]\nautocrlf = invalid\n');
+    expect(values()).toEqual([null, null]);
+  });
+
   it('preserves global core.autocrlf without loading global Git configuration into child processes', async () => {
     const repo = makeInitializedRepo();
     const file = resolveSafeWorktreePath(repo, 'line-endings.txt');

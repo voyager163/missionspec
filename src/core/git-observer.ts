@@ -1422,8 +1422,8 @@ function parseUserNameFromConfigText(rawConfigText: string): string | null {
       if (eqIdx <= 0) continue;
       const rawKey = line.slice(0, eqIdx).trim().toLowerCase();
       const rawVal = unquoteGitConfigValue(line.slice(eqIdx + 1)).trim();
-      if (((currentSection === 'user' && rawKey === 'name') || rawKey === 'user.name') && rawVal && !/[\0\r\n]/.test(rawVal)) {
-        resolved = rawVal;
+      if ((currentSection === 'user' && rawKey === 'name') || rawKey === 'user.name') {
+        resolved = rawVal && !/[\0\r\n]/.test(rawVal) ? rawVal : null;
       }
     }
   } catch {
@@ -1433,10 +1433,12 @@ function parseUserNameFromConfigText(rawConfigText: string): string | null {
 }
 
 function readGlobalGitConfigValuePureFsSync(
+  key: string,
   parser: (text: string) => string | null,
   sourceEnv: NodeJS.ProcessEnv = process.env,
   context: { gitDir?: string; gitCommonDir?: string } = {},
 ): string | null {
+  let resolved: string | null = null;
   const candidates: string[] = [];
   const home = sourceEnv.HOME?.trim() || sourceEnv.USERPROFILE?.trim() || os.homedir();
   const xdg = sourceEnv.XDG_CONFIG_HOME?.trim();
@@ -1453,39 +1455,44 @@ function readGlobalGitConfigValuePureFsSync(
     const ref = resolvePinnedRefOidSync(context.gitDir, context.gitCommonDir ?? context.gitDir, text.slice(4).trim()).leafRef;
     return ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null;
   };
-  const read = (cfgPath: string, depth: number, seen: Set<string>): string | null => {
-    if (depth > 8) return null;
+  const read = (cfgPath: string, depth: number, seen: Set<string>): void => {
+    if (depth > 8) return;
     const root = roots.find((r) => isInsideOrEqualDir(r, cfgPath));
-    if (!root) return null;
+    if (!root) return;
     const rel = path.relative(root, cfgPath).split(path.sep).join('/');
     const res = readPinnedRegularFileInRootSync(root, rel, { required: false, label: 'global git config' });
-    if (!res) return null;
+    if (!res) return;
     const id = `${res.stat.dev}:${res.stat.ino}`;
-    if (seen.has(id)) return null;
+    if (seen.has(id)) return;
     const next = new Set(seen); next.add(id);
     const text = res.bytes.toString('utf8');
-    let value = parser(text), section = '', sub: string | null = null;
+    let section = '', sub: string | null = null, header = '';
     for (const line of stripGitConfigCommentAndJoinLogicalLines(text)) {
       if (line.startsWith('[')) {
-        const m = /^\[\s*([A-Za-z0-9-]+)(?:\s+"((?:\\.|[^"\\])*)")?\s*\]$/.exec(line);
-        section = m?.[1]?.toLowerCase() ?? ''; sub = m?.[2] ?? null; continue;
+        const m = /^\[\s*([A-Za-z0-9-]+)(?:\.([A-Za-z0-9._-]+)|\s+"((?:\\.|[^"\\])*)")?\s*\]$/.exec(line);
+        section = m?.[1]?.toLowerCase() ?? '';
+        sub = m?.[2] ?? m?.[3]?.replace(/\\(.)/g, '$1') ?? null;
+        header = line; continue;
       }
-      const eq = line.indexOf('='), key = (eq < 0 ? line : line.slice(0, eq)).trim().toLowerCase();
-      if (key !== 'path' || section !== 'include' && section !== 'includeif') continue;
-      if (section === 'includeif' && !gitConfigConditionMatches(sub, context.gitDir ?? '', branch(), path.dirname(cfgPath))) continue;
+      const eq = line.indexOf('='), name = (eq < 0 ? line : line.slice(0, eq)).trim().toLowerCase();
+      const qualified = section && sub === null && !name.includes('.') ? `${section}.${name}` : name;
+      if (qualified === key) {
+        resolved = parser(`${header}\n${line}`);
+        continue;
+      }
+      if (qualified !== 'include.path' && qualified !== 'includeif.path' && !(section === 'includeif' && name === 'path')) continue;
+      if (qualified === 'includeif.path' || section === 'includeif') {
+        if (!gitConfigConditionMatches(sub, context.gitDir ?? '', branch(), path.dirname(cfgPath))) continue;
+      }
       const raw = unquoteGitConfigValue(eq < 0 ? '' : line.slice(eq + 1));
       if (!raw || raw.includes('\0') || raw.split(/[\\/]/).some((s) => s === '..')) continue;
       const target = raw.startsWith('~/') ? path.join(home, raw.slice(2)) : path.isAbsolute(raw) ? raw : path.resolve(path.dirname(cfgPath), raw);
-      const included = read(target, depth + 1, next);
-      if (included !== null) value = included;
+      read(target, depth + 1, next);
     }
-    return value;
   };
-  let resolved: string | null = null;
   for (const cfgPath of candidates) {
     try {
-      const parsed = read(cfgPath, 0, new Set());
-      if (parsed) resolved = parsed;
+      read(cfgPath, 0, new Set());
     } catch {
       /* ignore inaccessible global config */
     }
@@ -1494,11 +1501,11 @@ function readGlobalGitConfigValuePureFsSync(
 }
 
 export function readGlobalGitUserNamePureFsSync(sourceEnv: NodeJS.ProcessEnv = process.env, context?: { gitDir?: string; gitCommonDir?: string }): string | null {
-  return readGlobalGitConfigValuePureFsSync(parseUserNameFromConfigText, sourceEnv, context);
+  return readGlobalGitConfigValuePureFsSync('user.name', parseUserNameFromConfigText, sourceEnv, context);
 }
 
 export function readGlobalGitAutoCrlfPureFsSync(sourceEnv: NodeJS.ProcessEnv = process.env, context?: { gitDir?: string; gitCommonDir?: string }): string | null {
-  return readGlobalGitConfigValuePureFsSync(parseSystemAutoCrlfFromConfigText, sourceEnv, context);
+  return readGlobalGitConfigValuePureFsSync('core.autocrlf', parseSystemAutoCrlfFromConfigText, sourceEnv, context);
 }
 
 async function streamNulGitlinkRecords(
@@ -1677,7 +1684,10 @@ export async function detectSubmoduleGitlinkDriftPaths(
       ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all'],
       { disallowedRoots: subDisallowed },
     );
-    const records = parseGitStatusV1(subStatus.stdout);
+    const metadata = (rel: string): boolean => rel === '.missionspec' || rel.startsWith('.missionspec/');
+    const records = parseGitStatusV1(subStatus.stdout).filter((record) =>
+      !metadata(record.path) || !!record.original && !metadata(record.original),
+    );
     const cleanLfs = await findCleanLfsWorkingPaths(
       subDir,
       records.filter((record) => record.xy[0] === ' ' && record.xy[1] === 'M').map((record) => record.path),
