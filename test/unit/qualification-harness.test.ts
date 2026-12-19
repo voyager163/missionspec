@@ -102,8 +102,8 @@ function stage(f: Awaited<ReturnType<typeof fixture>>, options: { raw?: string; 
   return { tx, journal, stagedRel, mirrorRel, journalPath, raw, next };
 }
 
-function fdStat(kind: 'socket' | 'fifo' | 'file', nlink = 1, ino = 42, uid = 1000) {
-  return { isFIFO: () => kind === 'fifo', isSocket: () => kind === 'socket', nlink, ino, uid };
+function fdStat(kind: 'socket' | 'fifo' | 'file' | 'char', nlink = 1, ino = 42, uid = 1000) {
+  return { isFIFO: () => kind === 'fifo', isSocket: () => kind === 'socket', isCharacterDevice: () => kind === 'char', isFile: () => kind === 'file', nlink, ino, uid };
 }
 
 const harnessUrl = pathToFileURL(path.resolve('scripts/run-qualification.mjs')).href;
@@ -219,12 +219,13 @@ describe('qualification signature recovery', () => {
   });
 
   it('accepts compact and CRLF requests during signing and retries idempotently after automatic recovery', async () => {
-    for (const rawFormat of [(request: unknown) => JSON.stringify(request), (request: unknown) => pretty(request).replace(/\n/g, '\r\n')]) {
+    for (const rawFormat of [(request: unknown) => JSON.stringify(request), (request: unknown) => pretty(request).replace(/\n/g, '\r\n'), (request: unknown) => `  ${JSON.stringify(request)}\t`]) {
       const f = await fixture(), raw = rawFormat(f.request), signed = f.signed(), sig = f.sign(f.request), next = pretty(signed);
       put(f.root, requestRel, raw);
       const applied = await applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(raw));
       expect(applied).toEqual(signed);
       expect(exists(f.root, requestRel)).toBe(false);
+      await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(raw))).resolves.toEqual(signed);
       remove(f.root, bundleRel);
       const staged = stage(f, { raw, next, canonical: true });
       await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(raw))).resolves.toEqual(signed);
@@ -326,6 +327,8 @@ describe('qualification fd3 and npm portability', () => {
     expect(isAnonymousQualificationFd3(fdStat('socket', 0), 3, { platform: 'darwin', uid: 1000 })).toBe(true);
     expect(isAnonymousQualificationFd3(fdStat('socket', 2), 3, { platform: 'linux', uid: 1000 })).toBe(false);
     expect(isAnonymousQualificationFd3(fdStat('file'), 3, { platform: 'linux', uid: 1000 })).toBe(false);
+    expect(isAnonymousQualificationFd3(fdStat('char'), 3, { platform: 'win32' })).toBe(true);
+    expect(isAnonymousQualificationFd3(fdStat('file', 0, 0), 3, { platform: 'win32' })).toBe(true);
   });
 
   it('reads the intended child IPC token through a real fd3 pipe or socket and rejects a wrong token', async () => {

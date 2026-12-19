@@ -18,7 +18,7 @@
   <a href="https://github.com/voyager163/missionspec/security/dependabot"><img src="https://img.shields.io/badge/Vulnerabilities_Fixed-6%2F6_(0_open)-047857" alt="Vulnerabilities Fixed: 6/6 (0 open)" /></a>
   <a href="https://www.npmjs.com/package/@msn-control/missionspec"><img src="https://img.shields.io/npm/v/@msn-control/missionspec?label=npm" alt="npm version" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D22.0.0-047857" alt="Node.js >= 22.0.0" />
-  <img src="https://img.shields.io/badge/git-%3E%3D2.42.0-047857" alt="Git >= 2.42.0" />
+  <img src="https://img.shields.io/badge/git-%3E%3D2.46.0-047857" alt="Git >= 2.46.0" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue" alt="License: GPL-3.0-only" /></a>
 </p>
 

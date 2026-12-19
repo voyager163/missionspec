@@ -642,7 +642,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     });
   });
 
-  it('suppresses submodule filters while detecting submodule HEAD drift, ignores relative PATH shims, preserves global user.name, and enforces Git >= 2.42.0', async () => {
+  it('suppresses submodule filters while detecting submodule HEAD drift, ignores relative PATH shims, preserves global user.name, and enforces Git >= 2.46.0', async () => {
     const subOrigin = makeInitializedRepo();
     const helperDir = fs.realpathSync.native(
       fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-sub-helper-')),
@@ -833,8 +833,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       else process.env.HOME = prevHome;
     }
 
-    expect(parseAndAssertSupportedGitVersion('git version 2.42.0')).toEqual({ major: 2, minor: 42 });
-    expect(() => parseAndAssertSupportedGitVersion('git version 2.39.3')).toThrow(/Git >= 2\.42\.0/);
+    expect(parseAndAssertSupportedGitVersion('git version 2.46.0')).toEqual({ major: 2, minor: 46 });
+    expect(() => parseAndAssertSupportedGitVersion('git version 2.45.0')).toThrow(/Git >= 2\.46\.0/);
   });
 
   it('refuses lazy promisor fetches in partial clones so .git/objects and worktree stay untouched', async () => {
@@ -1095,11 +1095,17 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       expect(await getDirtyApplicationPaths(repo)).toEqual(['asset.bin']);
       expect((await captureGitTwoLayerSnapshot(repo)).dirtyPaths).toEqual(['asset.bin']);
       fs.chmodSync(resolveSafeWorktreePath(repo, 'asset.bin'), 0o644);
+      fs.chmodSync(resolveSafeWorktreePath(repo, 'asset.bin'), 0o654);
+      expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+      fs.chmodSync(resolveSafeWorktreePath(repo, 'asset.bin'), 0o644);
     }
     fs.writeFileSync(resolveSafeWorktreePath(repo, 'asset.bin'), Buffer.from([9, 8, 7, 6, 5]));
     expect(await getDirtyApplicationPaths(repo)).toEqual(['asset.bin']);
     expect((await captureGitTwoLayerSnapshot(repo)).dirtyPaths).toEqual(['asset.bin']);
     expect(fs.existsSync(marker)).toBe(false);
+    const binary = Buffer.from([0, 255, 1]);
+    const binaryOid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: binary, encoding: 'utf8' }).trim();
+    expect((await runGit(repo, ['cat-file', 'blob', binaryOid], { binary: true })).stdout).toEqual(binary);
   });
 
   it('scans each object store once before and once after a single observation scope', async () => {

@@ -469,10 +469,10 @@ export function parseAndAssertSupportedGitVersion(rawVersionText: string): {
   const m = /git version (\d+)\.(\d+)/i.exec(rawVersionText.trim());
   const major = m?.[1] ? Number.parseInt(m[1], 10) : NaN;
   const minor = m?.[2] ? Number.parseInt(m[2], 10) : NaN;
-  if (!Number.isInteger(major) || !Number.isInteger(minor) || major < 2 || (major === 2 && minor < 42)) {
+  if (!Number.isInteger(major) || !Number.isInteger(minor) || major < 2 || (major === 2 && minor < 46)) {
     throw new MissionSpecError(
       'OPERATION_FAILED',
-      `MissionSpec requires Git >= 2.42.0 with --no-lazy-fetch support for read-only observation (found "${rawVersionText.trim() || 'unknown'}").`,
+      `MissionSpec requires Git >= 2.46.0 with --no-lazy-fetch support for read-only observation (found "${rawVersionText.trim() || 'unknown'}").`,
     );
   }
   return { major, minor };
@@ -598,7 +598,7 @@ function resolveTrustedGitExecutableSync(
     } catch (err: unknown) {
       throw new MissionSpecError(
         'OPERATION_FAILED',
-        `Git binary "${chosenGitReal}" lacks required --no-lazy-fetch capability (MissionSpec requires Git >= 2.42.0): ${err instanceof Error ? err.message : String(err)}`,
+        `Git binary "${chosenGitReal}" lacks required --no-lazy-fetch capability (MissionSpec requires Git >= 2.46.0): ${err instanceof Error ? err.message : String(err)}`,
       );
     }
     parseAndAssertSupportedGitVersion(versionOut);
@@ -1709,9 +1709,9 @@ export async function runGit(
       windowsHide: true,
       env,
     };
-    const output = options?.input === undefined
+    const output = options?.input === undefined && !options?.binary
       ? await execFileAsync(trustedGit.gitExecutablePath, gitArgs, { ...execOptions, encoding: 'utf8' })
-      : await execFileWithInputAsync(trustedGit.gitExecutablePath, gitArgs, execOptions, options.input);
+      : await execFileWithInputAsync(trustedGit.gitExecutablePath, gitArgs, execOptions, options?.input ?? '');
     verifyConfigStampsUnchangedSync(state.configStamps);
     return { stdout: options?.binary ? gitOutputBuffer(output.stdout) : gitOutputText(output.stdout), stderr: gitOutputText(output.stderr), exitCode: 0 };
   } catch (err: unknown) {
@@ -1784,7 +1784,7 @@ function isCleanKnownLfsWorkingPath(worktreeRoot: string, relPath: string, recor
     throw err;
   }
   if (stat.isSymbolicLink() || !stat.isFile() || stat.size !== Number(expectedSize)) return false;
-  if (fileMode && ((stat.mode & 0o111) !== 0) !== (meta[0] === '100755')) return false;
+  if (fileMode && ((stat.mode & 0o100) !== 0) !== (meta[0] === '100755')) return false;
   const read = readPinnedRegularFileInRootSync(worktreeRoot, relPath, { required: true, label: `lfs:${relPath}`, hashOnly: true });
   return read?.sha256 === hash && read.stat.dev === stat.dev && read.stat.ino === stat.ino && read.stat.size === Number(expectedSize);
 }
