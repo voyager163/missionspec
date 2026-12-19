@@ -108,21 +108,30 @@ describe('AI review evidence selection', () => {
     const earlier = 'scripts/large.mjs';
     const target = 'src/core/git-snapshot.ts';
     const decoy = `${target}.bak`;
-    const large = fileDiff(earlier, hunk(1, [paddedLine('EARLIER'.repeat(20000))]));
+    const large = fileDiff(
+      earlier,
+      hunk(
+        1,
+        Array.from({ length: 6000 }, () => paddedLine('EARLIER')),
+      ),
+    );
     const own = fileDiff(target, hunk(41, [' context', '+TARGET: exact file evidence']));
     const diffText = large + fileDiff(decoy, hunk(1, ['+DECOY'])) + own;
+    expect(diffText.length).toBeGreaterThan(720000);
     const { primary, independent } = await verifyFinding({
       changedFiles: [earlier, decoy, target],
       diffText,
       finding: { file: target, line: 42 },
     });
-    expect(JSON.parse(primary).diff).toBe(diffText.slice(0, 705000));
+    expect(JSON.parse(primary).diff).toBe(diffText.slice(0, 720000));
+    expect(JSON.parse(primary).diff).not.toContain('TARGET');
     const diff = JSON.parse(independent).diff as string;
     expect(diff.startsWith(own)).toBe(true);
     expect(diff).toContain(
       'index 1111111..2222222 100644\n--- a/src/core/git-snapshot.ts\n+++ b/src/core/git-snapshot.ts\n',
     );
     expect(diff).toContain('diff --git a/scripts/large.mjs b/scripts/large.mjs');
+    expect(diff).toContain('TARGET');
     expect(diff).not.toContain('DECOY');
     expect(diff.length).toBeLessThanOrEqual(120000);
   });
