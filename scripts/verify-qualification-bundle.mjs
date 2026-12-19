@@ -470,7 +470,13 @@ export function verifyQualificationPayload(bundleWithoutAttestation, options = {
       if (h && (h.executionMode !== SIM || h.headlessApproveRejected !== true || h.staleWriterErrorCode !== 'WRITER_STALE')) errors.push(`Handoff "${spec.id}" failed extended checks.`);
     }
     if (a34 && Array.isArray(a34.hops) && a34.hops.length === 4 && (a34.executionMode !== SIM || a34.headlessApproveRejected !== true || a34.hops.some((h) => h?.stagedAndUnstagedVerified !== true))) errors.push('roundTripA34 failed extended checks.');
-    if (!ra || ra.outcome !== 'passed' || ra.executionMode !== SIM || ra.headlessApproveRejected !== true || !HEX_64_RE.test(String(ra.initialRevision)) || !HEX_64_RE.test(String(ra.reapprovedRevision)) || ra.initialRevision === ra.reapprovedRevision || ra.staleRevisionRejected !== true || ra.historyPreserved !== true || ra.interruptedArchiveRecovered !== true || ra.archived !== true) {
+    if (
+      !ra || ra.outcome !== 'passed' || ra.executionMode !== SIM || ra.headlessApproveRejected !== true ||
+      typeof ra.initialRevision !== 'string' || !HEX_64_RE.test(ra.initialRevision) ||
+      typeof ra.reapprovedRevision !== 'string' || !HEX_64_RE.test(ra.reapprovedRevision) ||
+      ra.initialRevision === ra.reapprovedRevision || ra.staleRevisionRejected !== true ||
+      ra.historyPreserved !== true || ra.interruptedArchiveRecovered !== true || ra.archived !== true
+    ) {
       errors.push('Invalid reapprovalAndArchiveRecovery.');
     }
   }

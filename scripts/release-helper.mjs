@@ -48,11 +48,7 @@ s-runner/_work/_tool/',
       if (!candidate || !isAbs(candidate) || !outside(candidate)) return N;
       const real = rp(candidate),
         stat = lSt(real);
-      if (
-        !isFile(stat) ||
-        !outside(real) ||
-        (UID !== N && ((stat.u !== 0 && stat.u !== UID) || (stat.m & 18) !== 0))
-      )
+      if (!isFile(stat) || !outside(real) || (UID !== N && ((stat.u !== 0 && stat.u !== UID) || (stat.m & 18) !== 0)))
         return N;
       trustedChain(dn(candidate));
       trustedChain(dn(real));
@@ -196,8 +192,7 @@ elop',
   }
   if (github) {
     must(reqSha(env.GITHUB_SHA, 'GITHUB_SHA') === headSha, 'npm provenance GITHUB_SHA mismatch');
-    for (const key of [KC, KB])
-      must(reqSha(env[key], key) === headSha, `npm provenance ${key} mismatch`);
+    for (const key of [KC, KB]) must(reqSha(env[key], key) === headSha, `npm provenance ${key} mismatch`);
   }
   if (hasTxt(env.GITHUB_WORKFLOW_REF)) {
     must(
@@ -244,11 +239,7 @@ function readDownloadedStageFiles(src) {
         [parsed[K_FN], DL_T],
       ];
       for (const [name, cap] of files) chkSz(stats.get(name), name, cap);
-      must(
-        manifest.byteLength + files.reduce((total2, [name]) => total2 + stats.get(name).sz, 0) <=
-          DL_A,
-        'Size',
-      );
+      must(manifest.byteLength + files.reduce((total2, [name]) => total2 + stats.get(name).sz, 0) <= DL_A, 'Size');
       let total = manifest.byteLength;
       const result = [[MF, manifest]];
       for (const [name, cap] of files) {
@@ -347,9 +338,7 @@ stage-build-`,
     'CANDIDATE_COMMIT_SHA TRUSTED_PROTECTED_BASE_SHA GITHUB_SHA GITHUB_REF_TYPE GITHUB_REF_NAME INPUT_RELEASE_TAG RELEASE_STAGE_DIR RELEASE_WORKTREE_ROOT GITHUB_REPOSITORY',
   ),
   OCT = 'application/octet-stream',
-  M_KEYS = sp(
-    'packageName packageVersion githubRepo expectedTag headCommit qualificationBundleSha256',
-  ),
+  M_KEYS = sp('packageName packageVersion githubRepo expectedTag headCommit qualificationBundleSha256'),
   [K_PN, K_PV, K_GR, K_ET, K_HC, K_QB] = M_KEYS,
   [K_PJ, K_CF, K_EX, K_FN, K_SD, K_DG, K_RR, K_TP] = sp(
     'packageJsonSha256 checksumFilen\
@@ -470,13 +459,7 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
   },
   rmQ = (p) => tryQ(() => ulS(p)),
   chkB = (n) =>
-    !isStr(n) ||
-    !n ||
-    n === '.' ||
-    n === '..' ||
-    /[\0\\/]/.test(n) ||
-    pPx.basename(n) !== n ||
-    pWn.basename(n) !== n
+    !isStr(n) || !n || n === '.' || n === '..' || /[\0\\/]/.test(n) || pPx.basename(n) !== n || pWn.basename(n) !== n
       ? fail(`Bad "${n}"`)
       : n,
   chkTgz = (f, l = 'tarball') => (reOk(f, TGZ_RE) ? f : fail(`Bad ${l} "${f}"`)),
@@ -632,8 +615,7 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
     const x = pRel(r, p);
     return !!x && (x === '..' || x.startsWith(`..${SEP}`) || isAbs(x));
   },
-  chkRD = (s, p) =>
-    must(isDir(s), `${s?.sy ? 'Symlink is not permitted' : 'Non-directory'} in "${p}"`),
+  chkRD = (s, p) => must(isDir(s), `${s?.sy ? 'Symlink is not permitted' : 'Non-directory'} in "${p}"`),
   chkChain = (pD) => {
     must(hasTxt(pD), 'Bad parent');
     const res = pres(pD),
@@ -680,11 +662,7 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
           if (!gB && lOpt(c) && (!WIN ? (accS(c, X_OK), 1) : 1)) {
             const rB = rp(c),
               bs = lSt(rB);
-            if (
-              isFile(bs) &&
-              (UID === N || ((bs.u === 0 || bs.u === UID) && (bs.m & 18) === 0)) &&
-              okO(rB)
-            ) {
+            if (isFile(bs) && (UID === N || ((bs.u === 0 || bs.u === UID) && (bs.m & 18) === 0)) && okO(rB)) {
               chkChain(dn(rB));
               gB = rB;
             }
@@ -728,13 +706,7 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
   },
   runBuf = (ex, b, a, d, e, maxBuffer = MAX_B) => {
     const o = ex(b, a, { cwd: d, shell: F, maxBuffer, ...(e ? { env: e } : {}) });
-    return isBuf(o)
-      ? o
-      : o instanceof Uint8Array
-        ? toBuf(o)
-        : isStr(o)
-          ? toBuf(o, 'utf8')
-          : fail(`Bad ${b}`);
+    return isBuf(o) ? o : o instanceof Uint8Array ? toBuf(o) : isStr(o) ? toBuf(o, 'utf8') : fail(`Bad ${b}`);
   },
   gitShowSha256 = (ex, r, a, g) => {
     const c = unG(r, g);
@@ -927,9 +899,7 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
     return !r || !getBind(r)[1]
       ? rdAuto(rt, rel, pfx, m)
       : inStg(r, () =>
-          !isDef(pfx) && hasTxt(rel) && !/[\\/]/.test(rel)
-            ? wSha(rdPin(rel, r, U, m))
-            : rdAuto('.', rel, pfx, m),
+          !isDef(pfx) && hasTxt(rel) && !/[\\/]/.test(rel) ? wSha(rdPin(rel, r, U, m)) : rdAuto('.', rel, pfx, m),
         );
   },
   wrStage = (sd, fn, c, exp) => {
@@ -991,12 +961,7 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
     } catch {
       bad();
     }
-    return u.origin === REG &&
-      /^\/?$/.test(u.pathname) &&
-      !u.search &&
-      !u.hash &&
-      !u.username &&
-      !u.password
+    return u.origin === REG && /^\/?$/.test(u.pathname) && !u.search && !u.hash && !u.username && !u.password
       ? REG
       : bad();
   },
@@ -1040,14 +1005,11 @@ ess'
             fail(`Bad registry in .npmrc at line ${i + 1}`);
         });
     }
-    for (const [k, v] of oEnt(env ?? {}))
-      if (/^npm_config_(?:.*_)?registry$/i.test(k) && hasTxt(v)) normReg(v, k);
+    for (const [k, v] of oEnt(env ?? {})) if (/^npm_config_(?:.*_)?registry$/i.test(k) && hasTxt(v)) normReg(v, k);
   },
   chkSl = (s, l) => {
     const p = hasTxt(s) ? s.split('/') : [];
-    return p.length === 2 &&
-      !lc(p[1]).endsWith('.git') &&
-      p.every((x) => x && x !== '.' && x !== '..' && SL_RE.test(x))
+    return p.length === 2 && !lc(p[1]).endsWith('.git') && p.every((x) => x && x !== '.' && x !== '..' && SL_RE.test(x))
       ? s
       : fail(`Bad slug ${l}`);
   },
@@ -1081,9 +1043,7 @@ ithub.com repository',
   rdPkg = (rt) => {
     const { bytes, sha256: sh } = rdFile(rt, KPJ),
       pkg = pUtf8(bytes, KPJ);
-    return !isObj(pkg) || !hasTxt(pkg.name) || !isSem(pkg.version)
-      ? fail('Bad pkg')
-      : { pkg, sha256: sh };
+    return !isObj(pkg) || !hasTxt(pkg.name) || !isSem(pkg.version) ? fail('Bad pkg') : { pkg, sha256: sh };
   },
   reqSha = (v, n) => {
     const s = lc(trimS(v));
@@ -1152,25 +1112,21 @@ ithub.com repository',
       [KS, hc, 1],
       [KB, pl, 0],
     ])
-      if (isDef(env?.[k]) && (!sk || env[k] !== ''))
-        must(exp === reqSha(env[k], k), `Commit!=${k}`);
+      if (isDef(env?.[k]) && (!sk || env[k] !== '')) must(exp === reqSha(env[k], k), `Commit!=${k}`);
     for (const [rel, sh] of [
       [KPJ, pkgSha],
       [BREL, bSha],
     ])
       must(gitShowSha256(ex, rt, ['show', `${rTag}:${rel}`], gc) === sh, `${rel}!=${tag}`);
     chkAnc(ex, rt, gc, wtB.headOid, hc);
-    const urls = [
-      git(...sp('remote get-url origin')),
-      ...lines(git(...sp('remote get-url --all origin'))),
-    ].filter(Boolean);
+    const urls = [git(...sp('remote get-url origin')), ...lines(git(...sp('remote get-url --all origin')))].filter(
+      Boolean,
+    );
     must(urls.length >= 2 && urls.every((u) => lc(origSl(u)) === lc(repo)), 'Origin remote URL');
     const ls = lines(git(...sp(`ls-remote --exit-code origin ${rTag} ${rTag}^{}`))),
       rem = lc((ls.find((l) => l.endsWith(`${rTag}^{}`)) ?? ls[0] ?? '').split(/\s+/)[0] ?? '');
     must(isSha(rem) && rem === pl, `Origin ${tag}!=${pl}`);
-    return fromEnt(
-      R_KEYS.map((k, i) => [k, [pkg.name, pkg.version, repo, tag, hc, bSha, pkgSha][i]]),
-    );
+    return fromEnt(R_KEYS.map((k, i) => [k, [pkg.name, pkg.version, repo, tag, hc, bSha, pkgSha][i]]));
   },
   verifyReleaseTagAndCommit = (o) => vTag(o[K_RR], o.env, o[K_ET], o[K_EX]),
   stgArgs = (o) => {
@@ -1198,11 +1154,9 @@ ithub.com repository',
       pV = o[K_PV] ?? wP.version;
     if (o.checkOpts) chkOpts(o, { ...o, [K_PN]: wP.name, [K_PV]: wP.version });
     must(hasTxt(pN) && isSem(pV) && chkTgz(fn) && csF === shaNm(fn), 'Bad stage');
-    const [{ bytes: tgz }, { bytes: csB, sha256: cS }, { bytes: bB, sha256: bS }] = [
-        fn,
-        csF,
-        BF,
-      ].map((f) => rdFile(sd, f)),
+    const [{ bytes: tgz }, { bytes: csB, sha256: cS }, { bytes: bB, sha256: bS }] = [fn, csF, BF].map((f) =>
+        rdFile(sd, f),
+      ),
       act = artDig(tgz);
     must(eqDig(act, dg) && utf8(csB) === csLine(dg.sha256, fn), 'Digest');
     must(
@@ -1211,11 +1165,7 @@ ithub.com repository',
     );
     const sb = pUtf8(bB, BF);
     chkBun(sb, pN, pV, pkgSha);
-    must(
-      verBun(sb, { requireProductionAttestation: T }).valid &&
-        sb.packageTarballSha256 === dg.sha256,
-      E_QB,
-    );
+    must(verBun(sb, { requireProductionAttestation: T }).valid && sb.packageTarballSha256 === dg.sha256, E_QB);
     must(sb.headOid === wtB.headOid, 'headOid');
     chkAnc(ex, rt, gc, wtB.headOid, hc ? reqSha(hc, K_HC) : hdSha(ex, rt, gc));
     const tP = tarMan(tgz);
@@ -1386,8 +1336,7 @@ ithub.com repository',
     chkPrv(s0, ep);
     const s = x.inD(
       l,
-      (_f, st) =>
-        lsS('.').length && !allowRecovered ? fail(`Stage dir "${ep}" must be absent or empty`) : st,
+      (_f, st) => (lsS('.').length && !allowRecovered ? fail(`Stage dir "${ep}" must be absent or empty`) : st),
       () => badDir(ep),
     );
     x.mS(lOpt(l), s);
@@ -1401,9 +1350,7 @@ ithub.com repository',
     const had = lsS(pR).some((e) => e === jL || e.startsWith(`${jL}.tmp-`));
     const recovered = had ? recoverStageJournalSync(rF, wt) : N;
     const pSt = pinD(pR),
-      fSt0 = inPar(pR, pSt.dev, pSt.ino, rF, (x) =>
-        assertStageEmptyOrAbsentSync(x, fL, rF, !!recovered),
-      );
+      fSt0 = inPar(pR, pSt.dev, pSt.ino, rF, (x) => assertStageEmptyOrAbsentSync(x, fL, rF, !!recovered));
     return { rF, fL, pR, pSt, fSt0, recovered: !!recovered && !!fSt0 && lsS(rF).length > 0 };
   },
   okRec = (n) => n === KOWN || n === KSTL || n.startsWith(`${KOWN}.tmp-`),
@@ -1694,9 +1641,7 @@ ithub.com repository',
       un = lockStage(rF, wR);
     try {
       const pSt = pinD(pR);
-      return inPar(pR, pSt.dev, pSt.ino, rF, (x) =>
-        recoverStageReplacementJournalSync(pR, chkB(bn(rF)), rF, wR, x),
-      );
+      return inPar(pR, pSt.dev, pSt.ino, rF, (x) => recoverStageReplacementJournalSync(pR, chkB(bn(rF)), rF, wR, x));
     } finally {
       un();
     }
@@ -1797,19 +1742,9 @@ ithub.com repository',
       un();
     }
   },
-  packReleaseStage = async ({
-    [K_RR]: rtIn,
-    [K_PV]: pv,
-    [K_SD]: sIn,
-    env,
-    [K_EX]: ex,
-    hooks: hk,
-  }) => {
+  packReleaseStage = async ({ [K_RR]: rtIn, [K_PV]: pv, [K_SD]: sIn, env, [K_EX]: ex, hooks: hk }) => {
     const rt = rp(rtIn),
-      loc = prepareStageTargetSync(
-        (sIn ?? env?.[K_RSD]) || pj(rp(tmpdir()), `ms-rel-${rHex(8)}`),
-        rt,
-      ),
+      loc = prepareStageTargetSync((sIn ?? env?.[K_RSD]) || pj(rp(tmpdir()), `ms-rel-${rHex(8)}`), rt),
       chkT = () => vTag(rt, env, `v${pv}`, ex),
       pre = chkT();
     if (loc.recovered) {
@@ -1871,11 +1806,7 @@ ithub.com repository',
           tmp,
           loc,
           rt,
-          () =>
-            must(
-              rdFile(rt, KPJ).sha256 === post[K_PJ] && rdFile(rt, BREL, QD).sha256 === post[K_QB],
-              'Drifted',
-            ),
+          () => must(rdFile(rt, KPJ).sha256 === post[K_PJ] && rdFile(rt, BREL, QD).sha256 === post[K_QB], 'Drifted'),
           hk,
         ),
         at = (n) => pj(sd, n);
@@ -1952,13 +1883,9 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
         revTag(rt, env, t0, ex, v.shas[2]);
         const npm = trustedReleaseTool(rt, env, 'npm'),
           pE = releaseToolEnv(env, 'publish', npm.safePath);
-        pE.NO_PROXY = pE.no_proxy = [pE.NO_PROXY, pE.no_proxy, '127.0.0.1', 'localhost']
-          .filter(Boolean)
-          .join(',');
+        pE.NO_PROXY = pE.no_proxy = [pE.NO_PROXY, pE.no_proxy, '127.0.0.1', 'localhost'].filter(Boolean).join(',');
         ['registry', KU, KG].forEach((k, i) => {
-          pE[`npm_config_${k}`] = pE[`NPM_CONFIG_${k.toUpperCase()}`] = [REG, pub.uCfg, pub.gCfg][
-            i
-          ];
+          pE[`npm_config_${k}`] = pE[`NPM_CONFIG_${k.toUpperCase()}`] = [REG, pub.uCfg, pub.gCfg][i];
         });
         await withSrv(tgz, sa[K_FN], async (u) =>
           runC(
@@ -2009,8 +1936,7 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
       src = chkBound(dlDir, rt);
     must(isDir(lOpt(src)), `Bad "${dlDir}"`);
     const { manifest: m, files: fs0 } = readDownloadedStageFiles(src);
-    for (const k of [KC, KB])
-      if (isDef(env?.[k])) must(m[K_HC] === reqSha(env[k], k), `${K_HC}!=${k}`);
+    for (const k of [KC, KB]) if (isDef(env?.[k])) must(m[K_HC] === reqSha(env[k], k), `${K_HC}!=${k}`);
     must(m[K_HC] === hdSha(ex, rt, gitCtx(rt, env)), `${K_HC}!=HEAD`);
     const loc = prepareStageTargetSync(sd, rt);
     if (loc.recovered) {
@@ -2055,10 +1981,7 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
           r = r.object;
           for (let d = 0; d < 4 && r?.type === 'tag'; d++)
             r = api(`${rp0}/git/tags/${reqSha(r.sha, 'tag')}`, r.sha)?.object;
-          must(
-            r?.type === 'commit' && reqSha(r.sha, 'tag') === t0[K_HC],
-            `GitHub tag ${repo}@${tag}`,
-          );
+          must(r?.type === 'commit' && reqSha(r.sha, 'tag') === t0[K_HC], `GitHub tag ${repo}@${tag}`);
         },
         assertB = () => {
           revTag(rt, env, t0, ex, v.shas[2]);
@@ -2104,13 +2027,7 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
             const f = rel2.assets.filter((e) => e.name === n),
               a = f[0];
             if (!a) return 1;
-            if (
-              f.length !== 1 ||
-              !posI(a.id) ||
-              !okUp(a) ||
-              (isDef(a.size) && a.size !== b.byteLength)
-            )
-              badA(n);
+            if (f.length !== 1 || !posI(a.id) || !okUp(a) || (isDef(a.size) && a.size !== b.byteLength)) badA(n);
             const g = runBuf(
               ex,
               ghTool.bin,
@@ -2149,9 +2066,7 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
               ex,
               ghTool.bin,
               [
-                ...sp(
-                  `api --method POST https://uploads.github.com/${relP}/${id}/assets?name=${enc(n)} -H`,
-                ),
+                ...sp(`api --method POST https://uploads.github.com/${relP}/${id}/assets?name=${enc(n)} -H`),
                 `Content-Type: ${OCT}`,
                 '-H',
                 `Content-Length: ${b.byteLength}`,
@@ -2183,15 +2098,9 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
     if (!argv.length) return { step: U };
     if (argv.length === 2 && argv[0] === '--step') {
       const v = argv[1];
-      return hasTxt(v) && !v.startsWith('-') && STEPS.has(v)
-        ? { step: v }
-        : fail(`Invalid --step "${v}"`);
+      return hasTxt(v) && !v.startsWith('-') && STEPS.has(v) ? { step: v } : fail(`Invalid --step "${v}"`);
     }
-    fail(
-      argv.includes('--step')
-        ? 'Invalid --step'
-        : `Unknown CLI arguments: ${argv.map(str).join(' ')}`,
-    );
+    fail(argv.includes('--step') ? 'Invalid --step' : `Unknown CLI arguments: ${argv.map(str).join(' ')}`);
   },
   runReleaseWorkflow = async (o = {}) => {
     const step = isDef(o.argv) ? parseArgs(o.argv).step : o.step,

@@ -31,8 +31,7 @@ const isNpm = (b: S, a: S[] = []) =>
   (/^npm(?:-cli\.js|\.exe|\.cmd)?$/i.test(bn(b)) ||
     (/node(?:\.exe)?$/i.test(bn(b)) && /npm-cli\.js$/i.test(a[0] ?? '')));
 const isGh = (b: S) => isAbs(b) && /^gh(?:\.exe)?$/i.test(bn(b));
-const npmArgs = (b: S, a: S[]) =>
-  /node(?:\.exe)?$/i.test(bn(b)) && /npm-cli\.js$/i.test(a[0] ?? '') ? a.slice(1) : a;
+const npmArgs = (b: S, a: S[]) => (/node(?:\.exe)?$/i.test(bn(b)) && /npm-cli\.js$/i.test(a[0] ?? '') ? a.slice(1) : a);
 const downloadFixture = (r: Repo) => {
   const d = r.mStg();
   w4(
@@ -118,8 +117,7 @@ describe('release-helper security regressions', () => {
       GITHUB_REPOSITORY_OWNER_ID: '456',
       GITHUB_RUN_ID: '42',
       GITHUB_RUN_ATTEMPT: '2',
-      GITHUB_WORKFLOW_REF:
-        'voyager163/missionspec/.github/workflows/release.yml@refs/heads/develop',
+      GITHUB_WORKFLOW_REF: 'voyager163/missionspec/.github/workflows/release.yml@refs/heads/develop',
       GITHUB_SERVER_URL: 'https://github.com',
       GITHUB_EVENT_NAME: 'workflow_dispatch',
       RUNNER_ENVIRONMENT: 'github-hosted',
@@ -183,8 +181,7 @@ describe('release-helper security regressions', () => {
         sd: r.mStg(),
         env: {
           ...supplied,
-          GITHUB_WORKFLOW_REF:
-            'voyager163/missionspec/.github/workflows/release.yml@refs/heads/not-develop',
+          GITHUB_WORKFLOW_REF: 'voyager163/missionspec/.github/workflows/release.yml@refs/heads/not-develop',
         },
       }),
       /npm provenance GITHUB_WORKFLOW_REF/,
@@ -208,10 +205,7 @@ describe('release-helper security regressions', () => {
               try {
                 rename(source, old);
               } catch (err) {
-                if (
-                  !['EBUSY', 'EPERM', 'EACCES'].includes((err as NodeJS.ErrnoException).code ?? '')
-                )
-                  throw err;
+                if (!['EBUSY', 'EPERM', 'EACCES'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err;
                 kernelBlocked = true;
                 return saved;
               }
@@ -299,8 +293,7 @@ describe('release-helper security regressions', () => {
             return (real as any)(fd, ...args);
           },
         },
-        (h) =>
-          th(() => h.prepareDownloadedStageDirSync(d, aTmp(), r.root), new RegExp(`Size>${cap}`)),
+        (h) => th(() => h.prepareDownloadedStageDirSync(d, aTmp(), r.root), new RegExp(`Size>${cap}`)),
       );
       expect([...new Set(reads)]).toEqual(name === MF ? [] : [MF]);
     }
@@ -389,14 +382,8 @@ describe('release-helper security regressions', () => {
     );
     const mismatch = downloadFixture(repo);
     const manifest = rJson(pj(mismatch, MF));
-    rewrRo(
-      pj(mismatch, MF),
-      jstr({ ...manifest, digests: { ...manifest.digests, sha256: 'f'.repeat(64) } }),
-    );
-    th(
-      () => prepDl(mismatch, stage, repo.root, repo.tagEnv, {}, repo.mEx()),
-      /Recovered release stage mismatch/,
-    );
+    rewrRo(pj(mismatch, MF), jstr({ ...manifest, digests: { ...manifest.digests, sha256: 'f'.repeat(64) } }));
+    th(() => prepDl(mismatch, stage, repo.root, repo.tagEnv, {}, repo.mEx()), /Recovered release stage mismatch/);
     expect(exists(`${stage}${JSFX}`)).toBe(false);
     const orphan = pj(parent, 'orphan');
     mk7(orphan);
@@ -449,10 +436,7 @@ describe('release-helper security regressions', () => {
     const sd = aTmp();
     mk7(sd);
     const journal = `${sd}${JSFX}`;
-    await rj(
-      r.pack({ sd, hooks: { onAfterJournalTmpWrite: () => w6(journal, 'concurrent') } }),
-      /EEXIST/,
-    );
+    await rj(r.pack({ sd, hooks: { onAfterJournalTmpWrite: () => w6(journal, 'concurrent') } }), /EEXIST/);
     expect(rText(journal)).toBe('concurrent');
     expect(lsDir(dn(sd)).some((n) => n.startsWith(`${bn(journal)}.tmp-`))).toBe(F);
     expect(names.some((n) => n.endsWith('.lock'))).toBe(T);
@@ -610,9 +594,7 @@ const rh = await import(RH),
   V_EX = 'verified-existing',
   S_PB = 'staged-publish',
   ghRes = (action: S) => ({ action, tag: TAG }),
-  [H_BBK, H_ABK, H_ACM]: any = sp(
-    'onBeforeStageBackupRename onAfterStageBackupRename onAfterStageCommitRename',
-  ),
+  [H_BBK, H_ABK, H_ACM]: any = sp('onBeforeStageBackupRename onAfterStageBackupRename onAfterStageCommitRename'),
   DIR_RE = /Stage directory identity changed/i,
   PAR_RE = /Stage parent directory identity changed/i,
   UB_RE = /Refusing to clean unbound directory/i,
@@ -636,11 +618,7 @@ const rh = await import(RH),
     async () =>
       new Response(b, { status }),
   chkWinLk = (p: S) => !PX && th(() => rename(p, `${p}-mv`), /EPERM|EACCES/i),
-  tamper = (d: S, ns: readonly S[]) => (
-    rmDir(d, RM_RF),
-    mk7(d),
-    ns.forEach((n) => wFile(pj(d, n), 'TAMPERED'))
-  ),
+  tamper = (d: S, ns: readonly S[]) => (rmDir(d, RM_RF), mk7(d), ns.forEach((n) => wFile(pj(d, n), 'TAMPERED'))),
   mkTgz = (es: TarSpec[]) => {
     const bs: Buffer[] = [],
       oct = (n: number, w: number) => n.toString(8).padStart(w, '0');
@@ -648,11 +626,7 @@ const rh = await import(RH),
       const d = bufOf(c),
         h = bAlloc(512);
       h.write(n, 0, 100);
-      h.write(
-        `0000644\0${'0000000\0'.repeat(2)}${oct(d.length, 11)}\0${'0'.repeat(11)}\0        ${t}`,
-        100,
-        57,
-      );
+      h.write(`0000644\0${'0000000\0'.repeat(2)}${oct(d.length, 11)}\0${'0'.repeat(11)}\0        ${t}`, 100, 57);
       h.write('ustar\x0000', 257, 8);
       h.write(
         `${oct(
@@ -693,8 +667,7 @@ const rh = await import(RH),
   f404 = mFetch('', 404),
   SYS_GIT = resGit().gitBin,
   gitEnv = (): NodeJS.ProcessEnv => rh.createSanitizedReleaseGitEnv(),
-  gitIn = (d: S, ...a: S[]) =>
-    exSync(SYS_GIT, a, { cwd: d, env: gitEnv(), encoding: 'utf8', ...PIPE }).trim(),
+  gitIn = (d: S, ...a: S[]) => exSync(SYS_GIT, a, { cwd: d, env: gitEnv(), encoding: 'utf8', ...PIPE }).trim(),
   gitHead = (d: S) => gitIn(d, 'rev-parse', 'HEAD'),
   gitRem = (d: S, ...a: S[]) => gitIn(d, 'remote', ...a),
   co = (d: S, ...a: S[]) => gitIn(d, 'checkout', ...a),
@@ -749,10 +722,8 @@ const rh = await import(RH),
       ...ov,
     };
   },
-  mkReq = (b = UNSIG) =>
-    pv.createUnsignedQualificationSigningRequest(b, { harnessScriptSha256: H_SHA }),
-  sigReq = (r: any) =>
-    sign(null, bufOf(pv.canonicalizeJcs(qa(r))), keys.privateKey).toString('base64'),
+  mkReq = (b = UNSIG) => pv.createUnsignedQualificationSigningRequest(b, { harnessScriptSha256: H_SHA }),
+  sigReq = (r: any) => sign(null, bufOf(pv.canonicalizeJcs(qa(r))), keys.privateKey).toString('base64'),
   UNSIG = mkUnsig(),
   REQ = mkReq(),
   SIG = sigReq(REQ),
@@ -812,8 +783,7 @@ afterEach(() => {
   cRoots(tRoots);
 });
 afterAll(() => cRoots(sRoots));
-const GIT_CFG =
-    '\n[core]\nhooksPath=.git/h\n[commit]\ngpgsign=false\n[user]\nemail=t@e.co\nname=T\n',
+const GIT_CFG = '\n[core]\nhooksPath=.git/h\n[commit]\ngpgsign=false\n[user]\nemail=t@e.co\nname=T\n',
   SNS = [TGZ, CS, BF] as const,
   mkRepo = (o?: Opts) => {
     const root = aRoot(o?.shared ? sRoots : tRoots, 'mr-'),
@@ -842,12 +812,7 @@ const GIT_CFG =
       bp,
       `${jstr(mkSigned({ [K_PT]: digests.sha256, headOid: baseC, [K_PJ]: pkgSha, ...(o?.preB?.({ root, baseCommit: baseC, pkgSha }) ?? {}), ...o?.bPat }))}\n`,
     );
-    for (const a of [
-      sp('add .'),
-      ['commit', '-m', TAG],
-      ['tag', TAG],
-      sp(`remote add origin ${ORIGIN}`),
-    ])
+    for (const a of [sp('add .'), ['commit', '-m', TAG], ['tag', TAG], sp(`remote add origin ${ORIGIN}`)])
       gitIn(root, ...a);
     const head = gitHead(root),
       tagEnv = { [KRT]: 'tag', [KRN]: TAG, [KS]: head },
@@ -893,12 +858,7 @@ const GIT_CFG =
                 be(meth, 'POST');
                 be(argAfter(args, '--input'), '-');
                 ok(inB);
-                hasArgs(args, [
-                  '-H',
-                  `Content-Type: ${OCT}`,
-                  '-H',
-                  `Content-Length: ${inB!.length}`,
-                ]);
+                hasArgs(args, ['-H', `Content-Type: ${OCT}`, '-H', `Content-Length: ${inB!.length}`]);
                 const u = new URL(upUrl),
                   name = u.searchParams.get('name')!,
                   id = 201 + (st.ghUp?.length ?? 0);
@@ -931,9 +891,7 @@ const GIT_CFG =
                           ? !st.ghOk
                             ? e404()
                             : (meth === 'PATCH' &&
-                                (hasArgs(args, ['-F', 'draft=false']),
-                                (st.ghDr = F),
-                                (st.ghPt = -~st.ghPt)),
+                                (hasArgs(args, ['-F', 'draft=false']), (st.ghDr = F), (st.ghPt = -~st.ghPt)),
                               relObj())
                           : die(ep),
               );
@@ -981,14 +939,11 @@ const GIT_CFG =
       mStg,
       mEx,
       pack: (x?: Opts) => rh.packAndStageReleaseArtifacts({ ...PV, ...bEx(x) }),
-      sNpm: (x?: Opts) =>
-        rh.stagePublishNpmPackage({ packageName: PKG, ...PV, fetchImpl: f404, ...sOpts(x) }),
+      sNpm: (x?: Opts) => rh.stagePublishNpmPackage({ packageName: PKG, ...PV, fetchImpl: f404, ...sOpts(x) }),
       pGh: (x?: Opts) => rh.publishGitHubRelease({ expectedTag: TAG, ...sOpts(x) }),
       vt: (x?: Opts) => rh.verifyReleaseTagAndCommit(bEx(x)),
-      snap: <X>(x: Opts, cb: (s: any) => X) =>
-        rh.withImmutablePublicationSnapshot({ ...sOpts(x), ...PV }, cb),
-      wf: (step: S, env: Opts = tagEnv, x?: Opts) =>
-        runWf({ worktreeRoot: root, env, step, ...wEx(x) }),
+      snap: <X>(x: Opts, cb: (s: any) => X) => rh.withImmutablePublicationSnapshot({ ...sOpts(x), ...PV }, cb),
+      wf: (step: S, env: Opts = tagEnv, x?: Opts) => runWf({ worktreeRoot: root, env, step, ...wEx(x) }),
     };
   };
 type Repo = ReturnType<typeof mkRepo>;
@@ -1050,14 +1005,12 @@ describe('release-helper', { timeout: 120000 }, () => {
       PUB_KEY,
       '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA3LWTmF6ZEPCe9rismFxn0LnUuaKT3beiz60jTzSrlwg=\n-----END PUBLIC KEY-----\n',
     );
-    for (const k of ['', PUB_KEY, PUB_KEY.trim()])
-      th(() => mkTestVer(k), /production operator trust anchor/);
+    for (const k of ['', PUB_KEY, PUB_KEY.trim()]) th(() => mkTestVer(k), /production operator trust anchor/);
     delete st0.isSyntheticSelfTest;
     be(sy.isSyntheticSelfTest, T);
     be(verProd(sy, { allowSynthetic: T }).valid, T);
     for (const b of [sy, st0])
-      for (const o of [U, { allowSynthetic: F }, { requireProductionAttestation: T }])
-        be(verProd(b, o).valid, F);
+      for (const o of [U, { allowSynthetic: F }, { requireProductionAttestation: T }]) be(verProd(b, o).valid, F);
     noKeys(pv, sp('computeQualificationAttestation signQualificationBundle'));
     eq(pv.verifyQualificationPayload(clone(UNSIG)), {
       valid: T,
@@ -1074,9 +1027,7 @@ describe('release-helper', { timeout: 120000 }, () => {
       [() => pv.loadAndVerifyQualificationBundle(root, U, { [KPK]: TPUB }), /trusted operator key/],
     ] as const)
       th(fn, re);
-    [() => readWt(root, PJ, QD), () => loadBun(root, PJ), () => loadBun(root, `../${PJ}`)].forEach(
-      (f) => th(f),
-    );
+    [() => readWt(root, PJ, QD), () => loadBun(root, PJ), () => loadBun(root, `../${PJ}`)].forEach((f) => th(f));
     be(verProd(SIGNED, { ...H_OPT, [KPK]: TPUB, trustedPublicKeyPem: TPUB }).valid, F);
     eq(verTest(SIGNED, H_OPT), { valid: T, errors: [] });
     const { verification: vr, bundle: bn0 } = loadBun(root),
@@ -1266,10 +1217,7 @@ describe('release-helper', { timeout: 120000 }, () => {
     try {
       const s = rh.createSanitizedReleaseGitEnv({ ...PENV, [GI]: '/i', [GO]: '/o' }, r.root);
       noKeys(s, GK);
-      eq(
-        [s.GIT_CONFIG_NOSYSTEM, r.vt({ env: { ...r.tagEnv, [GD]: og, [GW]: TMP } }).headCommit],
-        ['1', r.head],
-      );
+      eq([s.GIT_CONFIG_NOSYSTEM, r.vt({ env: { ...r.tagEnv, [GD]: og, [GW]: TMP } }).headCommit], ['1', r.head]);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -1284,9 +1232,7 @@ describe('release-helper', { timeout: 120000 }, () => {
       () =>
         r.vt({
           ex: asEx((b, a, o) =>
-            isGitBin(b) && a[0] === 'rev-parse' && a[1] === '--git-common-dir'
-              ? `${og}\n`
-              : r.mEx()(b, a, o),
+            isGitBin(b) && a[0] === 'rev-parse' && a[1] === '--git-common-dir' ? `${og}\n` : r.mEx()(b, a, o),
           ),
         }),
       gRe,
@@ -1304,18 +1250,13 @@ describe('release-helper', { timeout: 120000 }, () => {
       decN.forEach((n) =>
         wFile(
           pj(d, n),
-          n.endsWith('.cmd')
-            ? `@echo x>"${pwn}"\r\n@exit /b 99\r\n`
-            : `#!/bin/sh\necho x>"${pwn}"\nexit 99\n`,
+          n.endsWith('.cmd') ? `@echo x>"${pwn}"\r\n@exit /b 99\r\n` : `#!/bin/sh\necho x>"${pwn}"\nexit 99\n`,
           { mode: 0o755 },
         ),
       ),
     );
     try {
-      th(
-        () => resGit(r.root, { PATH: badP.join(DELIM) }),
-        /Unable to locate trusted system Git executable/,
-      );
+      th(() => resGit(r.root, { PATH: badP.join(DELIM) }), /Unable to locate trusted system Git executable/);
       const dEnv = { ...r.tagEnv, ...GT, PATH: [...badP, PENV.PATH ?? ''].join(DELIM) },
         { gitBin, safePath } = resGit(r.root, dEnv),
         ps = safePath.split(DELIM),
@@ -1434,9 +1375,7 @@ describe('release-helper', { timeout: 120000 }, () => {
       pG = (s: Opts, x?: Opts) => pEx(r.mEx(s), x),
       ghCnt = (s: Opts) => [s.ghCr, s.ghDr, s.ghPt | 0, s.ghUp?.length],
       badGh: Opts = { ghOk: F, remSha: 'f'.repeat(40) },
-      ks = sp(
-        'GH_REPO GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GITHUB_API_URL GITHUB_SERVER_URL',
-      ),
+      ks = sp('GH_REPO GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GITHUB_API_URL GITHUB_SERVER_URL'),
       ghSd = r.mStg(),
       expB = rFile(pj(ghSd, BF)),
       ghSt: Opts = { ghOk: F, tagObj: '12'.repeat(20) },
@@ -1450,13 +1389,7 @@ describe('release-helper', { timeout: 120000 }, () => {
       },
       part: Opts = { ghOk: T, ghAs: [{ id: 11, name: TGZ, bytes: r.tgz }] };
     be(pSlug({ repository: { type: 'git', url: PKG_URL } }), SLUG);
-    be(
-      pSlug(
-        { repository: 'git@github.com:voyager163/missionspec.git' },
-        { [KR]: 'Voyager163/MissionSpec' },
-      ),
-      SLUG,
-    );
+    be(pSlug({ repository: 'git@github.com:voyager163/missionspec.git' }, { [KR]: 'Voyager163/MissionSpec' }), SLUG);
     for (const [p, e, re] of [
       [{}, U, rpRe],
       [{ repository: { url: 'https://gitlab.com/a/b.git' } }, U, rpRe],
@@ -1503,8 +1436,7 @@ describe('release-helper', { timeout: 120000 }, () => {
     th(() => pG(drf), tRe);
     eq([drf.ghDr, drf.ghPt | 0], [T, 0]);
     th(
-      () =>
-        pG({ ghOk: F, ghLs: [41, 42].map((id) => ({ id, tag_name: TAG, draft: T, assets: [] })) }),
+      () => pG({ ghOk: F, ghLs: [41, 42].map((id) => ({ id, tag_name: TAG, draft: T, assets: [] })) }),
       /Conflicting releases/,
     );
     eq([pG(part), part.ghUp?.length, part.ghPt | 0], [ghRes('updated'), 2, 0]);
@@ -1526,11 +1458,10 @@ describe('release-helper', { timeout: 120000 }, () => {
       proc: (bs: Buffer, o: Opts) => {
         realN++;
         wFile(bigF, extra ? bCat([bs, bAlloc(extra, 7)]) : bs);
-        return exSync(
-          NODE,
-          ['-e', 'process.stdout.write(require("fs").readFileSync(process.argv[1]))', bigF],
-          { cwd: o?.cwd, maxBuffer: o?.maxBuffer },
-        );
+        return exSync(NODE, ['-e', 'process.stdout.write(require("fs").readFileSync(process.argv[1]))', bigF], {
+          cwd: o?.cwd,
+          maxBuffer: o?.maxBuffer,
+        });
       },
     });
     eq([bigR.pGh({ env: bEnv, ex: bigEx }), realN], [ghRes('created'), 3]);
@@ -1713,15 +1644,10 @@ describe('release-helper', { timeout: 120000 }, () => {
     match(wf, /^\s*workflow_dispatch\s*:/m);
     expect(wf).not.toContain('--is-ancestor');
     be(
-      wf.match(
-        /if:\s*github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/develop'/g,
-      )?.length,
+      wf.match(/if:\s*github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/develop'/g)?.length,
       4,
     );
-    await rj(
-      runWf({ env: { [KWT]: '   ' }, step: 'pack', execFileImpl: ex }),
-      /Invalid RELEASE_WORKTREE_ROOT/,
-    );
+    await rj(runWf({ env: { [KWT]: '   ' }, step: 'pack', execFileImpl: ex }), /Invalid RELEASE_WORKTREE_ROOT/);
     runJs(r.head);
     be(rText(out), `release_tag=${TAG}\ncandidate_sha=${r.head}\ntrusted_workflow_sha=${r.head}\n`);
     eq((await r.wf('pack', eEnv, { ex })).packed?.digests, r.digests);
@@ -1739,13 +1665,7 @@ describe('release-helper', { timeout: 120000 }, () => {
     co(r.root, '--orphan', 'u');
     const orph = cFile(r.root, 'U', 'x', 'o');
     co(r.root, '-f', '--detach', r.head);
-    for (const [k, v] of [
-      [KC, ''],
-      [KB, 'bad'],
-      [KS, 'bad'],
-      ...[KC, KS, KB].map((x) => [x, tip]),
-      [KB, orph],
-    ]) {
+    for (const [k, v] of [[KC, ''], [KB, 'bad'], [KS, 'bad'], ...[KC, KS, KB].map((x) => [x, tip]), [KB, orph]]) {
       const env = { ...eEnv, [k!]: v },
         re = new RegExp(`${!v || v === 'bad' ? 'Invalid ' : ''}${k}`);
       th(() => r.vt({ env, ex }), re);
@@ -1812,10 +1732,7 @@ describe('release-helper', { timeout: 120000 }, () => {
       badTar = (es: TarSpec[], re?: RegExp) => th(() => tarMan(mkTgz(es)), re),
       raw = gunzipSync(BT).subarray(0, -1024),
       nz = bAlloc(512);
-    eq(
-      tarMan(mkTgz([pte('', '', '5'), px(pax('path', TP) + pax('mtime', '1')), pte('s.json', BJ)])),
-      BP,
-    );
+    eq(tarMan(mkTgz([pte('', '', '5'), px(pax('path', TP) + pax('mtime', '1')), pte('s.json', BJ)])), BP);
     th(() => tarMan(bufOf('bad')), /gzip/i);
     nz[7] = 1;
     th(() => tarMan(gzipSync(raw)), /Invalid tar trailer/i);
@@ -1887,10 +1804,7 @@ describe('release-helper', { timeout: 120000 }, () => {
     const rec = await r.pack({
       sd: sd0,
       ex: asEx(
-        (b, a, o) => (
-          (isNpm(b, a) || isGitBin(b)) && exists(l0) && rJson(l0).pid === PID && (locked = T),
-          bx(b, a, o)
-        ),
+        (b, a, o) => ((isNpm(b, a) || isGitBin(b)) && exists(l0) && rJson(l0).pid === PID && (locked = T), bx(b, a, o)),
       ),
     });
     be(locked, F);
@@ -1932,8 +1846,7 @@ describe('release-helper', { timeout: 120000 }, () => {
         th(
           () =>
             lk(d, {
-              onStaleLockObserved: () =>
-                mv ? (w6(`${lp}.l`, LKL), rename(`${lp}.l`, lp)) : (unlink(lp), w6(lp, LKL)),
+              onStaleLockObserved: () => (mv ? (w6(`${lp}.l`, LKL), rename(`${lp}.l`, lp)) : (unlink(lp), w6(lp, LKL))),
             }),
           CNT_RE,
         );
@@ -2068,10 +1981,7 @@ describe('release-helper', { timeout: 120000 }, () => {
         );
         const jp = at(info[K_JL]),
           j = rJson(jp);
-        eq(
-          [j.parentDev, j.parentIno, j.oldDirDev, j.oldDirIno],
-          [devOf(box), inoOf(box), oldDev, oldIno],
-        );
+        eq([j.parentDev, j.parentIno, j.oldDirDev, j.oldDirIno], [devOf(box), inoOf(box), oldDev, oldIno]);
         return { d, oldIno, jp, j, bk: at(info[K_BL]), nx: at(info[K_NL]) };
       },
       cBk2 = await crash('nbk2'),
@@ -2116,20 +2026,14 @@ describe('release-helper', { timeout: 120000 }, () => {
       be(rText(pj(t, 'u')), w);
     }
     rewrRo(pj(badM.nx, MF), `${rText(pj(badM.nx, MF))}\n`);
-    w6(
-      badP.jp,
-      `${jstr({ ...badP.j, parentDev: '-2147483648', parentIno: '18446744073709551615' })}\n`,
-    );
+    w6(badP.jp, `${jstr({ ...badP.j, parentDev: '-2147483648', parentIno: '18446744073709551615' })}\n`);
     [badM, badP].forEach(kept);
     for (const [i, fn] of SNS.entries()) {
       const c = await crash(`ba${i}`);
       rewrRo(pj(c.nx, fn), `corrupt-${fn}\n`);
       kept(c);
     }
-    w6(
-      leg,
-      `${jstr({ version: 1, finalLeaf: 'leg', backupLeaf: `${MP}prev-1`, nextLeaf: `${MP}build-1` })}\n`,
-    );
+    w6(leg, `${jstr({ version: 1, finalLeaf: 'leg', backupLeaf: `${MP}prev-1`, nextLeaf: `${MP}build-1` })}\n`);
     th(() => rc(at('leg')), /Bad journal/);
     isHere(leg);
   });

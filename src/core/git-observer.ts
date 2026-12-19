@@ -625,7 +625,10 @@ export function parseSystemAutoCrlfFromConfigText(rawConfigText: string): string
     const rawVal = eqIdx === -1 ? 'true' : unquoteGitConfigValue(line.slice(eqIdx + 1)).trim();
     const fullKey = currentSection ? `${currentSection}.${rawKey.toLowerCase()}` : rawKey.toLowerCase();
     if (fullKey === 'core.autocrlf') {
-      resolved = /^(true|false|input)$/i.test(rawVal) ? rawVal.toLowerCase() : null;
+      const value = rawVal.toLowerCase();
+      resolved = /^(true|yes|on|1)$/.test(value)
+        ? 'true'
+        : /^(false|no|off|0)$/.test(value) ? 'false' : value === 'input' ? 'input' : null;
     }
   }
   return resolved;
@@ -1778,7 +1781,8 @@ export function parseGitStatusV1(stdout: string): Array<{ xy: string; path: stri
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!;
     if (token.length < 4) continue;
-    const xy = token.slice(0, 2), relPath = token.slice(3);
+    const xy = token.slice(0, 2), rawPath = token.slice(3);
+    const relPath = xy === '??' && rawPath.endsWith('/') ? rawPath.slice(0, -1) : rawPath;
     if (!relPath) continue;
     if (xy.includes('R') || xy.includes('C')) {
       const original = tokens[++i];
@@ -1786,6 +1790,10 @@ export function parseGitStatusV1(stdout: string): Array<{ xy: string; path: stri
     } else records.push({ xy, path: relPath });
   }
   return records;
+}
+
+export function isGitExecutableMode(mode: number): boolean {
+  return (mode & 0o100) !== 0;
 }
 
 function parseGitBatchObjects(output: Buffer): Map<string, Buffer> {
@@ -1827,7 +1835,7 @@ function isCleanKnownLfsWorkingPath(worktreeRoot: string, relPath: string, recor
     throw err;
   }
   if (stat.isSymbolicLink() || !stat.isFile() || stat.size !== Number(expectedSize)) return false;
-  if (fileMode && ((stat.mode & 0o100) !== 0) !== (meta[0] === '100755')) return false;
+  if (fileMode && isGitExecutableMode(stat.mode) !== (meta[0] === '100755')) return false;
   const read = readPinnedRegularFileInRootSync(worktreeRoot, relPath, { required: true, label: `lfs:${relPath}`, hashOnly: true });
   return read?.sha256 === hash && read.stat.dev === stat.dev && read.stat.ino === stat.ino && read.stat.size === Number(expectedSize);
 }

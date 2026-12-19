@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import {
   detectSubmoduleGitlinkDriftPaths,
   findCleanLfsWorkingPaths,
+  isGitExecutableMode,
   readPinnedRegularFileInRootSync,
   resolveGitWorktreeDirs,
   resolveHeadSha,
@@ -103,12 +104,14 @@ function inspectWorkingPath(worktreeRoot: string, relPosixPath: string): Working
     const read = readPinnedRegularFileInRootSync(worktreeRoot, relPosixPath, {
       required: true,
       label: `snapshot:${relPosixPath}`,
+      hashOnly: true,
     })!;
     if (read.stat.dev !== stat.dev || read.stat.ino !== stat.ino) {
       throw new Error('Snapshot leaf identity changed during inspection.');
     }
-    const mode = (read.stat.mode & 0o111) !== 0 ? '100755' : '100644';
-    return { kind: 'regular', mode, sha256: sha256Hex(read.bytes) };
+    if (!read.sha256) throw new Error('Snapshot file hash unavailable.');
+    const mode = isGitExecutableMode(read.stat.mode) ? '100755' : '100644';
+    return { kind: 'regular', mode, sha256: read.sha256 };
   }
 
   return { kind: 'absent' };
@@ -173,6 +176,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
   const intentToAddPaths = new Set<string>();
   const unmergedPaths = new Set<string>();
   const untrackedCandidatePaths = new Set<string>();
+  const embeddedGitPaths = new Set<string>();
   const statusTouchedPaths = new Set<string>();
   const workingModifiedPaths = new Set<string>();
 
@@ -184,9 +188,11 @@ async function captureGitTwoLayerSnapshotWithinScope(
     if (!token) continue;
 
     if (token.startsWith('? ')) {
-      const p = token.slice(2);
+      const raw = token.slice(2);
+      const p = raw.endsWith('/') ? raw.slice(0, -1) : raw;
       if (p && !isExcludedMissionSpecPath(p)) {
         untrackedCandidatePaths.add(p);
+        if (raw.endsWith('/')) embeddedGitPaths.add(p);
       }
       continue;
     }
@@ -290,7 +296,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
       };
     }
 
-    if (entries?.some((e) => e.mode === '160000')) {
+    if (entries?.some((e) => e.mode === '160000') || embeddedGitPaths.has(p)) {
       const subDir = resolveSafeWorktreePath(worktreeRoot, p);
       let subPathStat: fs.Stats | null = null;
       try {

@@ -1515,5 +1515,10 @@ describe('Transaction Recovery, Multi-Step Git-Edit Consent, and Desktop Adapter
     const resFail = verifyQualificationBundle(tampered, { allowSynthetic: true });
     expect(resFail.valid).toBe(false);
     expect(resFail.errors.length).toBeGreaterThanOrEqual(2);
+    for (const value of [[validBundle.reapprovalAndArchiveRecovery.reapprovedRevision], { value: validBundle.reapprovalAndArchiveRecovery.reapprovedRevision }, validBundle.reapprovalAndArchiveRecovery.reapprovedRevision]) {
+      const bad = structuredClone(validBundle);
+      bad.reapprovalAndArchiveRecovery.initialRevision = value;
+      expect(verifyQualificationBundle(bad, { allowSynthetic: true }).errors).toContain('Invalid reapprovalAndArchiveRecovery.');
+    }
   });
 });

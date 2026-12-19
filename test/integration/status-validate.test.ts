@@ -1058,6 +1058,24 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(compareGitTwoLayerSnapshot(second, await captureGitTwoLayerSnapshot(parent)).workingDriftPaths).toContain('vendor/sub');
   });
 
+  it('snapshots untracked embedded Git repositories without trailing directory markers', async () => {
+    const repo = makeInitializedRepo();
+    const nested = resolveSafeWorktreePath(repo, 'nested');
+    fs.mkdirSync(nested);
+    execFileSync('git', ['init', '-b', 'main'], { cwd: nested });
+    execFileSync('git', ['config', 'user.name', 'Nested'], { cwd: nested });
+    execFileSync('git', ['config', 'user.email', 'nested@example.com'], { cwd: nested });
+    fs.writeFileSync(resolveSafeWorktreePath(nested, 'file.txt'), 'one\n');
+    execFileSync('git', ['add', '.'], { cwd: nested });
+    execFileSync('git', ['commit', '-m', 'nested'], { cwd: nested });
+    expect(await getDirtyApplicationPaths(repo)).toEqual(['nested']);
+    const first = await captureGitTwoLayerSnapshot(repo);
+    expect(first.workingLayer.nested).toMatchObject({ kind: 'regular', mode: '160000' });
+    fs.writeFileSync(resolveSafeWorktreePath(nested, 'file.txt'), 'two\n');
+    const second = await captureGitTwoLayerSnapshot(repo);
+    expect(compareGitTwoLayerSnapshot(first, second).workingDriftPaths).toEqual(['nested']);
+  });
+
   it('applies global includes in position order for user.name and core.autocrlf', () => {
     const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-global-order-')));
     tempDirs.push(home);
@@ -1076,6 +1094,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(values()).toEqual(['Nested', 'false']);
     fs.writeFileSync(config, '[include]\npath = shared.cfg\n[user]\nname =\n[core]\nautocrlf = invalid\n');
     expect(values()).toEqual([null, null]);
+    for (const value of ['yes', 'on', '1', 'TRUE']) expect(parseSystemAutoCrlfFromConfigText(`[core]\nautocrlf = ${value}\n`)).toBe('true');
+    for (const value of ['no', 'off', '0', 'FALSE']) expect(parseSystemAutoCrlfFromConfigText(`[core]\nautocrlf = ${value}\n`)).toBe('false');
   });
 
   it('preserves global core.autocrlf without loading global Git configuration into child processes', async () => {
@@ -1083,7 +1103,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const file = resolveSafeWorktreePath(repo, 'line-endings.txt');
     const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-global-crlf-')));
     tempDirs.push(home);
-    fs.writeFileSync(path.join(home, 'crlf.cfg'), '[core]\n\tautocrlf = true\n', 'utf8');
+    fs.writeFileSync(path.join(home, 'crlf.cfg'), '[core]\n\tautocrlf = on\n', 'utf8');
     fs.writeFileSync(path.join(home, '.gitconfig'), '[include]\n\tpath = ./crlf.cfg\n', 'utf8');
     expect(readGlobalGitAutoCrlfPureFsSync({ HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home })).toBe('true');
     const old = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
@@ -1148,7 +1168,17 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.writeFileSync(resolveSafeWorktreePath(repo, 'asset.bin'), asset);
     fs.writeFileSync(resolveSafeWorktreePath(repo, 'second.bin'), second);
     expect(await getDirtyApplicationPaths(repo)).toEqual([]);
-    expect((await captureGitTwoLayerSnapshot(repo)).dirtyPaths).toEqual([]);
+    const inode = fs.statSync(resolveSafeWorktreePath(repo, 'asset.bin')).ino;
+    const readFile = fsDefault.readFileSync;
+    const spy = vi.spyOn(fsDefault, 'readFileSync').mockImplementation((...args) => {
+      if (typeof args[0] === 'number' && fs.fstatSync(args[0]).ino === inode) throw new Error('Snapshot buffered the LFS asset');
+      return Reflect.apply(readFile, fsDefault, args);
+    });
+    syncBuiltinESMExports();
+    let baseline: Awaited<ReturnType<typeof captureGitTwoLayerSnapshot>>;
+    try { baseline = await captureGitTwoLayerSnapshot(repo); } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    expect(baseline.dirtyPaths).toEqual([]);
+    expect(baseline.workingLayer['asset.bin']).toEqual({ kind: 'regular', mode: '100644', sha256: hash });
     expect(fs.existsSync(marker)).toBe(false);
     if (process.platform !== 'win32') {
       fs.chmodSync(resolveSafeWorktreePath(repo, 'asset.bin'), 0o755);
@@ -1157,6 +1187,9 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       fs.chmodSync(resolveSafeWorktreePath(repo, 'asset.bin'), 0o644);
       fs.chmodSync(resolveSafeWorktreePath(repo, 'asset.bin'), 0o654);
       expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+      const groupBits = await captureGitTwoLayerSnapshot(repo);
+      expect(groupBits.workingLayer['asset.bin']).toEqual(baseline.workingLayer['asset.bin']);
+      expect(compareGitTwoLayerSnapshot(baseline, groupBits).workingDriftPaths).toEqual([]);
       fs.chmodSync(resolveSafeWorktreePath(repo, 'asset.bin'), 0o644);
     }
     fs.writeFileSync(resolveSafeWorktreePath(repo, 'asset.bin'), Buffer.from([9, 8, 7, 6, 5]));
