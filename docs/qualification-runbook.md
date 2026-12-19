@@ -25,8 +25,12 @@ This runbook defines the step-by-step operator procedure and automated bundle ve
    pnpm test:pack
    npm pack
    ```
-2. Record the exact SHA-256 digest of the `.tgz` artifact, the Node.js version (`node -v`), OS version (`uname -a` / `ver`), and the build version of each client.
-3. Install the packed tarball into an isolated prefix on the test workstation so `missionspec` resolves to the exact candidate binary across all CLI and desktop sessions.
+2. Record the exact SHA-256 digest of the `.tgz` artifact, the Node.js version (`node -v`), OS version (`uname -a` / `ver`), and the observed host installation status (`hostObservation: { installed: boolean, observedBuild: string | null }`) of each client.
+   - `detectClientBuilds` must never invent or substitute hard-coded fallback version numbers when a CLI binary or macOS `.app` bundle is absent on the current host; absent clients must be recorded as `{ installed: false, observedBuild: null }` with `build: "unobserved"`, and installed clients must record `build === hostObservation.observedBuild`.
+   - Automated harness runs must record `executionMode: "cli-adapter-simulation"` at the bundle level, client level, and on every simulated journey record.
+3. After `npm pack --json --ignore-scripts --pack-destination <packTmpDir>`, `scripts/run-qualification.mjs` reads the `.tgz` via descriptor-pinned no-follow reads into `packedBytes`, unlinks the temporary archive, computes `packageTarballSha256`, validates/extracts all members using the shared `validateAndParseNpmTarballSync` validator, installs from a `0o444` snapshot in a `0o700` directory with `--ignore-scripts`, and verifies recursive SHA-256 parity against `node_modules/@msn-control/missionspec` before importing `runCli`.
+4. Use a real TTY for approvals. The harness verifies dependency-closed snapshots via private `fd 3` before imports and binds `sourceWorktreeId`, `sourceCheckout`, `headOid`, `packageJsonSha256`, and `harnessScriptSha256` to qualification requests and recovery. Run `node scripts/run-qualification.mjs --incorporate-signature <base64> --request-sha256 <hex>` to apply external Ed25519 signing; `pnpm qualify:verify` verifies it in headless CI.
+5. The signed bundle's `headOid` must be an ancestor of the protected release commit. Preserve it with a merge commit; squash/rebase can remove ancestry. Before tagging, run `git merge-base --is-ancestor <qualified-head> <release-head>`; otherwise requalify and sign the candidate.
 
 ---
 
@@ -135,8 +139,10 @@ Validate captured qualification evidence bundles using `scripts/verify-qualifica
 
 ```bash
 # Verify a captured qualification bundle JSON file:
-node scripts/verify-qualification-bundle.mjs path/to/qualification-bundle.json
+node scripts/verify-qualification-bundle.mjs docs/qualification/v1-qualification-bundle.json
 
 # Run built-in synthetic bundle self-test:
 node scripts/verify-qualification-bundle.mjs --self-test
 ```
+
+Bundle paths resolve from the repository root and must remain under `docs/qualification/`. The verifier enforces the simulation mode, honest host observations, Ed25519 signatures, and zero writes in headless or read-only journeys. It also verifies direct Git execution and handoff layer preservation across `H1`–`H12`.

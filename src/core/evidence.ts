@@ -7,9 +7,13 @@ import type { InteractivePromptPort } from '../cli/terminal.js';
 import { faultInjector } from './fault-injection.js';
 import {
   computeApplicationTreeDigest,
+  detectSubmoduleGitlinkDriftPaths,
+  findCleanLfsWorkingPaths,
+  parseGitStatusV1,
   resolveGitUserName,
   resolveHeadSha,
   runGit,
+  withGitObservationScope,
 } from './git-observer.js';
 import { parseStrictJson } from './json-strict.js';
 import { listTransactionJournals } from './journal.js';
@@ -89,38 +93,32 @@ function isCleanMissionSpecPath(
  * Returns the list of dirty non-`.missionspec` paths (empty if clean).
  */
 export async function getDirtyApplicationPaths(worktreeRoot: string): Promise<string[]> {
-  const res = await runGit(worktreeRoot, [
-    'status',
-    '--porcelain=v1',
-    '-z',
-    '--untracked-files=all',
+  return withGitObservationScope(() => getDirtyApplicationPathsWithinScope(worktreeRoot));
+}
+
+async function getDirtyApplicationPathsWithinScope(worktreeRoot: string): Promise<string[]> {
+  const [res, submoduleDrift] = await Promise.all([
+    runGit(worktreeRoot, [
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--untracked-files=all',
+      '--ignore-submodules=all',
+    ]),
+    detectSubmoduleGitlinkDriftPaths(worktreeRoot),
   ]);
-  if (!res.stdout) {
+  if (!res.stdout && submoduleDrift.length === 0) {
     return [];
   }
 
   const managedHashes = loadManagedSkillHashes(worktreeRoot);
-  const tokens = res.stdout.split('\0');
-  const dirtyPaths: string[] = [];
-  let i = 0;
-  while (i < tokens.length) {
-    const token = tokens[i]!;
-    i++;
-    if (!token || token.length < 4) {
-      continue;
-    }
-    const xy = token.slice(0, 2);
-    const p1 = token.slice(3);
-    if (p1 && !isCleanMissionSpecPath(worktreeRoot, p1, managedHashes)) {
-      dirtyPaths.push(p1);
-    }
-    if (xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') {
-      const p2 = tokens[i];
-      i++;
-      if (p2 && !isCleanMissionSpecPath(worktreeRoot, p2, managedHashes)) {
-        dirtyPaths.push(p2);
-      }
-    }
+  const dirtyPaths = submoduleDrift.filter((p) => !isCleanMissionSpecPath(worktreeRoot, p, managedHashes));
+  const records = parseGitStatusV1(res.stdout);
+  const candidates = records.filter((r) => r.xy[0] === ' ' && r.xy[1] === 'M' && !isCleanMissionSpecPath(worktreeRoot, r.path, managedHashes)).map((r) => r.path);
+  const cleanLfs = await findCleanLfsWorkingPaths(worktreeRoot, candidates);
+  for (const record of records) {
+    if (!cleanLfs.has(record.path) && !isCleanMissionSpecPath(worktreeRoot, record.path, managedHashes)) dirtyPaths.push(record.path);
+    if (record.original && !isCleanMissionSpecPath(worktreeRoot, record.original, managedHashes)) dirtyPaths.push(record.original);
   }
 
   return Array.from(new Set(dirtyPaths)).sort();

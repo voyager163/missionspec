@@ -1,7 +1,18 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { resolveHeadSha, resolveSourceCheckout, runGit } from './git-observer.js';
+import {
+  detectSubmoduleGitlinkDriftPaths,
+  findCleanLfsWorkingPaths,
+  isGitExecutableMode,
+  readPinnedRegularFileInRootSync,
+  resolveGitWorktreeDirs,
+  resolveHeadSha,
+  resolveSourceCheckout,
+  runGit,
+  withGitObservationScope,
+} from './git-observer.js';
 import { readJsonSync, sha256Hex } from './record-store.js';
+import { resolveSafeWorktreePath } from './root-resolver.js';
 import type {
   CheckoutIdentity,
   IndexPathObservation,
@@ -50,7 +61,25 @@ function loadManagedSkillHashes(worktreeRoot: string): Map<string, string> {
 }
 
 function inspectWorkingPath(worktreeRoot: string, relPosixPath: string): WorkingPathObservation {
-  const absPath = path.join(worktreeRoot, ...relPosixPath.split('/'));
+  const parts = relPosixPath.split('/');
+  if (!relPosixPath || relPosixPath.includes('\\') || relPosixPath.includes('\0') || path.isAbsolute(relPosixPath) || /^[A-Za-z]:/.test(relPosixPath) || parts.some((part) => !part || part === '.' || part === '..')) {
+    throw new Error(`Invalid worktree-relative snapshot path: ${relPosixPath}`);
+  }
+  let parent = fs.realpathSync.native(worktreeRoot);
+  for (const segment of parts.slice(0, -1)) {
+    parent = path.join(parent, segment);
+    let parentStat: fs.Stats;
+    try {
+      parentStat = fs.lstatSync(parent);
+    } catch (err: unknown) {
+      const code = (err as { code?: string }).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return { kind: 'absent' };
+      throw err;
+    }
+    if (parentStat.isSymbolicLink()) return { kind: 'absent' };
+    if (!parentStat.isDirectory()) return { kind: 'absent' };
+  }
+  const absPath = path.join(parent, parts[parts.length - 1]!);
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(absPath);
@@ -72,13 +101,17 @@ function inspectWorkingPath(worktreeRoot: string, relPosixPath: string): Working
   }
 
   if (stat.isFile()) {
-    const mode = (stat.mode & 0o111) !== 0 ? '100755' : '100644';
-    const bytes = fs.readFileSync(absPath);
-    return {
-      kind: 'regular',
-      mode,
-      sha256: sha256Hex(bytes),
-    };
+    const read = readPinnedRegularFileInRootSync(worktreeRoot, relPosixPath, {
+      required: true,
+      label: `snapshot:${relPosixPath}`,
+      hashOnly: true,
+    })!;
+    if (read.stat.dev !== stat.dev || read.stat.ino !== stat.ino) {
+      throw new Error('Snapshot leaf identity changed during inspection.');
+    }
+    if (!read.sha256) throw new Error('Snapshot file hash unavailable.');
+    const mode = isGitExecutableMode(read.stat.mode) ? '100755' : '100644';
+    return { kind: 'regular', mode, sha256: read.sha256 };
   }
 
   return { kind: 'absent' };
@@ -92,12 +125,29 @@ function inspectWorkingPath(worktreeRoot: string, relPosixPath: string): Working
  */
 export async function captureGitTwoLayerSnapshot(
   worktreeRoot: string,
+  inheritedDisallowedRoots: readonly string[] = [],
 ): Promise<GitTwoLayerSnapshot> {
-  const [headSha, sourceCheckout, lsFilesRes, statusRes] = await Promise.all([
-    resolveHeadSha(worktreeRoot),
-    resolveSourceCheckout(worktreeRoot),
-    runGit(worktreeRoot, ['ls-files', '-z', '--stage']),
-    runGit(worktreeRoot, ['status', '-z', '--porcelain=v2', '--untracked-files=all']),
+  return withGitObservationScope(() => captureGitTwoLayerSnapshotWithinScope(worktreeRoot, inheritedDisallowedRoots));
+}
+
+async function captureGitTwoLayerSnapshotWithinScope(
+  worktreeRoot: string,
+  inheritedDisallowedRoots: readonly string[],
+): Promise<GitTwoLayerSnapshot> {
+  const dirs = await resolveGitWorktreeDirs(worktreeRoot);
+  const disallowedRoots = Array.from(
+    new Set([...inheritedDisallowedRoots, dirs.worktreeRoot, dirs.gitAdminDir]),
+  );
+  const [headSha, sourceCheckout, lsFilesRes, statusRes, submoduleDriftPaths] = await Promise.all([
+    resolveHeadSha(worktreeRoot, disallowedRoots),
+    resolveSourceCheckout(worktreeRoot, disallowedRoots),
+    runGit(worktreeRoot, ['ls-files', '-z', '--stage'], { disallowedRoots }),
+    runGit(
+      worktreeRoot,
+      ['status', '-z', '--porcelain=v2', '--untracked-files=all', '--ignore-submodules=all'],
+      { disallowedRoots },
+    ),
+    detectSubmoduleGitlinkDriftPaths(worktreeRoot, disallowedRoots),
   ]);
 
   const managedSkillHashes = loadManagedSkillHashes(worktreeRoot);
@@ -126,7 +176,9 @@ export async function captureGitTwoLayerSnapshot(
   const intentToAddPaths = new Set<string>();
   const unmergedPaths = new Set<string>();
   const untrackedCandidatePaths = new Set<string>();
+  const embeddedGitPaths = new Set<string>();
   const statusTouchedPaths = new Set<string>();
+  const workingModifiedPaths = new Set<string>();
 
   const tokens = statusRes.stdout.split('\0');
   let i = 0;
@@ -136,9 +188,11 @@ export async function captureGitTwoLayerSnapshot(
     if (!token) continue;
 
     if (token.startsWith('? ')) {
-      const p = token.slice(2);
+      const raw = token.slice(2);
+      const p = raw.endsWith('/') ? raw.slice(0, -1) : raw;
       if (p && !isExcludedMissionSpecPath(p)) {
         untrackedCandidatePaths.add(p);
+        if (raw.endsWith('/')) embeddedGitPaths.add(p);
       }
       continue;
     }
@@ -150,6 +204,7 @@ export async function captureGitTwoLayerSnapshot(
       const p = fields.slice(8).join(' ');
       if (p && !isExcludedMissionSpecPath(p)) {
         statusTouchedPaths.add(p);
+        if (xy === '.M') workingModifiedPaths.add(p);
         if (xy[1] === 'A') {
           intentToAddPaths.add(p);
         }
@@ -201,6 +256,14 @@ export async function captureGitTwoLayerSnapshot(
     statusTouchedPaths.add(p);
   }
 
+  for (const subPath of submoduleDriftPaths) {
+    if (!isExcludedMissionSpecPath(subPath)) {
+      statusTouchedPaths.add(subPath);
+    }
+  }
+
+  for (const p of await findCleanLfsWorkingPaths(worktreeRoot, [...workingModifiedPaths])) statusTouchedPaths.delete(p);
+
   // All relevant paths = union of tracked files and dirty/untracked paths
   const allPaths = Array.from(
     new Set<string>([...stageEntriesByPath.keys(), ...statusTouchedPaths]),
@@ -233,7 +296,82 @@ export async function captureGitTwoLayerSnapshot(
       };
     }
 
-    workingLayer[p] = inspectWorkingPath(worktreeRoot, p);
+    if (entries?.some((e) => e.mode === '160000') || embeddedGitPaths.has(p)) {
+      const subDir = resolveSafeWorktreePath(worktreeRoot, p);
+      let subPathStat: fs.Stats | null = null;
+      try {
+        subPathStat = fs.lstatSync(subDir);
+      } catch (err: unknown) {
+        const code = (err as { code?: string }).code;
+        if (code !== 'ENOENT') throw err;
+      }
+      if (!subPathStat) {
+        workingLayer[p] = { kind: 'absent' };
+      } else if (subPathStat.isSymbolicLink() || subPathStat.isFile()) {
+        workingLayer[p] = inspectWorkingPath(worktreeRoot, p);
+      } else if (subPathStat.isDirectory()) {
+        let dotGitStat: fs.Stats | null = null;
+        try {
+          dotGitStat = fs.lstatSync(path.join(subDir, '.git'));
+        } catch (err: unknown) {
+          const code = (err as { code?: string }).code;
+          if (code !== 'ENOENT') throw err;
+        }
+        if (dotGitStat) {
+          const subSnap = await captureGitTwoLayerSnapshot(subDir, disallowedRoots);
+          workingLayer[p] = {
+            kind: 'regular',
+            mode: '160000',
+            sha256: sha256Hex(
+              Buffer.from(
+                JSON.stringify({
+                  headSha: subSnap.headSha,
+                  sourceCheckout: subSnap.sourceCheckout,
+                  indexLayer: subSnap.indexLayer,
+                  workingLayer: subSnap.workingLayer,
+                }),
+                'utf8',
+              ),
+            ),
+          };
+        } else {
+          const hashedTree: Array<{ rel: string; obs: WorkingPathObservation | { kind: 'dir' } }> = [];
+          const walkNonGitSubdir = (relDir: string): void => {
+            const absDir = relDir ? resolveSafeWorktreePath(subDir, relDir) : subDir;
+            const entriesInDir = fs
+              .readdirSync(absDir, { withFileTypes: true })
+              .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+            for (const ent of entriesInDir) {
+              const childRel = relDir ? `${relDir}/${ent.name}` : ent.name;
+              resolveSafeWorktreePath(subDir, childRel);
+              if (ent.isDirectory() && !ent.isSymbolicLink()) {
+                hashedTree.push({ rel: childRel, obs: { kind: 'dir' } });
+                walkNonGitSubdir(childRel);
+              } else {
+                hashedTree.push({ rel: childRel, obs: inspectWorkingPath(subDir, childRel) });
+              }
+            }
+          };
+          walkNonGitSubdir('');
+          workingLayer[p] = {
+            kind: 'regular',
+            mode: '160000',
+            sha256: sha256Hex(
+              Buffer.from(
+                hashedTree.length === 0
+                  ? 'uninitialized-submodule'
+                  : `non-git-submodule-tree:${JSON.stringify(hashedTree)}`,
+                'utf8',
+              ),
+            ),
+          };
+        }
+      } else {
+        workingLayer[p] = { kind: 'absent' };
+      }
+    } else {
+      workingLayer[p] = inspectWorkingPath(worktreeRoot, p);
+    }
   }
 
   const dirtyPaths = Array.from(statusTouchedPaths).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));

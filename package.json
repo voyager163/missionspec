@@ -68,7 +68,6 @@
   },
   "pnpm": {
     "overrides": {
-      "@vitest/mocker": ">=4.1.12",
       "tinypool": ">=2.1.2"
     }
   },

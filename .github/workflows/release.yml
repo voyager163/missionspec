@@ -1,49 +1,94 @@
 name: Release & Publish (@msn-control/missionspec)
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       release_tag:
         description: 'Release tag to publish (e.g. v0.1.0)'
-        required: false
+        required: true
         default: 'v0.1.0'
         type: string
 
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 jobs:
-  release:
-    name: Verify Qualification, Publish Tarball Release & npm Package
+  resolve_release_target:
+    name: Resolve & Verify Protected Release Tag Target
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      candidate_sha: ${{ steps.resolve.outputs.candidate_sha }}
+      trusted_workflow_sha: ${{ steps.resolve.outputs.trusted_workflow_sha }}
     steps:
-      - name: Checkout repository
+      - name: Checkout protected develop history
         uses: actions/checkout@v4
         with:
+          ref: refs/heads/develop
           fetch-depth: 0
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.6.1
+          persist-credentials: false
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Validate release tag matches protected develop tip
+        id: resolve
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          DEVELOP_SHA: ${{ github.sha }}
+        run: |
+          node -e '
+          const fs = require("node:fs"), { execFileSync } = require("node:child_process");
+          const tag = (process.env.INPUT_RELEASE_TAG ?? "").trim(), DEVELOP_SHA = (process.env.DEVELOP_SHA ?? "").trim().toLowerCase();
+          if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag)) throw new Error(`Invalid release_tag: ${tag}`);
+          if (!/^[0-9a-f]{40}$/.test(DEVELOP_SHA)) throw new Error("Invalid DEVELOP_SHA.");
+          const env = { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ATTR_NOSYSTEM: "1", GIT_OPTIONAL_LOCKS: "0" };
+          const git = (...a) => execFileSync("git", a, { encoding: "utf8", shell: false, env }).trim();
+          if (git("rev-parse", "--verify", `${DEVELOP_SHA}^{commit}`).toLowerCase() !== DEVELOP_SHA) throw new Error("Bad DEVELOP_SHA.");
+          const headSha = git("rev-parse", "--verify", "HEAD").toLowerCase();
+          if (headSha !== DEVELOP_SHA) throw new Error(`Protected develop tip (${headSha}) advanced past GITHUB_SHA (${DEVELOP_SHA}); refusing release so npm provenance matches.`);
+          git("show-ref", "--verify", "--quiet", `refs/tags/${tag}`);
+          const TAG_COMMIT = git("rev-parse", "--verify", `refs/tags/${tag}^{commit}`).toLowerCase();
+          if (!/^[0-9a-f]{40}$/.test(TAG_COMMIT) || TAG_COMMIT !== DEVELOP_SHA) throw new Error(`Release tag ${tag} (${TAG_COMMIT}) != protected develop tip (${DEVELOP_SHA}); develop has advanced past the release tag, causing npm --provenance GITHUB_SHA mismatch.`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `release_tag=${tag}\ncandidate_sha=${TAG_COMMIT}\ntrusted_workflow_sha=${DEVELOP_SHA}\n`, "utf8");
+          '
+
+  pack_and_verify:
+    name: Build, Verify Qualification & Pack Release Artifacts
+    needs: [resolve_release_target]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve_release_target.outputs.candidate_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify candidate checkout matches protected develop tip
+        env:
+          CANDIDATE_COMMIT_SHA: ${{ needs.resolve_release_target.outputs.candidate_sha }}
+          TRUSTED_PROTECTED_BASE_SHA: ${{ needs.resolve_release_target.outputs.trusted_workflow_sha }}
+        run: |
+          set -euo pipefail
+          HEAD_SHA=$(GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 git rev-parse --verify HEAD)
+          test "${HEAD_SHA,,}" = "${CANDIDATE_COMMIT_SHA,,}" && test "${HEAD_SHA,,}" = "${TRUSTED_PROTECTED_BASE_SHA,,}" && test "${HEAD_SHA,,}" = "${GITHUB_SHA,,}"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.6.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
           cache: 'pnpm'
-
-      - name: Upgrade npm for OIDC Trusted Publishing and npm stage publish
-        run: npm install -g npm@latest
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build, lint, typecheck, test, verify 6-client qualification bundle & smoke pack
+      - run: npm install -g npm@11.21.3
+      - run: pnpm install --frozen-lockfile
+      - name: Build, lint, typecheck, test, verify qualification & smoke pack
         run: |
           pnpm build
           pnpm lint
@@ -51,45 +96,124 @@ jobs:
           pnpm test
           pnpm qualify:verify
           pnpm test:pack
-
-      - name: Pack release tarball and verify qualification bundle
-        id: pack
-        run: |
-          PKG_VER=$(node -p 'require("./package.json").version')
-          EXPECTED_TAG="v$PKG_VER"
-          REQUESTED_TAG="${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag || 'v0.1.0' }}"
-          if [ "$REQUESTED_TAG" != "$EXPECTED_TAG" ]; then
-            echo "::error::Release tag ($REQUESTED_TAG) must match package.json version ($EXPECTED_TAG)."
-            exit 1
-          fi
-          mkdir -p release-dist
-          pnpm qualify
-          pnpm qualify:verify
-          TARBALL=$(npm pack --pack-destination release-dist --silent | tail -n 1)
-          sha256sum "release-dist/$TARBALL" > "release-dist/$TARBALL.sha256"
-          echo "tarball=release-dist/$TARBALL" >> "$GITHUB_OUTPUT"
-          echo "checksum=release-dist/$TARBALL.sha256" >> "$GITHUB_OUTPUT"
-          echo "tag_name=$EXPECTED_TAG" >> "$GITHUB_OUTPUT"
-
-      - name: Stage release tarball on npmjs.org via OIDC Trusted Publishing (npm stage publish)
-        run: |
-          PKG_VER=$(node -p 'require("./package.json").version')
-          if npm view "@msn-control/missionspec@$PKG_VER" version >/dev/null 2>&1; then
-            echo "@msn-control/missionspec@$PKG_VER is already published on registry.npmjs.org; verifying npm stage publish --dry-run."
-            npm stage publish "./${{ steps.pack.outputs.tarball }}" --access public --dry-run
-          else
-            npm stage publish "./${{ steps.pack.outputs.tarball }}" --provenance --access public
-          fi
-
-      - name: Publish GitHub Release with packed tarball and qualification bundle
+      - name: Pack and verify release artifacts
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ steps.pack.outputs.tag_name }}
+          INPUT_RELEASE_TAG: ${{ needs.resolve_release_target.outputs.release_tag }}
+          CANDIDATE_COMMIT_SHA: ${{ needs.resolve_release_target.outputs.candidate_sha }}
+          TRUSTED_PROTECTED_BASE_SHA: ${{ needs.resolve_release_target.outputs.trusted_workflow_sha }}
+          RELEASE_STAGE_DIR: ${{ runner.temp }}/missionspec-release-stage
+        run: node scripts/release-helper.mjs --step pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: missionspec-release-stage
+          path: ${{ runner.temp }}/missionspec-release-stage/*
+          if-no-files-found: error
+
+  stage_npm:
+    name: Stage Tarball on npmjs.org via Trusted Publisher
+    needs: [resolve_release_target, pack_and_verify]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve_release_target.outputs.trusted_workflow_sha }}
+          path: trusted-publisher
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve_release_target.outputs.candidate_sha }}
+          path: candidate-checkout
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify checkout commit equality
+        env:
+          CANDIDATE_COMMIT_SHA: ${{ needs.resolve_release_target.outputs.candidate_sha }}
+          TRUSTED_PROTECTED_BASE_SHA: ${{ needs.resolve_release_target.outputs.trusted_workflow_sha }}
         run: |
-          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" "${{ steps.pack.outputs.tarball }}" "${{ steps.pack.outputs.checksum }}" docs/qualification/v1-qualification-bundle.json --clobber
-          else
-            gh release create "$TAG_NAME" "${{ steps.pack.outputs.tarball }}" "${{ steps.pack.outputs.checksum }}" docs/qualification/v1-qualification-bundle.json \
-              --title "MissionSpec $TAG_NAME" \
-              --notes "MissionSpec $TAG_NAME release candidate with verified 6-client qualification bundle."
-          fi
+          set -euo pipefail
+          rev() { GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 git -C "$GITHUB_WORKSPACE/$1" rev-parse --verify HEAD; }
+          TRUSTED_SHA=$(rev trusted-publisher) && CANDIDATE_SHA=$(rev candidate-checkout)
+          test "${TRUSTED_SHA,,}" = "${TRUSTED_PROTECTED_BASE_SHA,,}" && test "${CANDIDATE_SHA,,}" = "${CANDIDATE_COMMIT_SHA,,}" && test "${CANDIDATE_SHA,,}" = "${TRUSTED_PROTECTED_BASE_SHA,,}" && test "${CANDIDATE_SHA,,}" = "${GITHUB_SHA,,}"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g npm@11.21.3
+      - uses: actions/download-artifact@v4
+        with:
+          name: missionspec-release-stage
+          path: ${{ runner.temp }}/missionspec-release-stage-download
+      - name: Prepare 0o700 staging directory
+        env:
+          CANDIDATE_COMMIT_SHA: ${{ needs.resolve_release_target.outputs.candidate_sha }}
+          TRUSTED_PROTECTED_BASE_SHA: ${{ needs.resolve_release_target.outputs.trusted_workflow_sha }}
+          STAGE_DOWNLOAD_DIR: ${{ runner.temp }}/missionspec-release-stage-download
+          RELEASE_STAGE_DIR: ${{ runner.temp }}/missionspec-release-stage
+          RELEASE_WORKTREE_ROOT: ${{ github.workspace }}/candidate-checkout
+        run: node --input-type=module -e 'import { prepareDownloadedStageDirSync } from "./trusted-publisher/scripts/release-helper.mjs"; prepareDownloadedStageDirSync(process.env.STAGE_DOWNLOAD_DIR, process.env.RELEASE_STAGE_DIR, process.env.RELEASE_WORKTREE_ROOT);'
+      - name: Stage release tarball on npmjs.org
+        env:
+          INPUT_RELEASE_TAG: ${{ needs.resolve_release_target.outputs.release_tag }}
+          CANDIDATE_COMMIT_SHA: ${{ needs.resolve_release_target.outputs.candidate_sha }}
+          TRUSTED_PROTECTED_BASE_SHA: ${{ needs.resolve_release_target.outputs.trusted_workflow_sha }}
+          RELEASE_STAGE_DIR: ${{ runner.temp }}/missionspec-release-stage
+          RELEASE_WORKTREE_ROOT: ${{ github.workspace }}/candidate-checkout
+        run: node "$GITHUB_WORKSPACE/trusted-publisher/scripts/release-helper.mjs" --step stage-npm
+
+  publish_github_release:
+    name: Publish GitHub Release with Verified Artifacts
+    needs: [resolve_release_target, pack_and_verify, stage_npm]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve_release_target.outputs.trusted_workflow_sha }}
+          path: trusted-publisher
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve_release_target.outputs.candidate_sha }}
+          path: candidate-checkout
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify checkout commit equality
+        env:
+          CANDIDATE_COMMIT_SHA: ${{ needs.resolve_release_target.outputs.candidate_sha }}
+          TRUSTED_PROTECTED_BASE_SHA: ${{ needs.resolve_release_target.outputs.trusted_workflow_sha }}
+        run: |
+          set -euo pipefail
+          rev() { GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 git -C "$GITHUB_WORKSPACE/$1" rev-parse --verify HEAD; }
+          TRUSTED_SHA=$(rev trusted-publisher) && CANDIDATE_SHA=$(rev candidate-checkout)
+          test "${TRUSTED_SHA,,}" = "${TRUSTED_PROTECTED_BASE_SHA,,}" && test "${CANDIDATE_SHA,,}" = "${CANDIDATE_COMMIT_SHA,,}" && test "${CANDIDATE_SHA,,}" = "${TRUSTED_PROTECTED_BASE_SHA,,}" && test "${CANDIDATE_SHA,,}" = "${GITHUB_SHA,,}"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: missionspec-release-stage
+          path: ${{ runner.temp }}/missionspec-release-stage-download
+      - name: Prepare 0o700 staging directory
+        env:
+          CANDIDATE_COMMIT_SHA: ${{ needs.resolve_release_target.outputs.candidate_sha }}
+          TRUSTED_PROTECTED_BASE_SHA: ${{ needs.resolve_release_target.outputs.trusted_workflow_sha }}
+          STAGE_DOWNLOAD_DIR: ${{ runner.temp }}/missionspec-release-stage-download
+          RELEASE_STAGE_DIR: ${{ runner.temp }}/missionspec-release-stage
+          RELEASE_WORKTREE_ROOT: ${{ github.workspace }}/candidate-checkout
+        run: node --input-type=module -e 'import { prepareDownloadedStageDirSync } from "./trusted-publisher/scripts/release-helper.mjs"; prepareDownloadedStageDirSync(process.env.STAGE_DOWNLOAD_DIR, process.env.RELEASE_STAGE_DIR, process.env.RELEASE_WORKTREE_ROOT);'
+      - name: Publish GitHub Release
+        env:
+          INPUT_RELEASE_TAG: ${{ needs.resolve_release_target.outputs.release_tag }}
+          CANDIDATE_COMMIT_SHA: ${{ needs.resolve_release_target.outputs.candidate_sha }}
+          TRUSTED_PROTECTED_BASE_SHA: ${{ needs.resolve_release_target.outputs.trusted_workflow_sha }}
+          RELEASE_STAGE_DIR: ${{ runner.temp }}/missionspec-release-stage
+          RELEASE_WORKTREE_ROOT: ${{ github.workspace }}/candidate-checkout
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node "$GITHUB_WORKSPACE/trusted-publisher/scripts/release-helper.mjs" --step publish-github

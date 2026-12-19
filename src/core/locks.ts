@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -28,7 +29,15 @@ export interface LockFilePayload {
   acquiredAt: string;
 }
 
-const activeLocksPerDir = new Map<string, Array<{ kind: LockKind; rank: number; key: string }>>();
+type HeldLockEntry = { kind: LockKind; rank: number; key: string; active: boolean };
+type HeldLockMap = Map<string, HeldLockEntry[]>;
+
+const defaultActiveLocksPerDir: HeldLockMap = new Map();
+const lockContextStorage = new AsyncLocalStorage<HeldLockMap>();
+
+function getActiveLocksMap(): HeldLockMap {
+  return lockContextStorage.getStore() ?? defaultActiveLocksPerDir;
+}
 
 function isPidAlive(pid: number): boolean {
   if (pid <= 0) return false;
@@ -93,12 +102,13 @@ export async function acquireSingleLock(
   const pollIntervalMs = options.pollIntervalMs ?? 25;
   const reclaimDeadPid = options.reclaimDeadPid ?? true;
 
-  // Enforce lock acquisition order within the current process
+  // Enforce lock acquisition order within the current async execution context
+  const activeLocksPerDir = getActiveLocksMap();
   const held = activeLocksPerDir.get(missionSpecGitDir) ?? [];
   const reqRank = LOCK_RANK[req.kind];
   const reqKey = `${req.kind}:${req.targetId ?? ''}`;
   for (const h of held) {
-    if (h.rank > reqRank || (h.rank === reqRank && h.key >= reqKey)) {
+    if (h.active && (h.rank > reqRank || (h.rank === reqRank && h.key >= reqKey))) {
       throw new MissionSpecError(
         'OPERATION_FAILED',
         `Lock hierarchy violation: cannot acquire ${reqKey} (rank ${reqRank}) while holding ${h.key} (rank ${h.rank}). Required order: archive -> writer -> change -> transaction.`,
@@ -130,7 +140,8 @@ export async function acquireSingleLock(
         fs.closeSync(fd);
       }
 
-      const nextHeld = [...(activeLocksPerDir.get(missionSpecGitDir) ?? []), { kind: req.kind, rank: reqRank, key: reqKey }];
+      const entry = { kind: req.kind, rank: reqRank, key: reqKey, active: true };
+      const nextHeld = [...(activeLocksPerDir.get(missionSpecGitDir) ?? []), entry];
       activeLocksPerDir.set(missionSpecGitDir, nextHeld);
 
       let released = false;
@@ -140,10 +151,11 @@ export async function acquireSingleLock(
         release: () => {
           if (released) return;
           released = true;
+          entry.active = false;
           const currentHeld = activeLocksPerDir.get(missionSpecGitDir) ?? [];
           activeLocksPerDir.set(
             missionSpecGitDir,
-            currentHeld.filter((item) => item.key !== reqKey),
+            currentHeld.filter((item) => item !== entry),
           );
           try {
             if (fs.existsSync(lockPath)) {
@@ -216,18 +228,26 @@ export async function withOrderedLocks<T>(
     }
   }
 
-  const handles: HeldLockHandle[] = [];
-  try {
-    for (const req of requests) {
-      const h = await acquireSingleLock(missionSpecGitDir, req, options);
-      handles.push(h);
-    }
-    return await fn();
-  } finally {
-    for (let i = handles.length - 1; i >= 0; i--) {
-      handles[i]?.release();
-    }
+  const inherited = getActiveLocksMap();
+  const scopedMap: HeldLockMap = new Map();
+  for (const [dir, entries] of inherited) {
+    scopedMap.set(dir, [...entries]);
   }
+
+  return await lockContextStorage.run(scopedMap, async () => {
+    const handles: HeldLockHandle[] = [];
+    try {
+      for (const req of requests) {
+        const h = await acquireSingleLock(missionSpecGitDir, req, options);
+        handles.push(h);
+      }
+      return await fn();
+    } finally {
+      for (let i = handles.length - 1; i >= 0; i--) {
+        handles[i]?.release();
+      }
+    }
+  });
 }
 
 /**

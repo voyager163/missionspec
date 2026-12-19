@@ -1504,7 +1504,7 @@ describe('Transaction Recovery, Multi-Step Git-Edit Consent, and Desktop Adapter
 
   it('verifies synthetic and tampered six-client qualification bundles (P4-T5)', () => {
     const validBundle = createSyntheticQualificationBundle();
-    const resPass = verifyQualificationBundle(validBundle);
+    const resPass = verifyQualificationBundle(validBundle, { allowSynthetic: true });
     expect(resPass.valid).toBe(true);
     expect(resPass.errors).toEqual([]);
 
@@ -1512,8 +1512,21 @@ describe('Transaction Recovery, Multi-Step Git-Edit Consent, and Desktop Adapter
     const tampered = structuredClone(validBundle);
     tampered.directedHandoffs.H6.reopenedSenderWrites = 1;
     tampered.journeys.e2e2ExistingRepo['copilot-app'].countNotesFinalHash = 'f'.repeat(64);
-    const resFail = verifyQualificationBundle(tampered);
+    const resFail = verifyQualificationBundle(tampered, { allowSynthetic: true });
     expect(resFail.valid).toBe(false);
     expect(resFail.errors.length).toBeGreaterThanOrEqual(2);
+    for (const value of [[validBundle.reapprovalAndArchiveRecovery.reapprovedRevision], { value: validBundle.reapprovalAndArchiveRecovery.reapprovedRevision }, validBundle.reapprovalAndArchiveRecovery.reapprovedRevision]) {
+      const bad = structuredClone(validBundle);
+      bad.reapprovalAndArchiveRecovery.initialRevision = value;
+      expect(verifyQualificationBundle(bad, { allowSynthetic: true }).errors).toContain('Invalid reapprovalAndArchiveRecovery.');
+    }
+    const badId = structuredClone(validBundle);
+    badId.sourceWorktreeId = 'not-a-uuid';
+    expect(verifyQualificationBundle(badId, { allowSynthetic: true }).errors).toContain('Missing or invalid production qualification context (sourceWorktreeId, sourceCheckout, headOid, packageJsonSha256).');
+    const detached = structuredClone(validBundle);
+    detached.sourceCheckout = { kind: 'detached', oid: 'f'.repeat(40) };
+    expect(verifyQualificationBundle(detached, { allowSynthetic: true }).errors).toContain('Missing or invalid production qualification context (sourceWorktreeId, sourceCheckout, headOid, packageJsonSha256).');
+    detached.sourceCheckout.oid = detached.headOid;
+    expect(verifyQualificationBundle(detached, { allowSynthetic: true }).valid).toBe(true);
   });
 });
