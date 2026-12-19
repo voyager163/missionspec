@@ -992,6 +992,31 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.appendFileSync(config, '\n[includeIf "onbranch:feature/**/review"]\n\tpath = ./glob.cfg\n', 'utf8');
     execFileSync('git', ['switch', '-c', 'feature/review'], { cwd: repo });
     expect(await resolveGitUserName(repo)).toBe('Glob User');
+    fs.writeFileSync(path.join(common, 'gitdir.cfg'), '[user]\n\tname = Gitdir User\n', 'utf8');
+    fs.appendFileSync(config, '\n[includeIf "gitdir:.git"]\n\tpath = ./gitdir.cfg\n', 'utf8');
+    expect(await resolveGitUserName(repo)).toBe('Gitdir User');
+  });
+
+  it('accepts submodule administrative directories registered under a linked worktree', async () => {
+    const origin = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(origin, 'seed.txt'), 'seed\n', 'utf8');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: origin });
+    execFileSync('git', ['commit', '-m', 'submodule seed'], { cwd: origin });
+    const parent = makeInitializedRepo();
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub'], { cwd: parent });
+    execFileSync('git', ['commit', '-m', 'register submodule'], { cwd: parent });
+    const holder = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-linked-submodule-')));
+    tempDirs.push(holder);
+    const linked = path.join(holder, 'linked');
+    execFileSync('git', ['worktree', 'add', '--detach', linked, 'HEAD'], { cwd: parent });
+    const admin = path.resolve(linked, execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-dir'], { cwd: linked, encoding: 'utf8' }).trim());
+    const sub = resolveSafeWorktreePath(linked, 'vendor/sub');
+    fs.rmSync(sub, { recursive: true, force: true });
+    const subAdmin = path.join(admin, 'modules', 'vendor', 'sub');
+    fs.mkdirSync(path.dirname(subAdmin), { recursive: true });
+    execFileSync('git', ['clone', `--separate-git-dir=${subAdmin}`, origin, sub], { cwd: linked });
+    expect(await getDirtyApplicationPaths(linked)).toEqual([]);
+    expect((await captureGitTwoLayerSnapshot(linked)).workingLayer['vendor/sub']).toMatchObject({ kind: 'regular', mode: '160000' });
   });
 
   it('preserves global core.autocrlf without loading global Git configuration into child processes', async () => {
@@ -1052,10 +1077,16 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${hash}\nsize ${asset.length}\n`;
     const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: pointer, encoding: 'utf8' }).trim();
     execFileSync('git', ['update-index', '--add', '--cacheinfo', `100644,${oid},asset.bin`], { cwd: repo });
+    const second = Buffer.from([7, 8, 9]);
+    const secondHash = (await import('node:crypto')).createHash('sha256').update(second).digest('hex');
+    const secondPointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${secondHash}\nsize ${second.length}\n`;
+    const secondOid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: secondPointer, encoding: 'utf8' }).trim();
+    execFileSync('git', ['update-index', '--add', '--cacheinfo', `100644,${secondOid},second.bin`], { cwd: repo });
     execFileSync('git', ['commit', '-m', 'seed LFS pointer'], { cwd: repo });
     const marker = resolveSafeWorktreePath(repo, 'filter.marker');
     execFileSync('git', ['config', 'filter.lfs.clean', `"${process.execPath}" -e "require('fs').writeFileSync('${marker.replace(/\\/g, '/')}', 'ran')"`], { cwd: repo });
     fs.writeFileSync(resolveSafeWorktreePath(repo, 'asset.bin'), asset);
+    fs.writeFileSync(resolveSafeWorktreePath(repo, 'second.bin'), second);
     expect(await getDirtyApplicationPaths(repo)).toEqual([]);
     expect((await captureGitTwoLayerSnapshot(repo)).dirtyPaths).toEqual([]);
     expect(fs.existsSync(marker)).toBe(false);

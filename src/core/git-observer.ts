@@ -107,6 +107,27 @@ export interface GitExecResult {
   exitCode: number;
 }
 
+interface GitRunOptions { allowFailure?: boolean; disallowedRoots?: readonly string[]; input?: string; binary?: boolean }
+
+function execFileWithInputAsync(
+  executable: string,
+  args: readonly string[],
+  options: { cwd: string; maxBuffer: number; windowsHide: boolean; env: NodeJS.ProcessEnv },
+  input: string,
+): Promise<{ stdout: Buffer; stderr: Buffer }> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(executable, args, { ...options, shell: false, encoding: 'buffer' }, (error, stdout, stderr) => {
+      if (error) reject(Object.assign(error, { stdout, stderr }));
+      else resolve({ stdout, stderr });
+    });
+    if (!child.stdin) { reject(new Error('Git input pipe unavailable.')); return; }
+    child.stdin.on('error', reject); child.stdin.end(input);
+  });
+}
+
+function gitOutputText(value: unknown): string { return Buffer.isBuffer(value) ? value.toString('utf8') : typeof value === 'string' ? value : ''; }
+function gitOutputBuffer(value: unknown): Buffer { return Buffer.isBuffer(value) ? value : Buffer.from(typeof value === 'string' ? value : '', 'utf8'); }
+
 const OBSERVATIONAL_GIT_ENV_ALLOWLIST = [
   'PATH',
   'USER',
@@ -460,6 +481,16 @@ export function parseAndAssertSupportedGitVersion(rawVersionText: string): {
 function isInsideOrEqualDir(rootAbs: string, candidateAbs: string): boolean {
   const rel = path.relative(rootAbs, candidateAbs);
   return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel));
+}
+
+function isRegisteredSubmoduleAdmin(enclosing: { gitAdminDir: string; gitCommonDir: string }, candidate: string): boolean {
+  for (const root of new Set([enclosing.gitCommonDir, enclosing.gitAdminDir])) {
+    const modules = path.join(root, 'modules');
+    if (!isInsideOrEqualDir(modules, candidate)) continue;
+    assertNoSymlinkInAbsoluteChainSync(modules, 'enclosing Git modules directory');
+    if (isInsideOrEqualDir(fs.realpathSync.native(modules), candidate)) return true;
+  }
+  return false;
 }
 
 const verifiedGitBinaries = new Set<string>();
@@ -830,9 +861,7 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
       throw new MissionSpecError('OPERATION_FAILED', 'Gitfile target is not an authorized administrative directory.');
     }
     const enclosing = resolveVerifiedGitConfigRootsSync(parentWorktree);
-    const modulesRoot = path.join(enclosing.gitCommonDir, 'modules');
-    assertNoSymlinkInAbsoluteChainSync(modulesRoot, 'enclosing gitCommonDir/modules');
-    if (!isInsideOrEqualDir(fs.realpathSync.native(modulesRoot), gitAdminDir)) {
+    if (!isRegisteredSubmoduleAdmin(enclosing, gitAdminDir)) {
       throw new MissionSpecError('OPERATION_FAILED', 'Gitfile target is not registered under an enclosing .git/modules directory.');
     }
   }
@@ -847,9 +876,7 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
       throw new MissionSpecError('OPERATION_FAILED', 'Missing commondir in linked worktree.');
     }
     const enclosing = resolveVerifiedGitConfigRootsSync(parentWorktree);
-    const modulesRoot = path.join(enclosing.gitCommonDir, 'modules');
-    assertNoSymlinkInAbsoluteChainSync(modulesRoot, 'enclosing gitCommonDir/modules');
-    if (!isInsideOrEqualDir(fs.realpathSync.native(modulesRoot), gitAdminDir)) {
+    if (!isRegisteredSubmoduleAdmin(enclosing, gitAdminDir)) {
       throw new MissionSpecError(
         'OPERATION_FAILED',
         'Gitfile without commondir is not registered under enclosing .git/modules.',
@@ -952,7 +979,8 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
       const insensitive = lower.startsWith('gitdir/i:');
       const raw = condition.slice(insensitive ? 'gitdir/i:'.length : 'gitdir:'.length);
       const pattern = raw.startsWith('~/') ? path.join(os.homedir(), raw.slice(2))
-        : raw.startsWith('./') ? path.join(configDir, raw.slice(2)) : raw;
+        : raw.startsWith('./') ? path.join(configDir, raw.slice(2))
+        : path.isAbsolute(raw) ? raw : `**/${raw}`;
       return gitConfigGlobMatches(pattern, gitAdminDir, insensitive);
     }
     return false;
@@ -1631,17 +1659,27 @@ export async function detectSubmoduleGitlinkDriftPaths(
   return Array.from(dirtySet);
 }
 
+export function runGit(
+  cwd: string,
+  args: readonly string[],
+  options?: GitRunOptions & { binary?: false },
+): Promise<GitExecResult>;
+export function runGit(
+  cwd: string,
+  args: readonly string[],
+  options: GitRunOptions & { binary: true },
+): Promise<{ stdout: Buffer; stderr: string; exitCode: number }>;
 export async function runGit(
   cwd: string,
   args: readonly string[],
-  options?: { allowFailure?: boolean; disallowedRoots?: readonly string[] },
-): Promise<GitExecResult> {
+  options?: GitRunOptions,
+): Promise<{ stdout: string | Buffer; stderr: string; exitCode: number }> {
   let state: InspectedRepoGitState;
   try {
     state = inspectRepositoryGitConfigSync(cwd);
   } catch (err: unknown) {
     if (err instanceof MissionSpecError && err.code === 'NOT_INITIALIZED' && options?.allowFailure) {
-      return { stdout: '', stderr: err.message, exitCode: 128 };
+      return { stdout: options.binary ? Buffer.alloc(0) : '', stderr: err.message, exitCode: 128 };
     }
     throw err;
   }
@@ -1665,26 +1703,28 @@ export async function runGit(
 
   try {
     verifyConfigStampsUnchangedSync(state.configStamps);
-    const { stdout, stderr } = await execFileAsync(trustedGit.gitExecutablePath, gitArgs, {
+    const execOptions = {
       cwd: state.worktreeRoot,
-      encoding: 'utf8',
       maxBuffer: 32 * 1024 * 1024,
       windowsHide: true,
       env,
-    });
+    };
+    const output = options?.input === undefined
+      ? await execFileAsync(trustedGit.gitExecutablePath, gitArgs, { ...execOptions, encoding: 'utf8' })
+      : await execFileWithInputAsync(trustedGit.gitExecutablePath, gitArgs, execOptions, options.input);
     verifyConfigStampsUnchangedSync(state.configStamps);
-    return { stdout, stderr, exitCode: 0 };
+    return { stdout: options?.binary ? gitOutputBuffer(output.stdout) : gitOutputText(output.stdout), stderr: gitOutputText(output.stderr), exitCode: 0 };
   } catch (err: unknown) {
     if (err instanceof MissionSpecError) throw err;
     verifyConfigStampsUnchangedSync(state.configStamps);
-    const e = err as { stdout?: string; stderr?: string; code?: number | string };
+    const e = err as { stdout?: string | Buffer; stderr?: string | Buffer; code?: number | string };
     const exitCode = typeof e.code === 'number' ? e.code : 1;
     if (options?.allowFailure) {
-      return { stdout: e.stdout ?? '', stderr: e.stderr ?? '', exitCode };
+      return { stdout: options.binary ? gitOutputBuffer(e.stdout) : gitOutputText(e.stdout), stderr: gitOutputText(e.stderr), exitCode };
     }
     throw new MissionSpecError(
       'OPERATION_FAILED',
-      `Git command "git ${args.join(' ')}" failed: ${(e.stderr ?? String(err)).trim()}`,
+      `Git command "git ${args.join(' ')}" failed: ${(gitOutputText(e.stderr) || String(err)).trim()}`,
     );
   }
 }
@@ -1705,13 +1745,26 @@ export function parseGitStatusV1(stdout: string): Array<{ xy: string; path: stri
   return records;
 }
 
-async function isCleanKnownLfsWorkingPath(worktreeRoot: string, relPath: string, record: string): Promise<boolean> {
+function parseGitBatchObjects(output: Buffer): Map<string, Buffer> {
+  const objects = new Map<string, Buffer>(); let offset = 0;
+  while (offset < output.length) {
+    const end = output.indexOf(10, offset);
+    if (end < 0) throw new MissionSpecError('OPERATION_FAILED', 'Malformed Git batch object header.');
+    const [oid, type, sizeText] = output.subarray(offset, end).toString('ascii').trim().split(/\s+/);
+    if (!oid || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(oid)) throw new MissionSpecError('OPERATION_FAILED', 'Malformed Git batch object ID.');
+    offset = end + 1;
+    if (type === 'missing') throw new MissionSpecError('OPERATION_FAILED', `Missing Git object "${oid}" for LFS observation.`);
+    const size = Number(sizeText);
+    if (type !== 'blob' || !Number.isSafeInteger(size) || size < 0 || offset + size > output.length) throw new MissionSpecError('OPERATION_FAILED', 'Malformed Git batch object size.');
+    objects.set(oid.toLowerCase(), output.subarray(offset, offset + size)); offset += size;
+    if (output[offset] === 10) offset++;
+  }
+  return objects;
+}
+
+function isCleanKnownLfsWorkingPath(worktreeRoot: string, relPath: string, record: string, pointer: string, fileMode: boolean): boolean {
   const meta = record.slice(0, record.indexOf('\t')).split(/\s+/);
   if (meta[2] !== '0' || !/^(100644|100755)$/.test(meta[0] ?? '') || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(meta[1] ?? '')) return false;
-  const oid = meta[1]!;
-  const size = Number((await runGit(worktreeRoot, ['cat-file', '-s', oid])).stdout.trim());
-  if (!Number.isSafeInteger(size) || size > 1024) return false;
-  const pointer = (await runGit(worktreeRoot, ['cat-file', 'blob', oid])).stdout;
   const values = new Map<string, string>();
   for (const line of pointer.trim().split(/\r?\n/)) {
     const space = line.indexOf(' ');
@@ -1731,9 +1784,7 @@ async function isCleanKnownLfsWorkingPath(worktreeRoot: string, relPath: string,
     throw err;
   }
   if (stat.isSymbolicLink() || !stat.isFile() || stat.size !== Number(expectedSize)) return false;
-  const fileMode = (await runGit(worktreeRoot, ['config', '--bool', 'core.filemode'], { allowFailure: true })).stdout.trim();
-  if ((fileMode === 'true' || (!fileMode && process.platform !== 'win32')) &&
-      ((stat.mode & 0o111) !== 0) !== (meta[0] === '100755')) return false;
+  if (fileMode && ((stat.mode & 0o111) !== 0) !== (meta[0] === '100755')) return false;
   const read = readPinnedRegularFileInRootSync(worktreeRoot, relPath, { required: true, label: `lfs:${relPath}`, hashOnly: true });
   return read?.sha256 === hash && read.stat.dev === stat.dev && read.stat.ino === stat.ino && read.stat.size === Number(expectedSize);
 }
@@ -1741,6 +1792,7 @@ async function isCleanKnownLfsWorkingPath(worktreeRoot: string, relPath: string,
 export async function findCleanLfsWorkingPaths(worktreeRoot: string, relPaths: readonly string[]): Promise<Set<string>> {
   const clean = new Set<string>(), paths = [...new Set(relPaths)].sort();
   if (paths.length === 0) return clean;
+  const records = new Map<string, string>();
   const batches: string[][] = [];
   let batch: string[] = [], bytes = 0;
   for (const relPath of paths) {
@@ -1757,15 +1809,36 @@ export async function findCleanLfsWorkingPaths(worktreeRoot: string, relPaths: r
     }
     if (lfs.length === 0) continue;
     const index = await runGit(worktreeRoot, ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', ...lfs]);
-    const records = new Map<string, string>();
     for (const record of index.stdout.split('\0').filter(Boolean)) {
       const tab = record.indexOf('\t');
       if (tab > 0) records.set(record.slice(tab + 1), record);
     }
-    for (const relPath of lfs) {
-      const record = records.get(relPath);
-      if (record && await isCleanKnownLfsWorkingPath(worktreeRoot, relPath, record)) clean.add(relPath);
-    }
+  }
+  if (records.size === 0) return clean;
+  const oids = new Set<string>();
+  for (const record of records.values()) {
+    const meta = record.slice(0, record.indexOf('\t')).split(/\s+/);
+    if (meta[2] === '0' && /^(100644|100755)$/.test(meta[0] ?? '') && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(meta[1] ?? '')) oids.add(meta[1]!);
+  }
+  if (oids.size === 0) return clean;
+  const input = `${[...oids].join('\n')}\n`;
+  const sizes = (await runGit(worktreeRoot, ['cat-file', '--batch-check'], { input })).stdout;
+  const small = new Set<string>();
+  for (const line of sizes.split('\n').filter(Boolean)) {
+    const [oid, type, sizeText] = line.trim().split(/\s+/);
+    if (!oid || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(oid)) throw new MissionSpecError('OPERATION_FAILED', 'Malformed Git batch object ID.');
+    if (type === 'missing') throw new MissionSpecError('OPERATION_FAILED', `Missing Git object "${oid}" for LFS observation.`);
+    const size = Number(sizeText);
+    if (type === 'blob' && Number.isSafeInteger(size) && size <= 1024) small.add(oid.toLowerCase());
+  }
+  if (small.size === 0) return clean;
+  const objects = parseGitBatchObjects((await runGit(worktreeRoot, ['cat-file', '--batch'], { input: `${[...small].join('\n')}\n`, binary: true })).stdout);
+  const mode = (await runGit(worktreeRoot, ['config', '--bool', 'core.filemode'], { allowFailure: true })).stdout.trim();
+  const fileMode = mode === 'true' || (!mode && process.platform !== 'win32');
+  for (const [relPath, record] of records) {
+    const oid = record.slice(0, record.indexOf('\t')).split(/\s+/)[1]?.toLowerCase();
+    const pointer = oid ? objects.get(oid) : undefined;
+    if (pointer && isCleanKnownLfsWorkingPath(worktreeRoot, relPath, record, pointer.toString('utf8'), fileMode)) clean.add(relPath);
   }
   return clean;
 }

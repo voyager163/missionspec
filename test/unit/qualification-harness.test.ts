@@ -242,7 +242,17 @@ describe('qualification signature recovery', () => {
     await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha('wrong'))).rejects.toThrow(/request SHA-256 mismatch/);
     await expect(applyQualificationSignatureWithTestKey(f.key, f.root, 'A'.repeat(86) + '==', sha(pretty(f.request)))).rejects.toThrow(/signature does not match recovered bundle/);
     await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(pretty(f.request)))).resolves.toEqual(f.signed());
+    const crlf = `${JSON.stringify(f.request, null, 2).replace(/\n/g, '\r\n')}\r\n`;
+    await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(crlf))).resolves.toEqual(f.signed());
     expect(read(f.root, bundleRel)).toBe(next);
+  });
+
+  it('ignores recognized orphan journal temp files without hiding invalid entries', async () => {
+    const f = await fixture(), temp = path.join(f.gitDir, 'missionspec', 'journals', `.tmp-${process.pid}-${crypto.randomUUID()}`);
+    fs.writeFileSync(temp, 'interrupted');
+    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(false);
+    fs.writeFileSync(path.join(path.dirname(temp), 'unexpected'), 'invalid');
+    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow();
   });
 
   it('rejects a mismatched hash after automatic recovery without undoing the valid journal completion', async () => {
@@ -262,6 +272,10 @@ describe('qualification HEAD portability', () => {
     for (const flags of [['--stage', '-z'], ['-z', '--stage'], ['--stage', '-t', '-z'], ['--stage', '-z', '-t'], ['-t', '--stage', '-z'], ['-t', '-z', '--stage'], ['-z', '--stage', '-t'], ['-z', '-t', '--stage']]) {
       expect(isAllowedReadOnlyGitBookkeepingArgs([...prefix, 'ls-files', ...flags], { effectiveEnv: env })).toBe(true);
     }
+    for (const args of [['--literal-pathspecs', 'check-attr', '-z', 'filter', '--', 'asset.bin'], ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', 'asset.bin'], ['cat-file', '--batch-check'], ['cat-file', '--batch'], ['config', '--bool', 'core.filemode']]) {
+      expect(isAllowedReadOnlyGitBookkeepingArgs([...prefix, ...args], { effectiveEnv: env })).toBe(true);
+    }
+    expect(isAllowedReadOnlyGitBookkeepingArgs([...prefix, '--literal-pathspecs', 'check-attr', '-z', 'filter', '--', '../escape'], { effectiveEnv: env })).toBe(false);
     expect(isAllowedReadOnlyGitBookkeepingArgs([...prefix, 'ls-files', '--stage', '-t', '-z', '--others'], { effectiveEnv: env })).toBe(false);
   });
 
@@ -295,6 +309,12 @@ describe('qualification HEAD portability', () => {
 });
 
 describe('qualification fd3 and npm portability', () => {
+  it('does not mutate process environment or child-process methods on import', () => {
+    const code = `const cp=require('node:child_process'),before=cp.spawn,proto=cp.ChildProcess.prototype.spawn;import(${JSON.stringify(harnessUrl)}).then(()=>console.log(JSON.stringify({git:process.env.GIT_QUALIFICATION_SENTINEL,mission:process.env.MISSIONSPEC_QUALIFICATION_SENTINEL,global:process.env.GIT_CONFIG_GLOBAL,spawn:cp.spawn===before,prototype:cp.ChildProcess.prototype.spawn===proto})));`;
+    const output = execFileSync(process.execPath, ['-e', code], { cwd: process.cwd(), encoding: 'utf8', env: { ...process.env, GIT_QUALIFICATION_SENTINEL: 'keep', MISSIONSPEC_QUALIFICATION_SENTINEL: 'keep', GIT_CONFIG_GLOBAL: 'sentinel' } });
+    expect(JSON.parse(output.trim())).toEqual({ git: 'keep', mission: 'keep', global: 'sentinel', spawn: true, prototype: true });
+  });
+
   it('accepts Linux anonymous sockets with nlink 1 and rejects named descriptors', () => {
     const missing = () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); };
     const socket = fdStat('socket');
@@ -311,7 +331,7 @@ describe('qualification fd3 and npm portability', () => {
   it('reads the intended child IPC token through a real fd3 pipe or socket and rejects a wrong token', async () => {
     const token = crypto.randomBytes(32).toString('hex'), payload = { fd3Token: token, manifest: { version: 1 } };
     const result = await fd3Child(payload, token);
-    expect(result.code).toBe(0);
+    expect(result.code, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({ good: { version: 1 }, bad: expect.stringContaining('token or manifest') });
   });
 
@@ -324,7 +344,7 @@ describe('qualification fd3 and npm portability', () => {
       child.once('error', error => { clearTimeout(timer); reject(error); });
       child.once('close', code => { clearTimeout(timer); resolve(code); });
     });
-    expect(result).toBe(2);
+    expect(result, stderr).toBe(2);
     expect(stderr).toContain('Usage: node');
   });
 
