@@ -664,10 +664,19 @@ function gitConfigGlobMatches(pattern: string, value: string, ignoreCase = false
 
 function readGitRemoteUrlsPureFsSync(gitDir: string, gitCommonDir = gitDir): string[] {
   const urls: string[] = [];
-  for (const dir of new Set([gitCommonDir, gitDir])) {
-    if (!dir) continue;
-    const config = readPinnedRegularFileInRootSync(dir, 'config', { required: false, label: 'git remote config' });
-    if (!config) continue;
+  const roots = [...new Set([gitCommonDir, gitDir])].filter(Boolean);
+  let worktreeConfig = false;
+  const head = gitDir ? readPinnedRegularFileInRootSync(gitDir, 'HEAD', { required: false, label: 'HEAD' }) : null;
+  const headText = head?.bytes.toString('utf8').trim() ?? '';
+  const ref = headText.startsWith('ref:') ? resolvePinnedRefOidSync(gitDir, gitCommonDir, headText.slice(4).trim()).leafRef : '';
+  const branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null;
+  const read = (root: string, rel: string, depth: number, seen: Set<string>): void => {
+    if (depth > 8) return;
+    const config = readPinnedRegularFileInRootSync(root, rel, { required: false, label: 'git remote config' });
+    if (!config) return;
+    const id = `${config.stat.dev}:${config.stat.ino}`;
+    if (seen.has(id)) return;
+    const next = new Set(seen); next.add(id);
     let section = '', sub: string | null = null;
     for (const line of stripGitConfigCommentAndJoinLogicalLines(config.bytes.toString('utf8'))) {
       if (line.startsWith('[')) {
@@ -677,16 +686,28 @@ function readGitRemoteUrlsPureFsSync(gitDir: string, gitCommonDir = gitDir): str
         continue;
       }
       const eq = line.indexOf('='), key = (eq < 0 ? line : line.slice(0, eq)).trim().toLowerCase();
+      const value = unquoteGitConfigValue(eq < 0 ? '' : line.slice(eq + 1)).trim();
       if ((section === 'remote' && sub !== null && key === 'url') || /^remote\..+\.url$/.test(key)) {
-        const value = unquoteGitConfigValue(eq < 0 ? '' : line.slice(eq + 1)).trim();
         if (value) urls.push(value);
+      } else if ((section === 'extensions' && key === 'worktreeconfig') || key === 'extensions.worktreeconfig') {
+        worktreeConfig = /^(true|yes|on|1)$/i.test(value);
+      } else if ((section === 'include' && key === 'path') || (section === 'includeif' && key === 'path') || key === 'include.path') {
+        if (section === 'includeif' && !gitConfigConditionMatches(sub, gitDir, branch, path.dirname(config.absPath), gitCommonDir, urls)) continue;
+        if (!value || value.includes('\0') || value.includes('\\') || path.isAbsolute(value) || value.startsWith('~')) continue;
+        const relative = value.startsWith('./') ? value.slice(2) : value;
+        if (relative.split('/').some((p) => !p || p === '.' || p === '..')) continue;
+        const target = path.resolve(path.dirname(config.absPath), relative);
+        const targetRoot = roots.find((r) => isInsideOrEqualDir(r, target));
+        if (targetRoot) read(targetRoot, path.relative(targetRoot, target).split(path.sep).join('/'), depth + 1, next);
       }
     }
-  }
+  };
+  for (const root of roots) read(root, 'config', 0, new Set());
+  if (worktreeConfig && gitDir) read(gitDir, 'config.worktree', 0, new Set());
   return urls;
 }
 
-function gitConfigConditionMatches(condition: string | null, gitDir: string, branch: string | null, configDir: string, gitCommonDir = gitDir): boolean {
+function gitConfigConditionMatches(condition: string | null, gitDir: string, branch: string | null, configDir: string, gitCommonDir = gitDir, remoteUrls?: readonly string[]): boolean {
   if (!condition) return false;
   const lower = condition.toLowerCase();
   if (lower.startsWith('onbranch:')) return branch !== null && gitConfigGlobMatches(condition.slice('onbranch:'.length), branch);
@@ -699,7 +720,7 @@ function gitConfigConditionMatches(condition: string | null, gitDir: string, bra
   const remote = 'hasconfig:remote.*.url:';
   if (lower.startsWith(remote)) {
     const pattern = condition.slice(remote.length);
-    return readGitRemoteUrlsPureFsSync(gitDir, gitCommonDir).some((url) => gitConfigGlobMatches(pattern, url));
+    return (remoteUrls ?? readGitRemoteUrlsPureFsSync(gitDir, gitCommonDir)).some((url) => gitConfigGlobMatches(pattern, url));
   }
   return false;
 }
@@ -1722,7 +1743,7 @@ export async function detectSubmoduleGitlinkDriftPaths(
     );
     if (
       records.some((record) => !cleanLfs.has(record.path)) ||
-      (await detectSubmoduleGitlinkDriftPaths(subDir, subDisallowed)).length > 0
+      (await detectSubmoduleGitlinkDriftPaths(subDir, subDisallowed)).some((p) => !metadata(p))
     ) {
       dirtySet.add(subRelPath);
     }
@@ -1865,26 +1886,40 @@ function isCleanKnownLfsWorkingPath(worktreeRoot: string, relPath: string, recor
   return read?.sha256 === hash && read.stat.dev === stat.dev && read.stat.ino === stat.ino && read.stat.size === Number(expectedSize);
 }
 
+export function partitionGitPathArgs(paths: readonly string[], baseArgs: readonly string[], executable: string, windows = process.platform === 'win32'): string[][] {
+  const quotedUnits = (value: string): number => value.length + 2 + (value.match(/[\\"]/g)?.length ?? 0);
+  const base = windows ? quotedUnits(executable) + baseArgs.reduce((n, arg) => n + 1 + quotedUnits(arg), 0) : 0;
+  const limit = windows ? 30000 : 32768;
+  const groups: string[][] = [];
+  let group: string[] = [], used = base;
+  for (const p of paths) {
+    const size = windows ? 1 + quotedUnits(p) : Buffer.byteLength(p, 'utf8') + 1;
+    if (base + size > limit) throw new MissionSpecError('OPERATION_FAILED', 'Git path exceeds the safe command-line budget.');
+    if (group.length && (group.length >= 128 || used + size > limit)) { groups.push(group); group = []; used = base; }
+    group.push(p); used += size;
+  }
+  if (group.length) groups.push(group);
+  return groups;
+}
+
 export async function findCleanLfsWorkingPaths(worktreeRoot: string, relPaths: readonly string[]): Promise<Set<string>> {
   const clean = new Set<string>(), paths = [...new Set(relPaths)].sort();
   if (paths.length === 0) return clean;
   const records = new Map<string, string>();
-  const batches: string[][] = [];
-  let batch: string[] = [], bytes = 0;
-  for (const relPath of paths) {
-    const size = Buffer.byteLength(relPath, 'utf8') + 1;
-    if (batch.length > 0 && (batch.length >= 128 || bytes + size > 32768)) { batches.push(batch); batch = []; bytes = 0; }
-    batch.push(relPath); bytes += size;
-  }
-  if (batch.length > 0) batches.push(batch);
-  for (const group of batches) {
-    const attr = await runGit(worktreeRoot, ['--literal-pathspecs', 'check-attr', '-z', 'filter', '--', ...group]);
-    const fields = attr.stdout.split('\0'), lfs: string[] = [];
+  const lfs: string[] = [];
+  for (const group of partitionGitPathArgs(paths, [], '', false)) {
+    const attr = await runGit(worktreeRoot, ['--literal-pathspecs', 'check-attr', '-z', '--stdin', 'filter'], { input: `${group.join('\0')}\0` });
+    const fields = attr.stdout.split('\0');
     for (let i = 0; i + 2 < fields.length; i += 3) {
       if (fields[i + 1] === 'filter' && fields[i + 2] === 'lfs') lfs.push(fields[i]!);
     }
-    if (lfs.length === 0) continue;
-    const index = await runGit(worktreeRoot, ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', ...lfs]);
+  }
+  if (lfs.length === 0) return clean;
+  const state = inspectRepositoryGitConfigSync(worktreeRoot);
+  const trusted = resolveTrustedGitExecutableSync([state.worktreeRoot, state.gitAdminDir, state.gitCommonDir]);
+  const baseArgs = [...OBSERVATIONAL_GIT_CONFIG_ARGS, ...state.neutralizationArgs, `--git-dir=${state.gitAdminDir}`, `--work-tree=${state.worktreeRoot}`, '--literal-pathspecs', 'ls-files', '--stage', '-z', '--'];
+  for (const group of partitionGitPathArgs(lfs, baseArgs, trusted.gitExecutablePath)) {
+    const index = await runGit(worktreeRoot, ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', ...group]);
     for (const record of index.stdout.split('\0').filter(Boolean)) {
       const tab = record.indexOf('\t');
       if (tab > 0) records.set(record.slice(tab + 1), record);

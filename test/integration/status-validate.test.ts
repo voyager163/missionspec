@@ -20,6 +20,7 @@ import {
   indexHasSplitLinkExtension,
   parseAndAssertSupportedGitVersion,
   parseSystemAutoCrlfFromConfigText,
+  partitionGitPathArgs,
   readGlobalGitAutoCrlfPureFsSync,
   readGlobalGitUserNamePureFsSync,
   readWin32SystemAutoCrlfPureFsSync,
@@ -1036,9 +1037,14 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
 
   it('excludes nested MissionSpec metadata from submodule dirtiness and snapshots', async () => {
     const origin = makeInitializedRepo();
+    const deep = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(deep, 'seed.txt'), 'deep\n');
+    execFileSync('git', ['add', '.'], { cwd: deep });
+    execFileSync('git', ['commit', '-m', 'deep'], { cwd: deep });
     fs.mkdirSync(resolveSafeWorktreePath(origin, '.missionspec'));
     fs.writeFileSync(resolveSafeWorktreePath(origin, '.missionspec/state.txt'), 'one\n');
     fs.writeFileSync(resolveSafeWorktreePath(origin, 'seed.txt'), 'seed\n');
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', deep, '.missionspec/deep'], { cwd: origin });
     execFileSync('git', ['add', '.'], { cwd: origin });
     execFileSync('git', ['commit', '-m', 'seed'], { cwd: origin });
     const parent = makeInitializedRepo();
@@ -1046,6 +1052,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     execFileSync('git', ['commit', '-m', 'register submodule'], { cwd: parent });
     const sub = resolveSafeWorktreePath(parent, 'vendor/sub');
     const nested = resolveSafeWorktreePath(sub, '.missionspec/state.txt');
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '--recursive'], { cwd: sub });
     const baseline = await captureGitTwoLayerSnapshot(parent);
     fs.writeFileSync(nested, 'two\n');
     const first = await captureGitTwoLayerSnapshot(parent);
@@ -1057,6 +1064,9 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const second = await captureGitTwoLayerSnapshot(parent);
     expect(await getDirtyApplicationPaths(parent)).toEqual([]);
     expect(compareGitTwoLayerSnapshot(first, second).workingDriftPaths).toEqual([]);
+    fs.writeFileSync(resolveSafeWorktreePath(sub, '.missionspec/deep/seed.txt'), 'deep dirty\n');
+    expect(await getDirtyApplicationPaths(parent)).toEqual([]);
+    expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual([]);
     execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, '.missionspec/sub'], { cwd: parent });
     execFileSync('git', ['commit', '-m', 'register metadata gitlink'], { cwd: parent });
     fs.writeFileSync(resolveSafeWorktreePath(parent, '.missionspec/sub/seed.txt'), 'metadata dirty\n');
@@ -1114,6 +1124,14 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(readGlobalGitAutoCrlfPureFsSync(env, context)).toBe('input');
     expect(execFileSync('git', ['config', '--get', 'user.name'], { cwd: repo, env: { ...process.env, ...env }, encoding: 'utf8' }).trim()).toBe('Nested');
     expect(execFileSync('git', ['config', '--get', 'core.autocrlf'], { cwd: repo, env: { ...process.env, ...env }, encoding: 'utf8' }).trim()).toBe('input');
+    execFileSync('git', ['remote', 'remove', 'origin'], { cwd: repo });
+    fs.writeFileSync(path.join(repo, '.git', 'remote.cfg'), '[remote "origin"]\nurl = https://example.com/team/repo.git\n');
+    fs.appendFileSync(path.join(repo, '.git', 'config'), '\n[include]\npath = ./remote.cfg\n');
+    expect(readGlobalGitUserNamePureFsSync(env, context)).toBe('Nested');
+    fs.writeFileSync(path.join(repo, '.git', 'remote.cfg'), '');
+    execFileSync('git', ['config', 'extensions.worktreeConfig', 'true'], { cwd: repo });
+    execFileSync('git', ['config', '--worktree', 'remote.origin.url', 'https://example.com/team/repo.git'], { cwd: repo });
+    expect(readGlobalGitAutoCrlfPureFsSync(env, context)).toBe('input');
   });
 
   it('preserves global core.autocrlf without loading global Git configuration into child processes', async () => {
@@ -1179,12 +1197,12 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const secondHash = (await import('node:crypto')).createHash('sha256').update(second).digest('hex');
     const secondPointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${secondHash}\nsize ${second.length}\n`;
     const secondOid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: secondPointer, encoding: 'utf8' }).trim();
-    execFileSync('git', ['update-index', '--add', '--cacheinfo', `100644,${secondOid},second.bin`], { cwd: repo });
+    execFileSync('git', ['update-index', '--add', '--cacheinfo', `100644,${secondOid},second asset.bin`], { cwd: repo });
     execFileSync('git', ['commit', '-m', 'seed LFS pointer'], { cwd: repo });
     const marker = resolveSafeWorktreePath(repo, 'filter.marker');
     execFileSync('git', ['config', 'filter.lfs.clean', `"${process.execPath}" -e "require('fs').writeFileSync('${marker.replace(/\\/g, '/')}', 'ran')"`], { cwd: repo });
     fs.writeFileSync(resolveSafeWorktreePath(repo, 'asset.bin'), asset);
-    fs.writeFileSync(resolveSafeWorktreePath(repo, 'second.bin'), second);
+    fs.writeFileSync(resolveSafeWorktreePath(repo, 'second asset.bin'), second);
     expect(await getDirtyApplicationPaths(repo)).toEqual([]);
     const inode = fs.statSync(resolveSafeWorktreePath(repo, 'asset.bin')).ino;
     const readFile = fsDefault.readFileSync;
@@ -1217,6 +1235,14 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const binary = Buffer.from([0, 255, 1]);
     const binaryOid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: binary, encoding: 'utf8' }).trim();
     expect((await runGit(repo, ['cat-file', 'blob', binaryOid], { binary: true })).stdout).toEqual(binary);
+  });
+
+  it('bounds Windows Git path batches including executable and configuration arguments', () => {
+    const paths = Array.from({ length: 300 }, (_, i) => `long path ${i} ${'x'.repeat(120)}.bin`);
+    const groups = partitionGitPathArgs(paths, ['--git-dir=C:\\repo with space', '-c', 'filter.x.clean=tool', 'ls-files', '--'], 'C:\\Program Files\\Git\\bin\\git.exe', true);
+    expect(groups.length).toBeGreaterThan(1);
+    expect(groups.flat()).toEqual(paths);
+    expect(groups.every((g) => g.length <= 128)).toBe(true);
   });
 
   it('scans each object store once before and once after a single observation scope', async () => {

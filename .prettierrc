@@ -6,11 +6,11 @@
   "overrides": [
     {
       "files": "scripts/run-qualification.mjs",
-      "options": { "printWidth": 140 }
+      "options": { "printWidth": 180 }
     },
     {
       "files": ["scripts/release-helper.mjs", "test/unit/release-helper.test.ts"],
-      "options": { "printWidth": 120 }
+      "options": { "printWidth": 160 }
     }
   ]
 }
