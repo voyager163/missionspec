@@ -823,7 +823,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
 
     // Global user.name pure-fs attribution when repo user.name is unset
     execFileSync('git', ['config', '--unset', 'user.name'], { cwd: parentRepo });
-    fs.writeFileSync(path.join(helperDir, '.gitconfig'), '[user]\n\tname = Global Operator\n', 'utf8');
+    fs.writeFileSync(path.join(helperDir, 'identity.cfg'), '[user]\n\tname = Global Operator\n', 'utf8');
+    fs.writeFileSync(path.join(helperDir, '.gitconfig'), '[include]\n\tpath = ./identity.cfg\n', 'utf8');
     expect(readGlobalGitUserNamePureFsSync({ HOME: helperDir, USERPROFILE: helperDir })).toBe('Global Operator');
     const prevHome = process.env.HOME;
     try {
@@ -999,6 +1000,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.writeFileSync(path.join(common, 'inactive.cfg'), '[core]\n\tbare = true\n[extensions]\n\trefStorage = reftable\n', 'utf8');
     fs.appendFileSync(config, '\n[includeIf "onbranch:never-active"]\n\tpath = ./inactive.cfg\n', 'utf8');
     expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+    execFileSync('git', ['pack-refs', '--all', '--prune'], { cwd: repo });
     const linkedAdmin = path.resolve(linked, execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-dir'], { cwd: linked, encoding: 'utf8' }).trim());
     fs.mkdirSync(path.join(linkedAdmin, 'refs', 'heads'), { recursive: true });
     fs.writeFileSync(path.join(linkedAdmin, 'refs', 'heads', 'main'), `${'f'.repeat(40)}\n`);
@@ -1033,7 +1035,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const file = resolveSafeWorktreePath(repo, 'line-endings.txt');
     const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-global-crlf-')));
     tempDirs.push(home);
-    fs.writeFileSync(path.join(home, '.gitconfig'), '[core]\n\tautocrlf = true\n', 'utf8');
+    fs.writeFileSync(path.join(home, 'crlf.cfg'), '[core]\n\tautocrlf = true\n', 'utf8');
+    fs.writeFileSync(path.join(home, '.gitconfig'), '[include]\n\tpath = ./crlf.cfg\n', 'utf8');
     expect(readGlobalGitAutoCrlfPureFsSync({ HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home })).toBe('true');
     const old = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
     try {

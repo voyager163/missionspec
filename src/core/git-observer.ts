@@ -659,6 +659,19 @@ function gitConfigGlobMatches(pattern: string, value: string, ignoreCase = false
   return new RegExp(`${regex}$`, ignoreCase ? 'i' : '').test(value.replace(/\\/g, '/'));
 }
 
+function gitConfigConditionMatches(condition: string | null, gitDir: string, branch: string | null, configDir: string): boolean {
+  if (!condition) return false;
+  const lower = condition.toLowerCase();
+  if (lower.startsWith('onbranch:')) return branch !== null && gitConfigGlobMatches(condition.slice('onbranch:'.length), branch);
+  if (lower.startsWith('gitdir:') || lower.startsWith('gitdir/i:')) {
+    const insensitive = lower.startsWith('gitdir/i:');
+    const raw = condition.slice(insensitive ? 'gitdir/i:'.length : 'gitdir:'.length);
+    const pattern = raw.startsWith('~/') ? path.join(os.homedir(), raw.slice(2)) : raw.startsWith('./') ? path.join(configDir, raw.slice(2)) : path.isAbsolute(raw) ? raw : `**/${raw}`;
+    return gitConfigGlobMatches(pattern, gitDir, insensitive);
+  }
+  return false;
+}
+
 let cachedWin32SystemAutoCrlf: string | null | undefined;
 
 export function resetWin32SystemAutoCrlfCacheForTest(): void {
@@ -968,23 +981,8 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
     return headBranch;
   };
 
-  const includeIsActive = (condition: string | null, configDir: string): boolean => {
-    if (!condition) return false;
-    const lower = condition.toLowerCase();
-    if (lower.startsWith('onbranch:')) {
-      const branch = currentBranch();
-      return branch !== null && gitConfigGlobMatches(condition.slice('onbranch:'.length), branch);
-    }
-    if (lower.startsWith('gitdir:') || lower.startsWith('gitdir/i:')) {
-      const insensitive = lower.startsWith('gitdir/i:');
-      const raw = condition.slice(insensitive ? 'gitdir/i:'.length : 'gitdir:'.length);
-      const pattern = raw.startsWith('~/') ? path.join(os.homedir(), raw.slice(2))
-        : raw.startsWith('./') ? path.join(configDir, raw.slice(2))
-        : path.isAbsolute(raw) ? raw : `**/${raw}`;
-      return gitConfigGlobMatches(pattern, gitAdminDir, insensitive);
-    }
-    return false;
-  };
+  const includeIsActive = (condition: string | null, configDir: string): boolean =>
+    gitConfigConditionMatches(condition, gitAdminDir, condition?.toLowerCase().startsWith('onbranch:') ? currentBranch() : null, configDir);
 
   const validDriverName = (name: string): boolean =>
     name.length > 0 && !/[\0\r\n=]/.test(name) && !name.startsWith('-');
@@ -1192,7 +1190,7 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
 
   const neutralizationArgs: string[] = [];
   if (!hasLocalAutoCrlf) {
-    const globalAutoCrlf = readGlobalGitAutoCrlfPureFsSync() ?? readWin32SystemAutoCrlfPureFsSync();
+    const globalAutoCrlf = readGlobalGitAutoCrlfPureFsSync(process.env, { gitDir: gitAdminDir, gitCommonDir }) ?? readWin32SystemAutoCrlfPureFsSync();
     if (globalAutoCrlf) neutralizationArgs.push('-c', `core.autocrlf=${globalAutoCrlf}`);
   }
   for (const name of [...filterNames].sort()) {
@@ -1377,6 +1375,17 @@ function resolvePinnedRefOidSync(
   startRef: string,
 ): { leafRef: string; oid: string | null } {
   let curRef = startRef;
+  const packedOid = (ref: string): string | null => {
+    const packed = readPinnedRegularFileInRootSync(gitCommonDir, 'packed-refs', { required: false });
+    if (packed) for (const raw of packed.bytes.toString('utf8').split(/\r?\n/)) {
+      const line = raw.trim(), sep = line.indexOf(' ');
+      if (line && !line.startsWith('#') && !line.startsWith('^') && sep > 0 && line.slice(sep + 1).trim() === ref) {
+        const oid = line.slice(0, sep).trim().toLowerCase();
+        if (/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(oid)) return oid;
+      }
+    }
+    return null;
+  };
   for (let depth = 0; depth < 5; depth++) {
     if (!curRef.startsWith('refs/') || curRef.includes('\0') || curRef.includes('\\') || curRef.includes('..') || curRef.split('/').some((s) => !s || s === '.')) {
       throw new MissionSpecError('OPERATION_FAILED', `Invalid symbolic ref "${curRef}" in HEAD.`);
@@ -1384,6 +1393,7 @@ function resolvePinnedRefOidSync(
     const adminRef = readPinnedRegularFileInRootSync(gitAdminDir, curRef, { required: false });
     const commonRef = gitCommonDir !== gitAdminDir ? readPinnedRegularFileInRootSync(gitCommonDir, curRef, { required: false }) : null;
     const shared = /^refs\/(?:heads|tags|remotes)\//.test(curRef);
+    if (shared && !commonRef) { const oid = packedOid(curRef); if (oid) return { leafRef: curRef, oid }; }
     const selected = shared ? commonRef ?? adminRef : adminRef ?? commonRef;
     if (selected) {
       const val = selected.bytes.toString('utf8').trim();
@@ -1391,18 +1401,8 @@ function resolvePinnedRefOidSync(
       if (/^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(val)) return { leafRef: curRef, oid: val.toLowerCase() };
       throw new MissionSpecError('OPERATION_FAILED', `Malformed Git ref content in "${curRef}".`);
     }
-    const packed = readPinnedRegularFileInRootSync(gitCommonDir, 'packed-refs', { required: false });
-    if (packed) {
-      for (const rawLine of packed.bytes.toString('utf8').split(/\r?\n/)) {
-        const t = rawLine.trim();
-        if (!t || t.startsWith('#') || t.startsWith('^')) continue;
-        const sp = t.indexOf(' ');
-        if (sp > 0 && t.slice(sp + 1).trim() === curRef) {
-          const oid = t.slice(0, sp).trim().toLowerCase();
-          if (/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(oid)) return { leafRef: curRef, oid };
-        }
-      }
-    }
+    const oid = packedOid(curRef);
+    if (oid) return { leafRef: curRef, oid };
     return { leafRef: curRef, oid: null };
   }
   throw new MissionSpecError('OPERATION_FAILED', 'Symbolic ref indirection limit exceeded.');
@@ -1435,6 +1435,7 @@ function parseUserNameFromConfigText(rawConfigText: string): string | null {
 function readGlobalGitConfigValuePureFsSync(
   parser: (text: string) => string | null,
   sourceEnv: NodeJS.ProcessEnv = process.env,
+  context: { gitDir?: string; gitCommonDir?: string } = {},
 ): string | null {
   const candidates: string[] = [];
   const home = sourceEnv.HOME?.trim() || sourceEnv.USERPROFILE?.trim() || os.homedir();
@@ -1443,18 +1444,48 @@ function readGlobalGitConfigValuePureFsSync(
   else if (home && path.isAbsolute(home)) candidates.push(path.join(home, '.config', 'git', 'config'));
   if (home && path.isAbsolute(home)) candidates.push(path.join(home, '.gitconfig'));
 
+  const roots = [...new Set([home, xdg].filter((root): root is string => !!root && path.isAbsolute(root)))];
+  const branch = (): string | null => {
+    if (!context.gitDir) return null;
+    const head = readPinnedRegularFileInRootSync(context.gitDir, 'HEAD', { required: false, label: 'HEAD' });
+    const text = head?.bytes.toString('utf8').trim() ?? '';
+    if (!text.startsWith('ref:')) return null;
+    const ref = resolvePinnedRefOidSync(context.gitDir, context.gitCommonDir ?? context.gitDir, text.slice(4).trim()).leafRef;
+    return ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null;
+  };
+  const read = (cfgPath: string, depth: number, seen: Set<string>): string | null => {
+    if (depth > 8) return null;
+    const root = roots.find((r) => isInsideOrEqualDir(r, cfgPath));
+    if (!root) return null;
+    const rel = path.relative(root, cfgPath).split(path.sep).join('/');
+    const res = readPinnedRegularFileInRootSync(root, rel, { required: false, label: 'global git config' });
+    if (!res) return null;
+    const id = `${res.stat.dev}:${res.stat.ino}`;
+    if (seen.has(id)) return null;
+    const next = new Set(seen); next.add(id);
+    const text = res.bytes.toString('utf8');
+    let value = parser(text), section = '', sub: string | null = null;
+    for (const line of stripGitConfigCommentAndJoinLogicalLines(text)) {
+      if (line.startsWith('[')) {
+        const m = /^\[\s*([A-Za-z0-9-]+)(?:\s+"((?:\\.|[^"\\])*)")?\s*\]$/.exec(line);
+        section = m?.[1]?.toLowerCase() ?? ''; sub = m?.[2] ?? null; continue;
+      }
+      const eq = line.indexOf('='), key = (eq < 0 ? line : line.slice(0, eq)).trim().toLowerCase();
+      if (key !== 'path' || section !== 'include' && section !== 'includeif') continue;
+      if (section === 'includeif' && !gitConfigConditionMatches(sub, context.gitDir ?? '', branch(), path.dirname(cfgPath))) continue;
+      const raw = unquoteGitConfigValue(eq < 0 ? '' : line.slice(eq + 1));
+      if (!raw || raw.includes('\0') || raw.split(/[\\/]/).some((s) => s === '..')) continue;
+      const target = raw.startsWith('~/') ? path.join(home, raw.slice(2)) : path.isAbsolute(raw) ? raw : path.resolve(path.dirname(cfgPath), raw);
+      const included = read(target, depth + 1, next);
+      if (included !== null) value = included;
+    }
+    return value;
+  };
   let resolved: string | null = null;
   for (const cfgPath of candidates) {
     try {
-      const parentDir = path.dirname(cfgPath);
-      const baseName = path.basename(cfgPath);
-      const parentStat = fs.lstatSync(parentDir);
-      if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) continue;
-      const readRes = readPinnedRegularFileInRootSync(parentDir, baseName, { required: false });
-      if (readRes) {
-        const parsed = parser(readRes.bytes.toString('utf8'));
-        if (parsed) resolved = parsed;
-      }
+      const parsed = read(cfgPath, 0, new Set());
+      if (parsed) resolved = parsed;
     } catch {
       /* ignore inaccessible global config */
     }
@@ -1462,12 +1493,12 @@ function readGlobalGitConfigValuePureFsSync(
   return resolved;
 }
 
-export function readGlobalGitUserNamePureFsSync(sourceEnv: NodeJS.ProcessEnv = process.env): string | null {
-  return readGlobalGitConfigValuePureFsSync(parseUserNameFromConfigText, sourceEnv);
+export function readGlobalGitUserNamePureFsSync(sourceEnv: NodeJS.ProcessEnv = process.env, context?: { gitDir?: string; gitCommonDir?: string }): string | null {
+  return readGlobalGitConfigValuePureFsSync(parseUserNameFromConfigText, sourceEnv, context);
 }
 
-export function readGlobalGitAutoCrlfPureFsSync(sourceEnv: NodeJS.ProcessEnv = process.env): string | null {
-  return readGlobalGitConfigValuePureFsSync(parseSystemAutoCrlfFromConfigText, sourceEnv);
+export function readGlobalGitAutoCrlfPureFsSync(sourceEnv: NodeJS.ProcessEnv = process.env, context?: { gitDir?: string; gitCommonDir?: string }): string | null {
+  return readGlobalGitConfigValuePureFsSync(parseSystemAutoCrlfFromConfigText, sourceEnv, context);
 }
 
 async function streamNulGitlinkRecords(
@@ -1885,7 +1916,7 @@ export async function resolveHeadSha(
 export async function resolveGitUserName(worktreeRoot: string): Promise<string> {
   const state = inspectRepositoryGitConfigSync(worktreeRoot);
   if (state.userName) return state.userName;
-  const globalName = readGlobalGitUserNamePureFsSync();
+  const globalName = readGlobalGitUserNamePureFsSync(process.env, { gitDir: state.gitAdminDir, gitCommonDir: state.gitCommonDir });
   if (globalName) return globalName;
   const envAuthor = process.env.GIT_AUTHOR_NAME?.trim();
   if (envAuthor && !/[\0\r\n]/.test(envAuthor)) return envAuthor;

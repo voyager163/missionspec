@@ -309,6 +309,9 @@ describe('qualification HEAD portability', () => {
     fs.writeFileSync(path.join(f.gitDir, 'refs', 'heads', 'alias'), 'ref: refs/heads/main\n');
     fs.writeFileSync(path.join(admin, 'refs', 'heads', 'alias'), 'ref: refs/heads/missing\n');
     expect((await resolveQualificationWorkspace(linked)).sourceCheckout).toEqual({ kind: 'branch', ref: 'refs/heads/main' });
+    fs.rmSync(path.join(f.gitDir, 'refs', 'heads', 'alias'));
+    fs.appendFileSync(path.join(f.gitDir, 'packed-refs'), `${f.ws.headOid} refs/heads/alias\n`);
+    expect((await resolveQualificationWorkspace(linked)).sourceCheckout).toEqual({ kind: 'branch', ref: 'refs/heads/alias' });
   });
 });
 
