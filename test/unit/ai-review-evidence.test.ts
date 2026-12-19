@@ -34,11 +34,13 @@ async function verifyFinding({
   diffText,
   finding,
   readFileDiff,
+  expectedOutcome = 'confirmed',
 }: {
   changedFiles: string[];
   diffText: string;
   finding: { file: string; line?: number };
   readFileDiff?: (file: string) => string;
+  expectedOutcome?: 'confirmed' | 'refuted';
 }): Promise<{ primary: string; independent: string }> {
   const { runAiCodeReview } = await import(reviewModule);
   const calls: string[] = [];
@@ -67,7 +69,7 @@ async function verifyFinding({
     },
   });
   expect(calls).toHaveLength(2);
-  expect(artifact.findings[0]?.verification.outcome).toBe('confirmed');
+  expect(artifact.findings[0]?.verification.outcome).toBe(expectedOutcome);
   return { primary: calls[0]!, independent: calls[1]! };
 }
 
@@ -352,6 +354,28 @@ ${removed.join('\n')}
     }
   });
 
+  it('retains complete mode-only and rename-only global sections at exact boundaries', async () => {
+    const target = 'src/core/git-snapshot.ts';
+    const sections = [
+      'diff --git a/scripts/mode.mjs b/scripts/mode.mjs\nold mode 100644\nnew mode 100755\n',
+      'diff --git a/src/old.ts b/src/new.ts\nsimilarity index 100%\nrename from src/old.ts\nrename to src/new.ts\n',
+    ];
+    const base = fileDiff(target, hunk(1, ['+TARGET']));
+    for (const section of sections) {
+      const padding = 120000 - section.length - base.length;
+      const own = fileDiff(target, hunk(1, [`+TARGET${'x'.repeat(padding)}`]));
+      const global = section + '\n' + fileDiff('scripts/later.mjs', hunk(1, ['+LATER']));
+      const { independent } = await verifyFinding({
+        changedFiles: [target],
+        diffText: own + global,
+        finding: { file: target, line: 1 },
+      });
+      const diff = JSON.parse(independent).diff as string;
+      expect(diff).toContain(section);
+      expect(diff).not.toContain('diff --git a/scripts/later.mjs');
+    }
+  });
+
   it('matches quoted Git paths and renamed files without matching similar path names', async () => {
     const oldPath = 'src/odd [old].ts';
     const newPath = 'src/odd [new].ts';
@@ -377,6 +401,22 @@ rename to "src/odd [new].ts"
     expect(diff).toContain('rename from "src/odd [old].ts"\nrename to "src/odd [new].ts"\n');
     expect(diff).toContain('TARGET renamed');
     expect(diff).toContain('DECOY');
+
+    const octalPath = 'src/caf\u00e9.ts';
+    const octal = String.raw`diff --git "a/src/caf\303\251.ts" "b/src/caf\303\251.ts"
+index 1111111..2222222 100644
+--- "a/src/caf\303\251.ts"
++++ "b/src/caf\303\251.ts"
+@@ -1 +1 @@
+-old
++TARGET octal path
+`;
+    const { independent: quoted } = await verifyFinding({
+      changedFiles: [octalPath],
+      diffText: octal,
+      finding: { file: octalPath, line: 1 },
+    });
+    expect(JSON.parse(quoted).diff).toContain('TARGET octal path');
   });
 
   it('selects a real Git diff with valid old and new hunk counts', async () => {
@@ -490,5 +530,30 @@ new file mode 120000
       expect(JSON.parse(fallback).diff).toContain('TARGET from omitted file');
     }
     expect(requested).toEqual([target]);
+  });
+
+  it('reports an unavailable requested file instead of prioritizing a different fallback file', async () => {
+    const target = 'src/core/git-snapshot.ts';
+    const wrong = 'src/wrong.ts';
+    const earlier = fileDiff('scripts/earlier.mjs', hunk(1, ['+EARLIER']));
+    const requested: string[] = [];
+    for (const fallback of [fileDiff(wrong, hunk(1, ['+TARGET wrong file'])), '']) {
+      const { independent } = await verifyFinding({
+        changedFiles: ['scripts/earlier.mjs', target],
+        diffText: earlier,
+        finding: { file: target, line: 1 },
+        readFileDiff: (file) => {
+          requested.push(file);
+          return fallback;
+        },
+        expectedOutcome: 'refuted',
+      });
+      const diff = JSON.parse(independent).diff as string;
+      expect(diff.startsWith(`[finding file diff unavailable: "${target}"]\n`)).toBe(true);
+      expect(diff).toContain('diff --git a/scripts/earlier.mjs');
+      expect(diff).not.toContain(`diff --git a/${wrong}`);
+      expect(diff).not.toContain('TARGET wrong file');
+    }
+    expect(requested).toEqual([target, target]);
   });
 });

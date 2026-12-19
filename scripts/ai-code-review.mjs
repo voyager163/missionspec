@@ -328,6 +328,18 @@ function takeGlobalPrefix(text, budget) {
   if (!records.some(({ text: line }) => line.startsWith('diff --git ')))
     return text.slice(0, budget);
 
+  const sectionEnds = new Set();
+  let hasSection = false;
+  let lastRecordEnd = null;
+  for (const { text: line, index } of records) {
+    if (line.startsWith('diff --git ')) {
+      if (hasSection && lastRecordEnd !== null) sectionEnds.add(lastRecordEnd);
+      hasSection = true;
+    }
+    if (hasSection && line !== '\n' && line !== '\r\n') lastRecordEnd = index + line.length;
+  }
+  if (hasSection && lastRecordEnd !== null) sectionEnds.add(lastRecordEnd);
+
   let inHunk = false;
   let sectionStart = null;
   let sectionHeaderComplete = false;
@@ -354,7 +366,13 @@ function takeGlobalPrefix(text, budget) {
         return text.slice(0, sectionStart ?? start);
       }
     }
-    if (offset === budget && sectionStart !== null && !inHunk && !sectionHeaderComplete) {
+    if (
+      offset === budget &&
+      sectionStart !== null &&
+      !inHunk &&
+      !sectionHeaderComplete &&
+      !sectionEnds.has(offset)
+    ) {
       return text.slice(0, sectionStart);
     }
     if (offset >= budget) return text.slice(0, budget);
@@ -431,21 +449,24 @@ function selectTargetDiff(targets, line, budget) {
 function selectIndependentDiff(diffText, finding, changedFiles, readFileDiff) {
   const parsed = splitDiffSections(diffText);
   const paths = findingPaths(finding.file, changedFiles);
+  const known = paths.find((path) => changedFiles.includes(path));
   let targets = parsed.sections.filter((section) =>
     section.paths.some((path) => paths.includes(path)),
   );
 
-  if (targets.length === 0 && paths.length > 0 && readFileDiff) {
-    const known = paths.find((path) => changedFiles.includes(path));
-    if (known) {
-      const fileDiff = readFileDiff(known);
-      const sections = splitDiffSections(fileDiff).sections;
-      targets = sections.filter((section) => section.paths.some((path) => path === known));
-      if (targets.length === 0) targets = sections;
-    }
+  if (targets.length === 0 && known && readFileDiff) {
+    const fileDiff = readFileDiff(known);
+    const sections = splitDiffSections(fileDiff).sections;
+    targets = sections.filter((section) => section.paths.some((path) => path === known));
   }
 
-  if (targets.length === 0) return takeGlobalPrefix(diffText, independentDiffBudget);
+  if (targets.length === 0) {
+    if (!known) return takeGlobalPrefix(diffText, independentDiffBudget);
+    const marker = `[finding file diff unavailable: ${JSON.stringify(known)}]\n`;
+    const notice =
+      marker.length <= independentDiffBudget ? marker : '[finding file diff unavailable]\n';
+    return notice + takeGlobalPrefix(diffText, independentDiffBudget - notice.length);
+  }
   const ownDiff = selectTargetDiff(targets, findingLine(finding.line), independentDiffBudget);
   if (ownDiff.length === 0) return takeGlobalPrefix(diffText, independentDiffBudget);
 
