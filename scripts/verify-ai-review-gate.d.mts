@@ -70,7 +70,7 @@ export interface ReviewFinding {
   remediation?: string;
   verification?: {
     deployment: string;
-    outcome: 'confirmed' | 'refuted';
+    outcome: 'confirmed' | 'refuted' | 'unavailable';
     rationale: string;
   };
 }
