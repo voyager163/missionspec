@@ -58,6 +58,17 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
     ).rejects.toThrow(/Lock requests must be ordered/);
   });
 
+  it('invalidates inherited locks in deferred nested async contexts', async () => {
+    const dir = makeTempDir();
+    let deferred: (() => Promise<void>) | undefined;
+    await withOrderedLocks(dir, [{ kind: 'writer' }], async () => {
+      await withOrderedLocks(dir, [{ kind: 'change', targetId: 'nested' }], async () => {
+        deferred = () => withOrderedLocks(dir, [{ kind: 'archive' }], async () => {});
+      });
+    });
+    await expect(deferred!()).resolves.toBeUndefined();
+  });
+
   it('supports fault injection crash points and async barriers', async () => {
     faultInjector.armCrash('test_point', 1);
     await expect(faultInjector.hit('test_point')).rejects.toThrowError(SimulatedCrashError);

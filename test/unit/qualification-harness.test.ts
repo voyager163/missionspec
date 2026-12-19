@@ -387,6 +387,7 @@ describe('qualification HEAD portability', () => {
     }
     for (const args of [
       ['--literal-pathspecs', 'check-attr', '-z', 'filter', '--', 'asset.bin'],
+      ['--literal-pathspecs', 'check-attr', '-z', '--stdin', 'filter'],
       ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', 'asset.bin'],
       ['cat-file', '--batch-check'],
       ['cat-file', '--batch'],
@@ -425,7 +426,8 @@ describe('qualification HEAD portability', () => {
     fs.mkdirSync(path.join(admin, 'missionspec'), { recursive: true });
     fs.writeFileSync(path.join(admin, 'missionspec', 'worktree-id.json'), pretty({ schemaVersion: 1, sourceWorktreeId: crypto.randomUUID() }));
     fs.mkdirSync(path.join(admin, 'refs', 'heads'), { recursive: true });
-    fs.writeFileSync(path.join(admin, 'refs', 'heads', 'alias'), 'ref: refs/heads/main\n');
+    fs.writeFileSync(path.join(admin, 'refs', 'heads', 'alias'), 'ref: refs/heads/missing\n');
+    fs.writeFileSync(path.join(f.gitDir, 'refs', 'heads', 'alias'), 'ref: refs/heads/main\n');
     fs.writeFileSync(path.join(admin, 'HEAD'), 'ref: refs/heads/alias\n');
     fs.writeFileSync(path.join(f.gitDir, 'packed-refs'), `# pack-refs with: peeled fully-peeled sorted\n${f.ws.headOid} refs/heads/main\n`);
     fs.rmSync(path.join(f.gitDir, 'refs', 'heads', 'main'));
@@ -435,8 +437,6 @@ describe('qualification HEAD portability', () => {
       headOid: f.ws.headOid,
       sourceCheckout: { kind: 'branch', ref: 'refs/heads/main' },
     });
-    fs.writeFileSync(path.join(f.gitDir, 'refs', 'heads', 'alias'), 'ref: refs/heads/main\n');
-    fs.writeFileSync(path.join(admin, 'refs', 'heads', 'alias'), 'ref: refs/heads/missing\n');
     expect((await resolveQualificationWorkspace(linked)).sourceCheckout).toEqual({
       kind: 'branch',
       ref: 'refs/heads/main',
@@ -447,6 +447,9 @@ describe('qualification HEAD portability', () => {
       kind: 'branch',
       ref: 'refs/heads/alias',
     });
+    fs.writeFileSync(path.join(admin, 'refs', 'heads', 'private-only'), `${f.ws.headOid}\n`);
+    fs.writeFileSync(path.join(admin, 'HEAD'), 'ref: refs/heads/private-only\n');
+    await expect(resolveQualificationWorkspace(linked)).rejects.toThrow(/HEAD object mismatch/);
   });
 });
 

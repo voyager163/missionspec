@@ -21,6 +21,7 @@ import {
   parseAndAssertSupportedGitVersion,
   parseSystemAutoCrlfFromConfigText,
   partitionGitPathArgs,
+  readPinnedRegularFileInRootSync,
   readGlobalGitAutoCrlfPureFsSync,
   readGlobalGitUserNamePureFsSync,
   readWin32SystemAutoCrlfPureFsSync,
@@ -1011,6 +1012,10 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.writeFileSync(path.join(linkedAdmin, 'refs', 'heads', 'main'), `${'f'.repeat(40)}\n`);
     fs.writeFileSync(path.join(linkedAdmin, 'HEAD'), 'ref: refs/heads/main\n');
     expect(await resolveHeadSha(linked)).toBe(execFileSync('git', ['rev-parse', 'main'], { cwd: repo, encoding: 'utf8' }).trim());
+    fs.writeFileSync(path.join(linkedAdmin, 'refs', 'heads', 'private-only'), `${'e'.repeat(40)}\n`);
+    fs.writeFileSync(path.join(linkedAdmin, 'HEAD'), 'ref: refs/heads/private-only\n');
+    expect(await resolveHeadSha(linked)).toBeNull();
+    expect(() => execFileSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: linked, stdio: 'ignore' })).toThrow();
   });
 
   it('accepts submodule administrative directories registered under a linked worktree', async () => {
@@ -1243,6 +1248,26 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(groups.length).toBeGreaterThan(1);
     expect(groups.flat()).toEqual(paths);
     expect(groups.every((g) => g.length <= 128)).toBe(true);
+  });
+
+  it('rejects in-place file changes during streaming and non-UTF-8 Git paths', async () => {
+    const repo = makeInitializedRepo(), file = resolveSafeWorktreePath(repo, 'large.bin');
+    fs.writeFileSync(file, Buffer.alloc(128 * 1024, 1));
+    const inode = fs.statSync(file).ino, real = fsDefault.readSync;
+    let changed = false;
+    const spy = vi.spyOn(fsDefault, 'readSync').mockImplementation((...args) => {
+      const n = Reflect.apply(real, fsDefault, args);
+      if (!changed && typeof args[0] === 'number' && fs.fstatSync(args[0]).ino === inode) { changed = true; fs.appendFileSync(file, Buffer.from([2])); }
+      return n;
+    });
+    syncBuiltinESMExports();
+    try { expect(() => readPinnedRegularFileInRootSync(repo, 'large.bin', { required: true, hashOnly: true })).toThrow(/changed while reading/i); }
+    finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    if (process.platform !== 'win32') {
+      try { fs.writeFileSync(Buffer.concat([Buffer.from(`${repo}${path.sep}`), Buffer.from([0x80])]), 'bad'); }
+      catch (err) { if ((err as NodeJS.ErrnoException).code === 'EILSEQ') return; throw err; }
+      await expect(getDirtyApplicationPaths(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
+    }
   });
 
   it('scans each object store once before and once after a single observation scope', async () => {

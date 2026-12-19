@@ -29,7 +29,7 @@ export interface LockFilePayload {
   acquiredAt: string;
 }
 
-type HeldLockEntry = { kind: LockKind; rank: number; key: string };
+type HeldLockEntry = { kind: LockKind; rank: number; key: string; active: boolean };
 type HeldLockMap = Map<string, HeldLockEntry[]>;
 
 const defaultActiveLocksPerDir: HeldLockMap = new Map();
@@ -108,7 +108,7 @@ export async function acquireSingleLock(
   const reqRank = LOCK_RANK[req.kind];
   const reqKey = `${req.kind}:${req.targetId ?? ''}`;
   for (const h of held) {
-    if (h.rank > reqRank || (h.rank === reqRank && h.key >= reqKey)) {
+    if (h.active && (h.rank > reqRank || (h.rank === reqRank && h.key >= reqKey))) {
       throw new MissionSpecError(
         'OPERATION_FAILED',
         `Lock hierarchy violation: cannot acquire ${reqKey} (rank ${reqRank}) while holding ${h.key} (rank ${h.rank}). Required order: archive -> writer -> change -> transaction.`,
@@ -140,7 +140,8 @@ export async function acquireSingleLock(
         fs.closeSync(fd);
       }
 
-      const nextHeld = [...(activeLocksPerDir.get(missionSpecGitDir) ?? []), { kind: req.kind, rank: reqRank, key: reqKey }];
+      const entry = { kind: req.kind, rank: reqRank, key: reqKey, active: true };
+      const nextHeld = [...(activeLocksPerDir.get(missionSpecGitDir) ?? []), entry];
       activeLocksPerDir.set(missionSpecGitDir, nextHeld);
 
       let released = false;
@@ -150,10 +151,11 @@ export async function acquireSingleLock(
         release: () => {
           if (released) return;
           released = true;
+          entry.active = false;
           const currentHeld = activeLocksPerDir.get(missionSpecGitDir) ?? [];
           activeLocksPerDir.set(
             missionSpecGitDir,
-            currentHeld.filter((item) => item.key !== reqKey),
+            currentHeld.filter((item) => item !== entry),
           );
           try {
             if (fs.existsSync(lockPath)) {

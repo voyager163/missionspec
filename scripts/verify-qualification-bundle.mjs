@@ -252,6 +252,7 @@ export const EXPECTED_DIRECTED_HANDOFFS = [
 
 const HEX_64_RE = /^[0-9a-f]{64}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /**
  * Validates sections 1-8 of an unsigned MissionSpec v1 six-client qualification payload.
@@ -480,8 +481,8 @@ export function verifyQualificationPayload(bundleWithoutAttestation, options = {
       errors.push('Invalid reapprovalAndArchiveRecovery.');
     }
   }
+  const badHex = (v) => typeof v === 'string' && REPEATED_HEX_64_RE.test(v);
   if (!allowSynthetic) {
-    const badHex = (v) => typeof v === 'string' && REPEATED_HEX_64_RE.test(v);
     if (b.isSyntheticSelfTest === true) errors.push('Synthetic bundle rejected.');
     if (badHex(b.packageTarballSha256)) errors.push('Synthetic packageTarballSha256.');
     for (const cid of REQUIRED_CLIENTS) {
@@ -489,11 +490,13 @@ export function verifyQualificationPayload(bundleWithoutAttestation, options = {
     }
     if (!allowLegacy) {
       if (badHex(ra?.initialRevision) || badHex(ra?.reapprovedRevision)) errors.push('Synthetic reapproval revision.');
-      const sc = b.sourceCheckout;
-      const validSc = sc && typeof sc === 'object' && !Array.isArray(sc) && Object.keys(sc).length === 2 && ((sc.kind === 'branch' && typeof sc.ref === 'string' && sc.ref.startsWith('refs/heads/')) || (sc.kind === 'detached' && typeof sc.oid === 'string' && /^[0-9a-f]{40}$/.test(sc.oid)));
-      if (typeof b.sourceWorktreeId !== 'string' || !b.sourceWorktreeId.trim() || !validSc || typeof b.headOid !== 'string' || !/^[0-9a-f]{40}$/.test(b.headOid) || /^([0-9a-f])\1{39}$/.test(b.headOid) || typeof b.packageJsonSha256 !== 'string' || !HEX_64_RE.test(b.packageJsonSha256) || badHex(b.packageJsonSha256)) {
-        errors.push('Missing or invalid production qualification context (sourceWorktreeId, sourceCheckout, headOid, packageJsonSha256).');
-      }
+    }
+  }
+  if (!allowLegacy) {
+    const sc = b.sourceCheckout;
+    const validSc = sc && typeof sc === 'object' && !Array.isArray(sc) && Object.keys(sc).length === 2 && ((sc.kind === 'branch' && typeof sc.ref === 'string' && sc.ref.startsWith('refs/heads/')) || (sc.kind === 'detached' && typeof sc.oid === 'string' && /^[0-9a-f]{40}$/.test(sc.oid) && sc.oid === b.headOid));
+    if (typeof b.sourceWorktreeId !== 'string' || !UUID_V4_RE.test(b.sourceWorktreeId) || !validSc || typeof b.headOid !== 'string' || !/^[0-9a-f]{40}$/.test(b.headOid) || /^([0-9a-f])\1{39}$/.test(b.headOid) || typeof b.packageJsonSha256 !== 'string' || !HEX_64_RE.test(b.packageJsonSha256) || (!allowSynthetic && badHex(b.packageJsonSha256))) {
+      errors.push('Missing or invalid production qualification context (sourceWorktreeId, sourceCheckout, headOid, packageJsonSha256).');
     }
   }
   const payloadObj = { ...b };

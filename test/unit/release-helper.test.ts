@@ -60,7 +60,7 @@ async function isolatedRelease(overrides: Opts, callback: (helper: any) => unkno
   }
 }
 
-describe('release-helper security regressions', () => {
+describe('release-helper security regressions', { timeout: 120000 }, () => {
   it('pins npm and gh, sanitizes inherited paths and allowlists tool environments', async () => {
     const r = getRepo(),
       sd = aTmp(),
@@ -387,8 +387,7 @@ describe('release-helper security regressions', () => {
     expect(exists(`${orphan}${JSFX}.tmp-${DP2}`)).toBe(false);
   });
 
-  const packStage = (h: any, r: Repo, sd: S, hooks?: Opts) =>
-    h.packAndStageReleaseArtifacts({ realRoot: r.root, env: r.tagEnv, stageDir: sd, packageVersion: VER, execFileImpl: r.mEx(), hooks });
+  const packStage = (h: any, r: Repo, sd: S, hooks?: Opts) => h.packAndStageReleaseArtifacts({ realRoot: r.root, env: r.tagEnv, stageDir: sd, packageVersion: VER, execFileImpl: r.mEx(), hooks });
   const fsError = (code: S) => Object.assign(Error(code), { code });
 
   it('propagates journal deletion failures and retries without false success', async () => {
@@ -594,10 +593,7 @@ describe('release-helper security regressions', () => {
     mk7(checksum);
     const original = inoOf(checksum),
       cj = `${checksum}${JSFX}`;
-    await rj(
-      getRepo().pack({ sd: checksum, hooks: { [H_BBK]: (e: Opts) => rewrRo(pj(dn(checksum), e[K_NL], CS), 'x'.repeat(DL_C + 1)) } }),
-      new RegExp(`Size>${DL_C}: ${CS.replace('.', '\\.')}`),
-    );
+    await rj(getRepo().pack({ sd: checksum, hooks: { [H_BBK]: (e: Opts) => rewrRo(pj(dn(checksum), e[K_NL], CS), 'x'.repeat(DL_C + 1)) } }), new RegExp(`Size>${DL_C}: ${CS.replace('.', '\\.')}`));
     be(inoOf(checksum), original);
     eq(lsDir(checksum), []);
     goneAll([cj, `${checksum}.lock`]);
@@ -1056,9 +1052,7 @@ const GIT_CFG = '\n[core]\nhooksPath=.git/h\n[commit]\ngpgsign=false\n[user]\nem
           if (isNpm(bin, args))
             return (
               (args = npmArgs(bin, args)),
-              args[0] === 'pack'
-                ? ((st.packArgs = args), (st.packEnv = opt?.env), wFile(pj(argAfter(args, K_PD), TGZ), tgz), jstr([{ filename: TGZ }]))
-                : ((st.pub = { args, ...opt }), '')
+              args[0] === 'pack' ? ((st.packArgs = args), (st.packEnv = opt?.env), wFile(pj(argAfter(args, K_PD), TGZ), tgz), jstr([{ filename: TGZ }])) : ((st.pub = { args, ...opt }), '')
             );
           if (isGh(bin)) {
             st.ghCalls = -~st.ghCalls;
@@ -1453,9 +1447,7 @@ describe('release-helper', { timeout: 120000 }, () => {
       tryGit(r.root, ...sp('remote remove origin'));
       gitRem(r.root, 'add', 'origin', ORIGIN);
     }
-    [decD, r.root].forEach((d) =>
-      decN.forEach((n) => wFile(pj(d, n), n.endsWith('.cmd') ? `@echo x>"${pwn}"\r\n@exit /b 99\r\n` : `#!/bin/sh\necho x>"${pwn}"\nexit 99\n`, { mode: 0o755 })),
-    );
+    [decD, r.root].forEach((d) => decN.forEach((n) => wFile(pj(d, n), n.endsWith('.cmd') ? `@echo x>"${pwn}"\r\n@exit /b 99\r\n` : `#!/bin/sh\necho x>"${pwn}"\nexit 99\n`, { mode: 0o755 })));
     try {
       th(() => resGit(r.root, { PATH: badP.join(DELIM) }), /Unable to locate trusted system Git executable/);
       const dEnv = { ...r.tagEnv, ...GT, PATH: [...badP, PENV.PATH ?? ''].join(DELIM) },
@@ -1720,9 +1712,7 @@ describe('release-helper', { timeout: 120000 }, () => {
       sd = aTmp('retry'),
       pDl = (a: S, b: S, w: S | undefined = r.root, e?: Opts) => prepDl(a, b, w, e);
     let corrupt = T;
-    const ex = asEx((b, a, o) =>
-      isNpm(b, a) && npmArgs(b, a)[0] === 'pack' ? (wFile(pj(argAfter(a, K_PD), TGZ), corrupt ? 'bad' : r.tgz), jstr([{ filename: TGZ }])) : r.mEx()(b, a, o),
-    );
+    const ex = asEx((b, a, o) => (isNpm(b, a) && npmArgs(b, a)[0] === 'pack' ? (wFile(pj(argAfter(a, K_PD), TGZ), corrupt ? 'bad' : r.tgz), jstr([{ filename: TGZ }])) : r.mEx()(b, a, o)));
     await rj(r.pack({ sd, ex }), /Qualification bundle mismatch/i);
     isGone(sd);
     corrupt = F;

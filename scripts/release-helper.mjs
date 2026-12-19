@@ -101,8 +101,7 @@ s-runner/_work/_tool/',
   }
   const nodeBin = node();
   const npmBin =
-    find(WIN ? ['npm.exe', 'npm.cmd'] : ['npm']) ??
-    (nodeBin ? (trusted(pj(dn(nodeBin), 'npm')) ?? trusted(pj(dn(nodeBin), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), F)) : N);
+    find(WIN ? ['npm.exe', 'npm.cmd'] : ['npm']) ?? (nodeBin ? (trusted(pj(dn(nodeBin), 'npm')) ?? trusted(pj(dn(nodeBin), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), F)) : N);
   must(nodeBin, 'Unable to locate trusted system Node executable');
   must(npmBin, 'Unable to locate trusted system npm executable; install npm in a directory whose parents are not group- or world-writable');
   if (WIN && lc(npmBin).endsWith('.cmd')) {
@@ -856,9 +855,7 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
   rdAuto = (rt, rel, pfx, m) => (isDef(m) ? rdCap(rt, rel, pfx, m) : rdWt(rt, rel, pfx)),
   rdFile = (rt, rel, pfx, m) => {
     const r = hasTxt(rt) ? pres(rt) : '';
-    return !r || !getBind(r)[1]
-      ? rdAuto(rt, rel, pfx, m)
-      : inStg(r, () => (!isDef(pfx) && hasTxt(rel) && !/[\\/]/.test(rel) ? wSha(rdPin(rel, r, U, m)) : rdAuto('.', rel, pfx, m)));
+    return !r || !getBind(r)[1] ? rdAuto(rt, rel, pfx, m) : inStg(r, () => (!isDef(pfx) && hasTxt(rel) && !/[\\/]/.test(rel) ? wSha(rdPin(rel, r, U, m)) : rdAuto('.', rel, pfx, m)));
   },
   wrStage = (sd, fn, c, exp) => {
     chkNm(fn);
@@ -952,12 +949,7 @@ ess'
         .split(/\r?\n/)
         .forEach((l, i) => {
           const t = l.trim();
-          if (
-            t &&
-            !/^[#;]/.test(t) &&
-            /registry|^\/\/|\/\/[^/]+:|(?:^|:|_)(?:auth|token|password)/i.test(t) &&
-            !/^(?:@msn-control:)?registry=https:\/\/registry\.npmjs\.org\/?$/.test(t)
-          )
+          if (t && !/^[#;]/.test(t) && /registry|^\/\/|\/\/[^/]+:|(?:^|:|_)(?:auth|token|password)/i.test(t) && !/^(?:@msn-control:)?registry=https:\/\/registry\.npmjs\.org\/?$/.test(t))
             fail(`Bad registry in .npmrc at line ${i + 1}`);
         });
     }
@@ -1816,10 +1808,7 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
     must(res.status === 200, `HTTP ${res.status}`);
     const body = await res.text(),
       m = (revTag(rt, env, t0, ex, v.shas[2]), verifyStageArtifactsSync(sCtx), pJson(body, url));
-    must(
-      (!isDef(m?.name) || m.name === t0[K_PN]) && (!isDef(m?.version) || m.version === t0[K_PV]) && m?.dist?.shasum === dg.sha1 && m?.dist?.integrity === dg.integrity,
-      'Npm digest',
-    );
+    must((!isDef(m?.name) || m.name === t0[K_PN]) && (!isDef(m?.version) || m.version === t0[K_PV]) && m?.dist?.shasum === dg.sha1 && m?.dist?.integrity === dg.integrity, 'Npm digest');
     return { action: A_VE, registryUrl: url };
   },
   mkGhEnv = (s, d, p) => {
@@ -1890,9 +1879,7 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
           chkRem();
         },
         chkR = (r, dr2, eid) =>
-          isObj(r) && posI(r.id) && (!eid || r.id === eid) && isArr(r.assets) && typeof r.draft === 'boolean' && (!isDef(dr2) || r.draft === dr2) && r.tag_name === tag
-            ? r
-            : badR(),
+          isObj(r) && posI(r.id) && (!eid || r.id === eid) && isArr(r.assets) && typeof r.draft === 'boolean' && (!isDef(dr2) || r.draft === dr2) && r.tag_name === tag ? r : badR(),
         byId = (i, d) => chkR(api(`${relP}/${i}`), d, i),
         tagR = () => {
           try {
@@ -1949,14 +1936,7 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
             runIn(
               ex,
               ghTool.bin,
-              [
-                ...sp(`api --method POST https://uploads.github.com/${relP}/${id}/assets?name=${enc(n)} -H`),
-                `Content-Type: ${OCT}`,
-                '-H',
-                `Content-Length: ${b.byteLength}`,
-                '--input',
-                '-',
-              ],
+              [...sp(`api --method POST https://uploads.github.com/${relP}/${id}/assets?name=${enc(n)} -H`), `Content-Type: ${OCT}`, '-H', `Content-Length: ${b.byteLength}`, '--input', '-'],
               cwd,
               gE,
               b,

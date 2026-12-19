@@ -125,7 +125,13 @@ function execFileWithInputAsync(
   });
 }
 
-function gitOutputText(value: unknown): string { return Buffer.isBuffer(value) ? value.toString('utf8') : typeof value === 'string' ? value : ''; }
+function gitOutputText(value: unknown, fatal = false): string {
+  if (Buffer.isBuffer(value)) {
+    if (!fatal) return value.toString('utf8');
+    try { return FATAL_UTF8_DECODER.decode(value); } catch { throw new MissionSpecError('OPERATION_FAILED', 'Unsupported non-UTF-8 Git pathname.'); }
+  }
+  return typeof value === 'string' ? value : '';
+}
 function gitOutputBuffer(value: unknown): Buffer { return Buffer.isBuffer(value) ? value : Buffer.from(typeof value === 'string' ? value : '', 'utf8'); }
 
 const OBSERVATIONAL_GIT_ENV_ALLOWLIST = [
@@ -347,18 +353,22 @@ export function readPinnedRegularFileInRootSync(
     fileFd = fs.openSync(leafName, fileFlags);
     const fileStat = fs.fstatSync(fileFd);
     if (!fileStat.isFile() || fileStat.dev !== fileLstat.dev || fileStat.ino !== fileLstat.ino) throw new MissionSpecError('OPERATION_FAILED', `File changed while opening ${label}.`);
+    const before = fs.fstatSync(fileFd, { bigint: true });
+    const stable = (a: fs.BigIntStats, b: fs.BigIntStats): boolean =>
+      a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
     let bytes = Buffer.alloc(0);
     let sha256: string | undefined;
     if (options.hashOnly) {
       const hash = crypto.createHash('sha256');
       const chunk = Buffer.allocUnsafe(64 * 1024);
-      let count: number;
-      while ((count = fs.readSync(fileFd, chunk, 0, chunk.length, null)) > 0) hash.update(chunk.subarray(0, count));
+      let count: number, total = 0n;
+      while ((count = fs.readSync(fileFd, chunk, 0, chunk.length, null)) > 0) { hash.update(chunk.subarray(0, count)); total += BigInt(count); }
+      if (total !== before.size) throw new MissionSpecError('OPERATION_FAILED', `File changed while reading ${label}.`);
       sha256 = hash.digest('hex');
     } else bytes = fs.readFileSync(fileFd);
     verifyPinnedDirs();
-    const postLeaf = fs.lstatSync(resolvedTarget);
-    if (postLeaf.isSymbolicLink() || !postLeaf.isFile() || postLeaf.dev !== fileStat.dev || postLeaf.ino !== fileStat.ino) {
+    const after = fs.fstatSync(fileFd, { bigint: true }), postLeaf = fs.lstatSync(resolvedTarget, { bigint: true });
+    if (postLeaf.isSymbolicLink() || !postLeaf.isFile() || !stable(before, after) || !stable(before, postLeaf) || BigInt(bytes.length) !== (options.hashOnly ? 0n : before.size)) {
       throw new MissionSpecError('OPERATION_FAILED', `Target changed while reading ${label}.`);
     }
     return { bytes, absPath: resolvedTarget, stat: fileStat, ...(sha256 ? { sha256 } : {}) };
@@ -1441,16 +1451,16 @@ function resolvePinnedRefOidSync(
     }
     const adminRef = readPinnedRegularFileInRootSync(gitAdminDir, curRef, { required: false });
     const commonRef = gitCommonDir !== gitAdminDir ? readPinnedRegularFileInRootSync(gitCommonDir, curRef, { required: false }) : adminRef;
-    const shared = /^refs\/(?:heads|tags|remotes)\//.test(curRef);
-    if (shared && !commonRef) { const oid = packedOid(curRef); if (oid) return { leafRef: curRef, oid }; }
-    const selected = shared ? commonRef ?? adminRef : adminRef ?? commonRef;
+    const privateRef = /^refs\/(?:bisect|worktree|rewritten)(?:\/|$)/.test(curRef);
+    if (!privateRef && !commonRef) { const oid = packedOid(curRef); if (oid) return { leafRef: curRef, oid }; }
+    const selected = privateRef ? adminRef : commonRef;
     if (selected) {
       const val = selected.bytes.toString('utf8').trim();
       if (val.startsWith('ref:')) { curRef = val.slice(4).trim(); continue; }
       if (/^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(val)) return { leafRef: curRef, oid: val.toLowerCase() };
       throw new MissionSpecError('OPERATION_FAILED', `Malformed Git ref content in "${curRef}".`);
     }
-    const oid = packedOid(curRef);
+    const oid = privateRef ? null : packedOid(curRef);
     if (oid) return { leafRef: curRef, oid };
     return { leafRef: curRef, oid: null };
   }
@@ -1584,8 +1594,10 @@ async function streamNulGitlinkRecords(
     });
     let carry = Buffer.alloc(0);
     let stderrText = '';
+    let failed = false;
+    const fail = (err: unknown): void => { if (!failed) { failed = true; child.kill(); reject(err); } };
     const consumeRecord = (recBuf: Buffer) => {
-      const raw = recBuf.toString('utf8');
+      const raw = gitOutputText(recBuf, true);
       const tagged = /^[HSMRCK?] /.test(raw);
       const skipWorktree = raw.startsWith('S ');
       const rec = tagged ? raw.slice(2) : raw;
@@ -1602,25 +1614,25 @@ async function streamNulGitlinkRecords(
       }
     };
     child.stdout.on('data', (chunk: Buffer) => {
-      let buf = carry.length > 0 ? Buffer.concat([carry, chunk]) : chunk;
-      let nulIdx = buf.indexOf(0);
-      while (nulIdx !== -1) {
-        consumeRecord(buf.subarray(0, nulIdx));
-        buf = buf.subarray(nulIdx + 1);
-        nulIdx = buf.indexOf(0);
-      }
-      if (buf.length > 1024 * 1024) {
-        child.kill();
-        reject(new MissionSpecError('OPERATION_FAILED', 'Oversized record in git stream.'));
-        return;
-      }
-      carry = Buffer.from(buf);
+      if (failed) return;
+      try {
+        let buf = carry.length > 0 ? Buffer.concat([carry, chunk]) : chunk;
+        let nulIdx = buf.indexOf(0);
+        while (nulIdx !== -1) {
+          consumeRecord(buf.subarray(0, nulIdx));
+          buf = buf.subarray(nulIdx + 1);
+          nulIdx = buf.indexOf(0);
+        }
+        if (buf.length > 1024 * 1024) throw new MissionSpecError('OPERATION_FAILED', 'Oversized record in git stream.');
+        carry = Buffer.from(buf);
+      } catch (err) { fail(err); }
     });
     child.stderr.on('data', (chunk: Buffer) => {
       if (stderrText.length < 4096) stderrText += chunk.toString('utf8');
     });
     child.on('error', reject);
     child.on('close', (code) => {
+      if (failed) return;
       if (code !== 0) {
         if (allowExitFailure) {
           resolve();
@@ -1629,7 +1641,7 @@ async function streamNulGitlinkRecords(
         reject(new MissionSpecError('OPERATION_FAILED', `git ${subArgs[0]} failed: ${stderrText.trim()}`));
         return;
       }
-      if (carry.length > 0) consumeRecord(carry);
+      if (carry.length > 0) { try { consumeRecord(carry); } catch (err) { fail(err); return; } }
       resolve();
     });
   });
@@ -1784,6 +1796,7 @@ export async function runGit(
     state.gitCommonDir,
   ]);
   const restArgs = args[0] === '--no-optional-locks' ? args.slice(1) : args;
+  const pathname = restArgs.some((arg) => ['status', 'ls-files', 'ls-tree', 'check-attr', '--name-only'].includes(arg));
   const gitArgs = [
     ...OBSERVATIONAL_GIT_CONFIG_ARGS,
     ...state.neutralizationArgs,
@@ -1801,18 +1814,18 @@ export async function runGit(
       windowsHide: true,
       env,
     };
-    const output = options?.input === undefined && !options?.binary
+    const output = options?.input === undefined && !options?.binary && !pathname
       ? await execFileAsync(trustedGit.gitExecutablePath, gitArgs, { ...execOptions, encoding: 'utf8' })
       : await execFileWithInputAsync(trustedGit.gitExecutablePath, gitArgs, execOptions, options?.input ?? '');
     verifyConfigStampsUnchangedSync(state.configStamps);
-    return { stdout: options?.binary ? gitOutputBuffer(output.stdout) : gitOutputText(output.stdout), stderr: gitOutputText(output.stderr), exitCode: 0 };
+    return { stdout: options?.binary ? gitOutputBuffer(output.stdout) : gitOutputText(output.stdout, pathname), stderr: gitOutputText(output.stderr), exitCode: 0 };
   } catch (err: unknown) {
     if (err instanceof MissionSpecError) throw err;
     verifyConfigStampsUnchangedSync(state.configStamps);
     const e = err as { stdout?: string | Buffer; stderr?: string | Buffer; code?: number | string };
     const exitCode = typeof e.code === 'number' ? e.code : 1;
     if (options?.allowFailure) {
-      return { stdout: options.binary ? gitOutputBuffer(e.stdout) : gitOutputText(e.stdout), stderr: gitOutputText(e.stderr), exitCode };
+      return { stdout: options.binary ? gitOutputBuffer(e.stdout) : gitOutputText(e.stdout, pathname), stderr: gitOutputText(e.stderr), exitCode };
     }
     throw new MissionSpecError(
       'OPERATION_FAILED',

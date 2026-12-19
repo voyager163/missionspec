@@ -1520,5 +1520,13 @@ describe('Transaction Recovery, Multi-Step Git-Edit Consent, and Desktop Adapter
       bad.reapprovalAndArchiveRecovery.initialRevision = value;
       expect(verifyQualificationBundle(bad, { allowSynthetic: true }).errors).toContain('Invalid reapprovalAndArchiveRecovery.');
     }
+    const badId = structuredClone(validBundle);
+    badId.sourceWorktreeId = 'not-a-uuid';
+    expect(verifyQualificationBundle(badId, { allowSynthetic: true }).errors).toContain('Missing or invalid production qualification context (sourceWorktreeId, sourceCheckout, headOid, packageJsonSha256).');
+    const detached = structuredClone(validBundle);
+    detached.sourceCheckout = { kind: 'detached', oid: 'f'.repeat(40) };
+    expect(verifyQualificationBundle(detached, { allowSynthetic: true }).errors).toContain('Missing or invalid production qualification context (sourceWorktreeId, sourceCheckout, headOid, packageJsonSha256).');
+    detached.sourceCheckout.oid = detached.headOid;
+    expect(verifyQualificationBundle(detached, { allowSynthetic: true }).valid).toBe(true);
   });
 });
