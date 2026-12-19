@@ -300,7 +300,7 @@ export async function runAiCodeReview({
       riskTier: risk.tier,
       changedFiles,
       omittedDiffBodies,
-      diff: diffText.slice(0, 705000),
+      diff: diffText.slice(0, 720000),
     },
     null,
     2,
@@ -414,7 +414,7 @@ export function collectReviewDiff(prioritizedFiles, readFileDiff) {
   const diffChunks = [];
   const omittedDiffBodies = [];
   let totalChars = 0;
-  const maxBudget = 675000;
+  const maxBudget = 690000;
 
   for (const file of prioritizedFiles) {
     if (file.endsWith('.png') || file.endsWith('.ttf')) {
