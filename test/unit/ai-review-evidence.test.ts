@@ -664,6 +664,68 @@ new file mode 120000
     }
   });
 
+  it('records unavailable evidence when the reported line is outside all hunks or the section has no hunks', async () => {
+    const target = 'src/core/git-snapshot.ts';
+    const hunkDiff = fileDiff(
+      target,
+      hunk(
+        10,
+        Array.from({ length: 6 }, () => ' context'),
+      ),
+    );
+    const modeDiff = `diff --git a/${target} b/${target}
+old mode 100644
+new mode 100755
+`;
+    for (const diffText of [hunkDiff, modeDiff]) {
+      const { independent, verification } = await verifyFinding({
+        changedFiles: [target],
+        diffText,
+        finding: { file: target, line: 500 },
+        expectedOutcome: 'unavailable',
+      });
+      expect(independent).toBe('');
+      expect(verification?.rationale).toContain('reported line 500 is not present in Git hunks');
+    }
+  });
+
+  it('prefers exact rename sources over stripped Git prefixes and rejects ambiguous exact matches', async () => {
+    const oldPath = 'a/src/example.ts';
+    const destination = 'lib/example.ts';
+    const stripped = 'src/example.ts';
+    const renamed = `diff --git a/${oldPath} b/${destination}
+similarity index 90%
+rename from ${oldPath}
+rename to ${destination}
+--- a/${oldPath}
++++ b/${destination}
+@@ -1 +1 @@
+-old
++TARGET renamed source
+`;
+    const unrelated = fileDiff(stripped, hunk(1, ['+DECOY']));
+    const renames = new Map([[destination, oldPath]]);
+    const { independent } = await verifyFinding({
+      changedFiles: [stripped, destination],
+      diffText: unrelated + renamed,
+      finding: { file: oldPath, line: 1 },
+      renames,
+    });
+    const diff = JSON.parse(independent).diff as string;
+    expect(diff.startsWith(`diff --git a/${oldPath} b/${destination}\n`)).toBe(true);
+    expect(diff.indexOf('TARGET renamed source')).toBeLessThan(diff.indexOf('DECOY'));
+
+    const { independent: ambiguous, verification } = await verifyFinding({
+      changedFiles: [oldPath, destination],
+      diffText: unrelated + renamed,
+      finding: { file: oldPath, line: 1 },
+      renames,
+      expectedOutcome: 'unavailable',
+    });
+    expect(ambiguous).toBe('');
+    expect(verification?.rationale).toContain('Finding file diff unavailable');
+  });
+
   it('records a bounded fallback read error and continues verifying other findings', async () => {
     const { runAiCodeReview } = await import(reviewModule);
     const missing = 'src/missing.ts';

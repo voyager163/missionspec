@@ -118,7 +118,7 @@ function splitDiffSections(diffText) {
   };
 }
 
-function findingPaths(file, changedFiles, renames) {
+function findingPaths(file, changedFiles, renames = new Map()) {
   if (
     typeof file !== 'string' ||
     file.length === 0 ||
@@ -132,14 +132,21 @@ function findingPaths(file, changedFiles, renames) {
   }
 
   const relative = file.startsWith('./') ? file.slice(2) : file;
-  const paths = [file, relative];
+  const exact = [...new Set([file, relative])];
+  const exactKnown = exact.find((candidate) => changedFiles.includes(candidate));
+  const renameMatches = [...renames].filter(
+    ([destination, source]) => exact.includes(source) && changedFiles.includes(destination),
+  );
+  if (exactKnown && renameMatches.some(([destination]) => destination !== exactKnown)) return [];
+  if (exactKnown) return [exactKnown];
+  if (renameMatches.length > 1) return [];
+  if (renameMatches.length === 1) return [renameMatches[0][0], renameMatches[0][1]];
+
+  const paths = [...exact];
   if (relative.startsWith('a/')) paths.push(relative.slice(2));
   if (relative.startsWith('b/')) paths.push(relative.slice(2));
   const known = paths.find((candidate) => changedFiles.includes(candidate));
   if (known) return [known];
-  for (const [destination, source] of renames) {
-    if (paths.includes(source) && changedFiles.includes(destination)) return [destination, source];
-  }
   return [...new Set(paths)];
 }
 
@@ -193,10 +200,29 @@ function rangeDistance(start, count, line) {
   return Math.max(start - line, line - (start + count - 1), 0);
 }
 
+function hunkHasCoordinate(hunk, line, side) {
+  const start = side === 'new' ? hunk.newStart : hunk.oldStart;
+  const count = side === 'new' ? hunk.newCount : hunk.oldCount;
+  if (rangeDistance(start, count, line) !== 0) return false;
+
+  let oldLine = hunk.oldStart;
+  let newLine = hunk.newStart;
+  for (const text of hunk.lines) {
+    const marker = text[0];
+    const neutral = marker === '\\' || marker === '\n' || marker === '\r';
+    const oldPosition = marker === '+' || neutral ? null : oldLine;
+    const newPosition = marker === '-' || neutral ? null : newLine;
+    if ((side === 'new' ? newPosition : oldPosition) === line) return true;
+    if (marker === ' ' || marker === '-') oldLine++;
+    if (marker === ' ' || marker === '+') newLine++;
+  }
+  return false;
+}
+
 function prefersOldCoordinates(hunks, line) {
   if (line === null) return false;
-  const newMatch = hunks.some((hunk) => rangeDistance(hunk.newStart, hunk.newCount, line) === 0);
-  const oldMatch = hunks.some((hunk) => rangeDistance(hunk.oldStart, hunk.oldCount, line) === 0);
+  const newMatch = hunks.some((hunk) => hunkHasCoordinate(hunk, line, 'new'));
+  const oldMatch = hunks.some((hunk) => hunkHasCoordinate(hunk, line, 'old'));
   // Findings refer to current-file lines; use old coordinates only when no new range matches.
   return !newMatch && oldMatch;
 }
@@ -508,7 +534,21 @@ function selectIndependentDiff(diffText, finding, changedFiles, readFileDiff, re
   if (targets.length === 0) {
     return unavailableSelection(finding.file);
   }
-  const ownDiff = selectTargetDiff(targets, findingLine(finding.line), independentDiffBudget);
+  const line = findingLine(finding.line);
+  if (finding.line !== undefined && finding.line !== null && line === null) {
+    return unavailableSelection(finding.file, 'invalid reported line');
+  }
+  if (line !== null) {
+    const hunks = targets.flatMap((target) => splitHunks(target.text).hunks);
+    const side = prefersOldCoordinates(hunks, line) ? 'old' : 'new';
+    if (!hunks.some((hunk) => hunkHasCoordinate(hunk, line, side))) {
+      return unavailableSelection(
+        finding.file,
+        `reported line ${line} is not present in Git hunks`,
+      );
+    }
+  }
+  const ownDiff = selectTargetDiff(targets, line, independentDiffBudget);
   if (ownDiff.length === 0) return unavailableSelection(finding.file);
 
   const globalDiff =
