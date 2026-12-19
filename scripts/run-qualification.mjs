@@ -165,7 +165,8 @@ const validateSignatureRequest = (root, live, journal, harnessSha, key) => {
   must(h6P(journal.requestSha256), 'Invalid signature recovery request SHA-256.');
   must(h6P(journal.nextSha256) && (journal.priorSha256 === null || h6P(journal.priorSha256)), 'Invalid signature recovery journal hashes.');
   if (journal.requestCanonicalSha256 !== undefined) must(h6P(journal.requestCanonicalSha256), 'Invalid signature recovery request canonical SHA-256.');
-  const request = hRl(root, RQF, RTD) ? rBy(root, RQF, RTD) : completedRequestBytes(root, journal.requestSha256);
+  const liveCompleted = journal.phase === 'committing' && hRl(root, BDF, QDR) && sRl(root, BDF, QDR) === journal.nextSha256;
+  const request = hRl(root, RQF, RTD) ? rBy(root, RQF, RTD) : liveCompleted ? completedRequestBytes(root, journal.requestSha256) : null;
   if (request !== null) {
     must(sh2(request) === journal.requestSha256, 'Signature recovery request SHA-256 mismatch.');
     if (journal.phase !== 'committing') {
@@ -176,7 +177,7 @@ const validateSignatureRequest = (root, live, journal, harnessSha, key) => {
       return;
     }
   } else {
-    must(journal.phase === 'committing' && hRl(root, BDF, QDR) && sRl(root, BDF, QDR) === journal.nextSha256,
+    must(liveCompleted,
       'Signature recovery request is absent before bundle completion.');
   }
   const stagedRel = journal.entries?.[0]?.stagingRelPath;
