@@ -8,9 +8,11 @@ import { faultInjector } from './fault-injection.js';
 import {
   computeApplicationTreeDigest,
   detectSubmoduleGitlinkDriftPaths,
+  isCleanLfsWorkingPath,
   resolveGitUserName,
   resolveHeadSha,
   runGit,
+  withGitObservationScope,
 } from './git-observer.js';
 import { parseStrictJson } from './json-strict.js';
 import { listTransactionJournals } from './journal.js';
@@ -90,6 +92,10 @@ function isCleanMissionSpecPath(
  * Returns the list of dirty non-`.missionspec` paths (empty if clean).
  */
 export async function getDirtyApplicationPaths(worktreeRoot: string): Promise<string[]> {
+  return withGitObservationScope(() => getDirtyApplicationPathsWithinScope(worktreeRoot));
+}
+
+async function getDirtyApplicationPathsWithinScope(worktreeRoot: string): Promise<string[]> {
   const [res, submoduleDrift] = await Promise.all([
     runGit(worktreeRoot, [
       'status',
@@ -117,7 +123,7 @@ export async function getDirtyApplicationPaths(worktreeRoot: string): Promise<st
     const xy = token.slice(0, 2);
     const p1 = token.slice(3);
     if (p1 && !isCleanMissionSpecPath(worktreeRoot, p1, managedHashes)) {
-      dirtyPaths.push(p1);
+      if (xy[0] !== ' ' || xy[1] !== 'M' || !(await isCleanLfsWorkingPath(worktreeRoot, p1))) dirtyPaths.push(p1);
     }
     if (xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') {
       const p2 = tokens[i];

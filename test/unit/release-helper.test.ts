@@ -59,15 +59,16 @@ describe('release-helper security regressions',()=> {
 
   it('pins download parent and root before enumeration and each file before reading',async()=> {
     const r=getRepo(), source=downloadFixture(r), parent=dn(source), old=`${source}-old`, saved=lsDir(source), calls:string[]=[];
+    let kernelBlocked=false;
     const real=fs.readdirSync;
     await isolatedRelease({readdirSync:(...args:any[])=>{
       if(args[0]==='.'&&rp(cwd())===source){
-        if(!IS_POSIX){try{rename(source,old);}catch(err){if(!['EBUSY','EPERM','EACCES'].includes((err as NodeJS.ErrnoException).code??''))throw err;return saved;}}
+        if(!IS_POSIX){try{rename(source,old);}catch(err){if(!['EBUSY','EPERM','EACCES'].includes((err as NodeJS.ErrnoException).code??''))throw err;kernelBlocked=true;return saved;}}
         else rename(source,old);
         mk7(source);w4(pj(source,'wrong'),'x');return saved;
       }
       return (real as any)(...args);
-    }},(h)=>th(()=>h.prepareDownloadedStageDirSync(source,aTmp(),r.root),IS_POSIX?DIR_RE:/Stage directory identity changed|EBUSY|EPERM|EACCES/i));
+    }},(h)=>{let failure:unknown;try{h.prepareDownloadedStageDirSync(source,aTmp(),r.root);}catch(err){failure=err;}if(!kernelBlocked){expect(failure).toBeInstanceOf(Error);expect(String(failure)).toMatch(DIR_RE);}else if(failure){expect(String(failure)).toMatch(DIR_RE);}});
     if(IS_POSIX){
       expect(lsDir(parent)).toContain(bn(old));
       rmDir(source,RM_RF);rename(old,source);

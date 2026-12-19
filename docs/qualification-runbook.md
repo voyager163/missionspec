@@ -138,10 +138,10 @@ Validate captured qualification evidence bundles using `scripts/verify-qualifica
 
 ```bash
 # Verify a captured qualification bundle JSON file:
-node scripts/verify-qualification-bundle.mjs path/to/qualification-bundle.json
+node scripts/verify-qualification-bundle.mjs docs/qualification/v1-qualification-bundle.json
 
 # Run built-in synthetic bundle self-test:
 node scripts/verify-qualification-bundle.mjs --self-test
 ```
 
-The verifier enforces the simulation mode, honest host observations, Ed25519 signatures, and zero writes in headless or read-only journeys. It also verifies direct Git execution and handoff layer preservation across `H1`–`H12`.
+Bundle paths resolve from the repository root and must remain under `docs/qualification/`. The verifier enforces the simulation mode, honest host observations, Ed25519 signatures, and zero writes in headless or read-only journeys. It also verifies direct Git execution and handoff layer preservation across `H1`–`H12`.

@@ -2,10 +2,13 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
   detectSubmoduleGitlinkDriftPaths,
+  isCleanLfsWorkingPath,
+  readPinnedRegularFileInRootSync,
   resolveGitWorktreeDirs,
   resolveHeadSha,
   resolveSourceCheckout,
   runGit,
+  withGitObservationScope,
 } from './git-observer.js';
 import { readJsonSync, sha256Hex } from './record-store.js';
 import { resolveSafeWorktreePath } from './root-resolver.js';
@@ -97,40 +100,15 @@ function inspectWorkingPath(worktreeRoot: string, relPosixPath: string): Working
   }
 
   if (stat.isFile()) {
-    const mode = (stat.mode & 0o111) !== 0 ? '100755' : '100644';
-    const savedCwd = process.cwd();
-    const dirFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_DIRECTORY ?? 0);
-    const dirFd = fs.openSync(parent, dirFlags);
-    let fileFd: number | null = null;
-    try {
-      const parentStat = fs.fstatSync(dirFd);
-      if (!parentStat.isDirectory()) throw new Error('Snapshot parent changed during inspection.');
-      process.chdir(parent);
-      const current = fs.lstatSync('.');
-      if (current.dev !== parentStat.dev || current.ino !== parentStat.ino) {
-        throw new Error('Snapshot parent identity changed during inspection.');
-      }
-      const leaf = parts[parts.length - 1]!;
-      const leafStat = fs.lstatSync(leaf);
-      if (leafStat.isSymbolicLink() || !leafStat.isFile() || leafStat.dev !== stat.dev || leafStat.ino !== stat.ino) {
-        throw new Error('Snapshot leaf identity changed during inspection.');
-      }
-      fileFd = fs.openSync(leaf, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
-      const fileStat = fs.fstatSync(fileFd);
-      if (fileStat.dev !== leafStat.dev || fileStat.ino !== leafStat.ino) {
-        throw new Error('Snapshot file identity changed during inspection.');
-      }
-      const bytes = fs.readFileSync(fileFd);
-      const post = fs.lstatSync(leaf);
-      if (post.isSymbolicLink() || post.dev !== fileStat.dev || post.ino !== fileStat.ino) {
-        throw new Error('Snapshot file was replaced while reading.');
-      }
-      return { kind: 'regular', mode, sha256: sha256Hex(bytes) };
-    } finally {
-      if (fileFd !== null) fs.closeSync(fileFd);
-      process.chdir(savedCwd);
-      fs.closeSync(dirFd);
+    const read = readPinnedRegularFileInRootSync(worktreeRoot, relPosixPath, {
+      required: true,
+      label: `snapshot:${relPosixPath}`,
+    })!;
+    if (read.stat.dev !== stat.dev || read.stat.ino !== stat.ino) {
+      throw new Error('Snapshot leaf identity changed during inspection.');
     }
+    const mode = (read.stat.mode & 0o111) !== 0 ? '100755' : '100644';
+    return { kind: 'regular', mode, sha256: sha256Hex(read.bytes) };
   }
 
   return { kind: 'absent' };
@@ -145,6 +123,13 @@ function inspectWorkingPath(worktreeRoot: string, relPosixPath: string): Working
 export async function captureGitTwoLayerSnapshot(
   worktreeRoot: string,
   inheritedDisallowedRoots: readonly string[] = [],
+): Promise<GitTwoLayerSnapshot> {
+  return withGitObservationScope(() => captureGitTwoLayerSnapshotWithinScope(worktreeRoot, inheritedDisallowedRoots));
+}
+
+async function captureGitTwoLayerSnapshotWithinScope(
+  worktreeRoot: string,
+  inheritedDisallowedRoots: readonly string[],
 ): Promise<GitTwoLayerSnapshot> {
   const dirs = await resolveGitWorktreeDirs(worktreeRoot);
   const disallowedRoots = Array.from(
@@ -189,6 +174,7 @@ export async function captureGitTwoLayerSnapshot(
   const unmergedPaths = new Set<string>();
   const untrackedCandidatePaths = new Set<string>();
   const statusTouchedPaths = new Set<string>();
+  const workingModifiedPaths = new Set<string>();
 
   const tokens = statusRes.stdout.split('\0');
   let i = 0;
@@ -212,6 +198,7 @@ export async function captureGitTwoLayerSnapshot(
       const p = fields.slice(8).join(' ');
       if (p && !isExcludedMissionSpecPath(p)) {
         statusTouchedPaths.add(p);
+        if (xy === '.M') workingModifiedPaths.add(p);
         if (xy[1] === 'A') {
           intentToAddPaths.add(p);
         }
@@ -267,6 +254,10 @@ export async function captureGitTwoLayerSnapshot(
     if (!isExcludedMissionSpecPath(subPath)) {
       statusTouchedPaths.add(subPath);
     }
+  }
+
+  for (const p of workingModifiedPaths) {
+    if (await isCleanLfsWorkingPath(worktreeRoot, p)) statusTouchedPaths.delete(p);
   }
 
   // All relevant paths = union of tracked files and dirty/untracked paths

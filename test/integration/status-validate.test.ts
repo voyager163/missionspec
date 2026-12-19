@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
+import fsDefault from 'node:fs';
 import * as fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   FakePromptAdapter,
   captureGitTwoLayerSnapshot,
@@ -18,11 +20,13 @@ import {
   indexHasSplitLinkExtension,
   parseAndAssertSupportedGitVersion,
   parseSystemAutoCrlfFromConfigText,
+  readGlobalGitAutoCrlfPureFsSync,
   readGlobalGitUserNamePureFsSync,
   readWin32SystemAutoCrlfPureFsSync,
   resetWin32SystemAutoCrlfCacheForTest,
   resolveGitUserName,
   resolveSourceCheckout,
+  runGit,
 } from '../../src/core/git-observer.js';
 import type { CanonicalRequirement } from '../../src/core/types.js';
 
@@ -799,6 +803,9 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     });
     execFileSync('git', ['commit', '-m', 'm1'], { cwd: shaMain });
     expect(await getDirtyApplicationPaths(shaMain)).toEqual([]);
+    execFileSync('git', ['update-index', '--skip-worktree', '--', 'sub'], { cwd: shaMain });
+    fs.rmSync(resolveSafeWorktreePath(shaMain, 'sub'), { recursive: true, force: true });
+    expect(await getDirtyApplicationPaths(shaMain)).toEqual([]);
 
     // Global user.name pure-fs attribution when repo user.name is unset
     execFileSync('git', ['config', '--unset', 'user.name'], { cwd: parentRepo });
@@ -942,5 +949,123 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(fs.existsSync(traceTarget)).toBe(false);
     expect(parseSystemAutoCrlfFromConfigText('[core]\n\tautocrlf = true\n')).toBe('true');
     expect(parseSystemAutoCrlfFromConfigText('[core]\n\tautocrlf = invalid\n')).toBeNull();
+  });
+
+  it('uses active conditional includes and only the linked checkout private configuration', async () => {
+    const repo = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(repo, 'seed.txt'), 'seed\n', 'utf8');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'seed'], { cwd: repo });
+    const common = resolveSafeWorktreePath(repo, '.git', '.git');
+    const config = path.join(common, 'config');
+    fs.writeFileSync(path.join(common, 'active.cfg'), '[user]\n\tname = Active Branch User\n', 'utf8');
+    fs.appendFileSync(config, '\n[includeIf "onbranch:main"]\n\tpath = ./active.cfg\n[extensions]\n\tworktreeConfig = true\n', 'utf8');
+    expect(await resolveGitUserName(repo)).toBe('Active Branch User');
+    const parent = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-private-config-')));
+    tempDirs.push(parent);
+    const linked = path.join(parent, 'linked');
+    execFileSync('git', ['worktree', 'add', '--detach', linked, 'HEAD'], { cwd: repo });
+    execFileSync('git', ['config', '--worktree', 'user.name', 'Main Only'], { cwd: repo });
+    execFileSync('git', ['config', '--worktree', 'core.worktree', repo], { cwd: repo });
+    expect(await resolveGitUserName(repo)).toBe('Main Only');
+
+    expect(await resolveGitUserName(linked)).toBe('Tester');
+    expect(await getDirtyApplicationPaths(linked)).toEqual([]);
+    execFileSync('git', ['config', '--worktree', 'user.name', 'Linked Only'], { cwd: linked });
+    expect(await resolveGitUserName(linked)).toBe('Linked Only');
+    expect(await resolveGitUserName(repo)).toBe('Main Only');
+  });
+
+  it('preserves global core.autocrlf without loading global Git configuration into child processes', async () => {
+    const repo = makeInitializedRepo();
+    const file = resolveSafeWorktreePath(repo, 'line-endings.txt');
+    const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-global-crlf-')));
+    tempDirs.push(home);
+    fs.writeFileSync(path.join(home, '.gitconfig'), '[core]\n\tautocrlf = true\n', 'utf8');
+    expect(readGlobalGitAutoCrlfPureFsSync({ HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home })).toBe('true');
+    const old = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
+    try {
+      process.env.HOME = home;
+      process.env.USERPROFILE = home;
+      process.env.XDG_CONFIG_HOME = home;
+      fs.writeFileSync(file, 'one\r\ntwo\r\n', 'utf8');
+      execFileSync('git', ['add', 'line-endings.txt'], { cwd: repo });
+      execFileSync('git', ['commit', '-m', 'seed line endings'], { cwd: repo });
+      fs.writeFileSync(file, 'one\r\ntwo\r\n', 'utf8');
+      const bump = new Date(Date.now() + 5000);
+      fs.utimesSync(file, bump, bump);
+      expect(execFileSync('git', ['-c', 'core.autocrlf=true', 'status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd: repo, encoding: 'utf8' })).toBe('');
+      expect((await runGit(repo, ['config', '--get', 'core.autocrlf'])).stdout.trim()).toBe('true');
+      expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+      expect(await captureGitTwoLayerSnapshot(repo)).toMatchObject({ dirtyPaths: [] });
+    } finally {
+      for (const [key, value] of Object.entries(old)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
+  it('observes and snapshots without changing process cwd, including worker-thread operation', async () => {
+    const repo = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(repo, 'seed.txt'), 'seed\n', 'utf8');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'seed'], { cwd: repo });
+    const cwd = process.cwd();
+    const chdir = vi.spyOn(process, 'chdir').mockImplementation(() => {
+      throw Object.assign(new Error('Worker threads cannot change cwd'), { code: 'ERR_WORKER_UNSUPPORTED_OPERATION' });
+    });
+    try {
+      expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+      expect((await captureGitTwoLayerSnapshot(repo)).workingLayer['seed.txt']).toMatchObject({ kind: 'regular' });
+      expect(process.cwd()).toBe(cwd);
+      expect(chdir).not.toHaveBeenCalled();
+    } finally {
+      chdir.mockRestore();
+    }
+  });
+
+  it('recognizes unchanged Git LFS working bytes without invoking clean filters', async () => {
+    const repo = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(repo, '.gitattributes'), '*.bin filter=lfs\n', 'utf8');
+    execFileSync('git', ['add', '.gitattributes'], { cwd: repo });
+    const asset = Buffer.from([0, 1, 2, 3, 255]);
+    const hash = (await import('node:crypto')).createHash('sha256').update(asset).digest('hex');
+    const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${hash}\nsize ${asset.length}\n`;
+    const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: pointer, encoding: 'utf8' }).trim();
+    execFileSync('git', ['update-index', '--add', '--cacheinfo', `100644,${oid},asset.bin`], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'seed LFS pointer'], { cwd: repo });
+    const marker = resolveSafeWorktreePath(repo, 'filter.marker');
+    execFileSync('git', ['config', 'filter.lfs.clean', `"${process.execPath}" -e "require('fs').writeFileSync('${marker.replace(/\\/g, '/')}', 'ran')"`], { cwd: repo });
+    fs.writeFileSync(resolveSafeWorktreePath(repo, 'asset.bin'), asset);
+    expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+    expect((await captureGitTwoLayerSnapshot(repo)).dirtyPaths).toEqual([]);
+    expect(fs.existsSync(marker)).toBe(false);
+    fs.writeFileSync(resolveSafeWorktreePath(repo, 'asset.bin'), Buffer.from([9, 8, 7, 6, 5]));
+    expect(await getDirtyApplicationPaths(repo)).toEqual(['asset.bin']);
+    expect((await captureGitTwoLayerSnapshot(repo)).dirtyPaths).toEqual(['asset.bin']);
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+
+  it('scans each object store once before and once after a single observation scope', async () => {
+    const repo = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(repo, 'seed.txt'), 'seed\n', 'utf8');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'seed'], { cwd: repo });
+    const objects = path.join(repo, '.git', 'objects');
+    const original = fsDefault.readdirSync;
+    let scans = 0;
+    const spy = vi.spyOn(fsDefault, 'readdirSync').mockImplementation((...args) => {
+      if (String(args[0]) === objects) scans++;
+      return Reflect.apply(original, fsDefault, args);
+    });
+    syncBuiltinESMExports();
+    try {
+      expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+      expect(scans).toBe(2);
+    } finally {
+      spy.mockRestore();
+      syncBuiltinESMExports();
+    }
   });
 });
