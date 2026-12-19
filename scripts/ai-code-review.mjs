@@ -173,33 +173,40 @@ function rangeDistance(start, count, line) {
   return Math.max(start - line, line - (start + count - 1), 0);
 }
 
-function hunkDistance(hunk, line) {
-  if (line === null) return 0;
-  return Math.min(
-    rangeDistance(hunk.newStart, hunk.newCount, line),
-    rangeDistance(hunk.oldStart, hunk.oldCount, line),
-  );
+function prefersOldCoordinates(hunks, line) {
+  if (line === null) return false;
+  const newMatch = hunks.some((hunk) => rangeDistance(hunk.newStart, hunk.newCount, line) === 0);
+  const oldMatch = hunks.some((hunk) => rangeDistance(hunk.oldStart, hunk.oldCount, line) === 0);
+  // Findings refer to current-file lines; use old coordinates only when no new range matches.
+  return !newMatch && oldMatch;
 }
 
-function locateHunkLine(hunk, line) {
+function hunkDistance(hunk, line, preferOld) {
+  if (line === null) return 0;
+  const newDistance = rangeDistance(hunk.newStart, hunk.newCount, line);
+  const oldDistance = rangeDistance(hunk.oldStart, hunk.oldCount, line);
+  if (preferOld && oldDistance === 0) return 0;
+  if (!preferOld && newDistance === 0) return 0;
+  if (!preferOld && hunk.newCount === 0 && oldDistance === 0) return 1;
+  return 2 + (preferOld || hunk.newCount === 0 ? oldDistance : newDistance);
+}
+
+function locateHunkLine(hunk, line, preferOld) {
   if (line === null || hunk.lines.length === 0) return 0;
   let oldLine = hunk.oldStart;
   let newLine = hunk.newStart;
   let closest = 0;
   let closestDistance = Infinity;
-  let matchingOld = null;
+  const useOld = hunk.newCount === 0 || (preferOld && hunk.oldCount > 0);
 
   for (const [index, text] of hunk.lines.entries()) {
     const marker = text[0];
     const neutral = marker === '\\' || marker === '\n' || marker === '\r';
     const oldPosition = marker === '+' || neutral ? null : oldLine;
     const newPosition = marker === '-' || neutral ? null : newLine;
-    if (newPosition === line) return index;
-    if (oldPosition === line && matchingOld === null) matchingOld = index;
-    const distance = Math.min(
-      oldPosition === null ? Infinity : Math.abs(oldPosition - line),
-      newPosition === null ? Infinity : Math.abs(newPosition - line),
-    );
+    const position = useOld ? oldPosition : newPosition;
+    if (position === line) return index;
+    const distance = position === null ? Infinity : Math.abs(position - line);
     if (distance < closestDistance) {
       closest = index;
       closestDistance = distance;
@@ -208,7 +215,7 @@ function locateHunkLine(hunk, line) {
     if (marker === ' ' || marker === '+') newLine++;
   }
 
-  return matchingOld ?? closest;
+  return closest;
 }
 
 function hunkPosition(hunk, index) {
@@ -222,12 +229,12 @@ function hunkPosition(hunk, index) {
   return { oldLine, newLine };
 }
 
-function selectHunk(hunk, budget, line) {
+function selectHunk(hunk, budget, line, preferOld) {
   if (hunk.text.length <= budget) return hunk.text;
   if (hunk.header.length > budget) return '';
   if (hunk.lines.length === 0) return hunk.header;
 
-  const anchor = locateHunkLine(hunk, line);
+  const anchor = locateHunkLine(hunk, line, preferOld);
   // Keep the original hunk header and identify where a truncated excerpt starts.
   const beforeMarker = (index) => {
     const { oldLine, newLine } = hunkPosition(hunk, index);
@@ -238,7 +245,7 @@ function selectHunk(hunk, budget, line) {
     (anchor > 0 ? beforeMarker(hunk.lines.length).length : 0) +
     (anchor < hunk.lines.length - 1 ? afterMarker.length : 0);
   let remaining = budget - hunk.header.length - reserved;
-  if (remaining <= 0) return hunk.header;
+  if (remaining <= 1) return '';
 
   let start = anchor;
   let end = anchor + 1;
@@ -317,7 +324,7 @@ function takeGlobalPrefix(text, budget) {
   return text.slice(0, budget);
 }
 
-function selectFileDiff(text, line, budget) {
+function selectFileDiff(text, line, budget, preferOld) {
   if (text.length <= budget) return text;
   const { header, hunks } = splitHunks(text);
   if (hunks.length === 0) return takeGlobalPrefix(text, budget);
@@ -325,12 +332,14 @@ function selectFileDiff(text, line, budget) {
 
   let remaining = budget - header.length;
   const selected = [];
+  preferOld ??= prefersOldCoordinates(hunks, line);
   const ranked = hunks
-    .map((hunk, index) => ({ hunk, index, distance: hunkDistance(hunk, line) }))
+    .map((hunk, index) => ({ hunk, index, distance: hunkDistance(hunk, line, preferOld) }))
     .sort((left, right) => left.distance - right.distance || left.index - right.index);
-  for (const { hunk, index } of ranked) {
+  for (const [rank, { hunk, index }] of ranked.entries()) {
     if (remaining <= 0) break;
-    const excerpt = selectHunk(hunk, remaining, line);
+    if (rank > 0 && hunk.text.length > remaining) continue;
+    const excerpt = selectHunk(hunk, remaining, line, preferOld);
     if (excerpt.length > 0) {
       selected.push({ index, excerpt });
       remaining -= excerpt.length;
@@ -346,32 +355,68 @@ function selectFileDiff(text, line, budget) {
   );
 }
 
+function sectionDistance(section, line, preferOld) {
+  if (line === null) return 0;
+  const hunks = splitHunks(section.text).hunks;
+  return hunks.reduce(
+    (distance, hunk) => Math.min(distance, hunkDistance(hunk, line, preferOld)),
+    Infinity,
+  );
+}
+
+function selectTargetDiff(targets, line, budget) {
+  const hunks = targets.flatMap((target) => splitHunks(target.text).hunks);
+  const preferOld = prefersOldCoordinates(hunks, line);
+  const ranked = targets
+    .map((section, index) => ({
+      section,
+      index,
+      distance: sectionDistance(section, line, preferOld),
+    }))
+    .sort((left, right) => left.distance - right.distance || left.index - right.index);
+  let remaining = budget;
+  const selected = [];
+  for (const { section, index } of ranked) {
+    if (remaining <= 0) break;
+    const excerpt = selectFileDiff(section.text, line, remaining, preferOld);
+    if (excerpt.length > 0) {
+      selected.push({ index, excerpt });
+      remaining -= excerpt.length;
+    }
+  }
+  return selected
+    .sort((left, right) => left.index - right.index)
+    .map(({ excerpt }) => excerpt)
+    .join('');
+}
+
 function selectIndependentDiff(diffText, finding, changedFiles, readFileDiff) {
   const parsed = splitDiffSections(diffText);
   const paths = findingPaths(finding.file, changedFiles);
-  let target = parsed.sections.find((section) =>
+  let targets = parsed.sections.filter((section) =>
     section.paths.some((path) => paths.includes(path)),
   );
 
-  if (!target && paths.length > 0 && readFileDiff) {
+  if (targets.length === 0 && paths.length > 0 && readFileDiff) {
     const known = paths.find((path) => changedFiles.includes(path));
     if (known) {
       const fileDiff = readFileDiff(known);
       const sections = splitDiffSections(fileDiff).sections;
-      target = sections.find((section) => section.paths.some((path) => path === known));
-      if (!target && sections.length === 1) target = sections[0];
+      targets = sections.filter((section) => section.paths.some((path) => path === known));
+      if (targets.length === 0) targets = sections;
     }
   }
 
-  if (!target) return takeGlobalPrefix(diffText, independentDiffBudget);
-  const ownDiff = selectFileDiff(target.text, findingLine(finding.line), independentDiffBudget);
+  if (targets.length === 0) return takeGlobalPrefix(diffText, independentDiffBudget);
+  const ownDiff = selectTargetDiff(targets, findingLine(finding.line), independentDiffBudget);
   if (ownDiff.length === 0) return takeGlobalPrefix(diffText, independentDiffBudget);
 
   const globalDiff =
     parsed.prefix +
     parsed.sections
       .filter(
-        (section) => section !== target && !section.paths.some((path) => paths.includes(path)),
+        (section) =>
+          !targets.includes(section) && !section.paths.some((path) => paths.includes(path)),
       )
       .map((section) => section.text)
       .join('');

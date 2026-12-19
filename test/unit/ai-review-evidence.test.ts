@@ -168,6 +168,65 @@ describe('AI review evidence selection', () => {
     expect(diff.indexOf('diff --git a/src/core/git-snapshot.ts')).toBe(0);
   });
 
+  it('prefers an exact new-side line over an earlier oversized hunk with an overlapping old range', async () => {
+    const target = 'src/core/git-snapshot.ts';
+    const removed = Array.from({ length: 1497 }, () => `-${'old deletion '.repeat(10)}`);
+    const wrong = `@@ -1,1500 +1,3 @@
+${removed.join('\n')}
+ context one
+ context two
+ context three
+`;
+    const correct = `@@ -1594,7 +97,7 @@
+ context 97
+ context 98
+ context 99
+-old value
++TARGET correct new-side evidence
+ context 101
+ context 102
+ context 103
+`;
+    const diffText = fileDiff(target, wrong + correct);
+    expect(diffText.length).toBeGreaterThan(120000);
+
+    const { independent } = await verifyFinding({
+      changedFiles: [target],
+      diffText,
+      finding: { file: target, line: 100 },
+    });
+    const diff = JSON.parse(independent).diff as string;
+    expect(diff).toContain('@@ -1594,7 +97,7 @@\n');
+    expect(diff).toContain('+TARGET correct new-side evidence');
+    expect(diff).not.toContain('@@ -1,1500 +1,3 @@');
+    expect(diff.length).toBeLessThanOrEqual(120000);
+  });
+
+  it('uses old-side coordinates when no hunk contains the reported line on the new side', async () => {
+    const target = 'src/core/git-snapshot.ts';
+    const removed = Array.from(
+      { length: 1100 },
+      (_, index) => `-${index === 300 ? 'TARGET old-side deletion' : 'old deletion '.repeat(10)}`,
+    );
+    const deletion = `@@ -200,1100 +199,0 @@
+${removed.join('\n')}
+`;
+    const other = `@@ -1500,1 +1000,1 @@
+-old
++other
+`;
+    const diffText = fileDiff(target, deletion + other);
+    const { independent } = await verifyFinding({
+      changedFiles: [target],
+      diffText,
+      finding: { file: target, line: 500 },
+    });
+    const diff = JSON.parse(independent).diff as string;
+    expect(diff).toContain('@@ -200,1100 +199,0 @@');
+    expect(diff).toContain('-TARGET old-side deletion');
+    expect(diff.length).toBeLessThanOrEqual(120000);
+  });
+
   it('centers a large single hunk around the reported line instead of slicing from its start', async () => {
     const target = 'src/core/git-snapshot.ts';
     const lines = Array.from({ length: 1800 }, (_, index) => {
@@ -242,6 +301,53 @@ rename to "src/odd [new].ts"
     expect(diff).toContain('rename from "src/odd [old].ts"\nrename to "src/odd [new].ts"\n');
     expect(diff).toContain('TARGET renamed');
     expect(diff).toContain('DECOY');
+  });
+
+  it('includes both same-path sections and prioritizes the addition for a file-type change', async () => {
+    const target = 'src/core/git-snapshot.ts';
+    const deleted = `diff --git a/${target} b/${target}
+deleted file mode 100644
+--- a/${target}
++++ /dev/null
+@@ -1,1 +0,0 @@
+-old file
+`;
+    const added = `diff --git a/${target} b/${target}
+new file mode 120000
+--- /dev/null
++++ b/${target}
+@@ -0,0 +1 @@
++TARGET new file
+`;
+    const diffText = deleted + added;
+    const { independent } = await verifyFinding({
+      changedFiles: [target],
+      diffText,
+      finding: { file: target, line: 1 },
+    });
+    const diff = JSON.parse(independent).diff as string;
+    expect(diff).toContain('deleted file mode 100644\n');
+    expect(diff).toContain('new file mode 120000\n');
+    expect(diff).toContain('-old file');
+    expect(diff).toContain('+TARGET new file');
+    expect(diff.indexOf('deleted file mode')).toBeLessThan(diff.indexOf('new file mode'));
+
+    const largeDeletion = deleted
+      .replace(
+        '-old file\n',
+        Array.from({ length: 1200 }, () => `-${'old '.repeat(30)}`).join('\n') + '\n',
+      )
+      .replace('@@ -1,1 +0,0 @@', '@@ -1,1200 +0,0 @@');
+    const { independent: oversized } = await verifyFinding({
+      changedFiles: [target],
+      diffText: largeDeletion + added,
+      finding: { file: target, line: 1 },
+    });
+    const oversizedDiff = JSON.parse(oversized).diff as string;
+    expect(oversizedDiff).toContain('deleted file mode 100644\n');
+    expect(oversizedDiff).toContain('new file mode 120000\n');
+    expect(oversizedDiff).toContain('+TARGET new file');
+    expect(oversizedDiff.length).toBeLessThanOrEqual(120000);
   });
 
   it('loads a known omitted file literally and never passes unsafe finding paths to Git', async () => {
