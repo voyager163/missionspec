@@ -18,34 +18,13 @@ function trustedReleaseTool(worktree, suppliedEnv, name) {
       /^[a-z]:\/program files(?: \(x86\))?\//.test(p) ||
       /^[a-z]:\/windows\/system32\//.test(p);
   };
-  const trustedChain = (candidate) => {
-    try { chkChain(candidate); return; } catch (error) {
-      if (UID === N || error.message?.startsWith('Non-sticky') !== T) throw error;
-      let dir = candidate;
-      while (T) {
-        const stat = lstS(dir, BIG);
-        if (!isDir(toSt(stat)) || (Number(stat.uid) !== 0 && Number(stat.uid) !== UID)) throw error;
-        if ((stat.mode & 0o022n) !== 0n && (stat.mode & 0o1000n) === 0n) {
-          const groups = process.getgroups?.() ?? [process.getgid?.()];
-          const brew = ['/opt/homebrew', '/home/linuxbrew/.linuxbrew'].some((base) => dir === base || dir.startsWith(`${base}${SEP}`));
-          if (!brew || (stat.mode & 0o002n) !== 0n || Number(stat.uid) !== UID || !groups.includes(Number(stat.gid))) throw error;
-        }
-        const parent = dn(dir);
-        if (parent === dir) return;
-        dir = parent;
-      }
-    }
-  };
+  const trustedChain = (candidate) => chkChain(candidate);
   const trusted = (candidate, executable = T) => tryQ(() => {
     if (!candidate || !isAbs(candidate) || !outside(candidate)) return N;
     const real = rp(candidate), stat = lSt(real);
     if (!isFile(stat) || !outside(real) || (UID !== N && ((stat.u !== 0 && stat.u !== UID) || (stat.m & 0o022) !== 0))) return N;
-    if (trustedInstallation(real) || trustedInstallation(candidate)) {
-      if (UID !== N && stat.u !== 0 && stat.u !== UID) return N;
-    } else {
-      trustedChain(dn(candidate));
-      trustedChain(dn(real));
-    }
+    trustedChain(dn(candidate));
+    trustedChain(dn(real));
     if (executable && !WIN) accS(real, X_OK);
     return real;
   });
@@ -56,17 +35,18 @@ function trustedReleaseTool(worktree, suppliedEnv, name) {
     const real = tryQ(() => {
       const value = rp(dir);
       if (!isDir(lSt(value)) || !outside(value) || seen.has(value)) return N;
-      if (!trustedInstallation(value) && !trustedInstallation(dir)) { trustedChain(dir); trustedChain(value); }
+      trustedChain(dir);
+      trustedChain(value);
       return value;
     });
     if (real) { dirs.push(real); seen.add(real); }
   }
-  const safePath = dirs.join(DELIM);
   const nodeDir = tryQ(() => rp(dn(process.execPath)));
-  if (nodeDir && !seen.has(nodeDir) && isAbs(nodeDir) && outside(nodeDir) && isDir(lOpt(nodeDir))) {
-    const hosted = trustedInstallation(nodeDir) || trustedInstallation(dn(process.execPath));
-    if (hosted) { dirs.push(nodeDir); seen.add(nodeDir); }
+  if (nodeDir && !seen.has(nodeDir) && isAbs(nodeDir) && outside(nodeDir) && isDir(lOpt(nodeDir)) &&
+      (trustedInstallation(nodeDir) || trustedInstallation(dn(process.execPath)))) {
+    if (tryQ(() => { trustedChain(nodeDir); return T; })) { dirs.push(nodeDir); seen.add(nodeDir); }
   }
+  const safePath = dirs.join(DELIM);
   const find = (names) => {
     for (const dir of dirs) for (const leaf of names) {
       const candidate = trusted(pj(dir, leaf));
@@ -74,28 +54,7 @@ function trustedReleaseTool(worktree, suppliedEnv, name) {
     }
     return N;
   };
-  const node = () => {
-    const current = tryQ(() => {
-      const real = rp(process.execPath);
-      if (!outside(real)) return N;
-      const stat = lSt(real);
-      if (!isFile(stat) || (UID !== N && stat.u !== 0 && stat.u !== UID)) return N;
-      const currentPath = real.replace(/\\/g, '/').toLowerCase();
-      const hosted = currentPath.startsWith('/opt/hostedtoolcache/') ||
-        currentPath.startsWith('/actions-runner/_work/_tool/') ||
-        currentPath.startsWith('/opt/homebrew/') ||
-        currentPath.startsWith('/home/linuxbrew/.linuxbrew/') ||
-        currentPath.startsWith('/usr/local/') ||
-        currentPath.startsWith('/usr/bin/') ||
-        currentPath.startsWith('/bin/') ||
-        /^[a-z]:\/program files(?: \(x86\))?\//.test(currentPath) ||
-        /^[a-z]:\/windows\/system32\//.test(currentPath);
-      if (!hosted) return N;
-      if (!WIN) accS(real, X_OK);
-      return real;
-    });
-    return current ?? trusted(process.execPath) ?? find(WIN ? ['node.exe'] : ['node']);
-  };
+  const node = () => trusted(process.execPath) ?? find(WIN ? ['node.exe'] : ['node']);
   if (name === 'gh') {
     const bin = find(WIN ? ['gh.exe'] : ['gh']);
     must(bin, 'Unable to locate trusted system GitHub CLI executable');
@@ -105,7 +64,7 @@ function trustedReleaseTool(worktree, suppliedEnv, name) {
   const npmBin = find(WIN ? ['npm.exe', 'npm.cmd'] : ['npm']) ??
     (nodeBin ? trusted(pj(dn(nodeBin), 'npm')) ?? trusted(pj(dn(nodeBin), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), F) : N);
   must(nodeBin, 'Unable to locate trusted system Node executable');
-  must(npmBin, `Unable to locate trusted system npm executable (Node=${process.execPath}; real=${rp(process.execPath)}; PATH=${safePath}; candidates=${dirs.map((dir) => pj(dir, 'npm')).join(',')}; diagnostics=${[...dirs.map((dir) => pj(dir, 'npm')), nodeBin && pj(dn(nodeBin), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')].filter(Boolean).map((candidate) => { try { const real=rp(candidate), stat=lSt(real); return `${candidate}=>${real}:${stat.u}:${stat.m.toString(8)}:${stat.f}:${stat.sy}`; } catch (error) { return `${candidate}:${error.code ?? error.message}`; } }).join(';')})`);
+  must(npmBin, 'Unable to locate trusted system npm executable; install npm in a directory whose parents are not group- or world-writable');
   if (WIN && lc(npmBin).endsWith('.cmd')) {
     const candidates = [pj(dn(npmBin), 'node_modules', 'npm', 'bin', 'npm-cli.js'), pj(dn(npmBin), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')];
     const npmCli = candidates.map((candidate) => trusted(candidate, F)).find(Boolean);
@@ -127,11 +86,34 @@ function releaseToolEnv(suppliedEnv, name, safePath) {
     }
   }
   if (name === 'publish') {
-    cpEnv(env, suppliedEnv, sp('CI GITHUB_ACTIONS GITHUB_REPOSITORY GITHUB_RUN_ID GITHUB_WORKFLOW GITHUB_WORKFLOW_REF GITHUB_SERVER_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL'));
+    cpEnv(env, suppliedEnv, sp('ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL'));
+    const provenance = suppliedEnv ?? PENV;
+    for (const key of sp('CI GITHUB_ACTIONS GITHUB_REPOSITORY GITHUB_REPOSITORY_ID GITHUB_REPOSITORY_OWNER GITHUB_REPOSITORY_OWNER_ID GITHUB_RUN_ID GITHUB_RUN_ATTEMPT GITHUB_WORKFLOW GITHUB_WORKFLOW_REF GITHUB_SERVER_URL GITHUB_SHA GITHUB_REF GITHUB_REF_TYPE GITHUB_REF_NAME GITHUB_EVENT_NAME RUNNER_ENVIRONMENT')) {
+      if (isStr(provenance[key])) env[key] = provenance[key];
+    }
+    validatePublicationProvenance(provenance, provenance[KC]);
   }
   if (WIN) env.NoDefaultCurrentDirectoryInExePath = '1';
   env.PATH = safePath;
   return env;
+}
+
+function validatePublicationProvenance(env, headSha) {
+  if (!env) return;
+  const github = env.GITHUB_ACTIONS === 'true';
+  const ref = env.GITHUB_REF;
+  if (github || hasTxt(ref)) {
+    must(ref === 'refs/heads/develop', 'npm provenance GITHUB_REF must be refs/heads/develop');
+    if (isDef(env.GITHUB_REF_TYPE)) must(env.GITHUB_REF_TYPE === 'branch', 'npm provenance GITHUB_REF_TYPE must be branch');
+    if (isDef(env.GITHUB_REF_NAME)) must(env.GITHUB_REF_NAME === 'develop', 'npm provenance GITHUB_REF_NAME must be develop');
+  }
+  if (github) {
+    must(reqSha(env.GITHUB_SHA, 'GITHUB_SHA') === headSha, 'npm provenance GITHUB_SHA mismatch');
+    for (const key of [KC, KB]) must(reqSha(env[key], key) === headSha, `npm provenance ${key} mismatch`);
+  }
+  if (hasTxt(env.GITHUB_WORKFLOW_REF)) {
+    must(env.GITHUB_WORKFLOW_REF.endsWith('@refs/heads/develop'), 'npm provenance GITHUB_WORKFLOW_REF must target refs/heads/develop');
+  }
 }
 
 function readDownloadedStageFiles(src) {

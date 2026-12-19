@@ -1,6 +1,13 @@
-import{execFileSync as exSync}from'node:child_process';import{generateKeyPairSync,randomBytes,sign}from'node:crypto';import*as fs from'node:fs';import{tmpdir}from'node:os';import*as path from'node:path';import{fileURLToPath}from'node:url';import{gunzipSync,gzipSync}from'node:zlib';import{afterAll,afterEach,describe,expect,it,vi}from'vitest';
+import{execFileSync as exSync}from'node:child_process';import{generateKeyPairSync,randomBytes,sign}from'node:crypto';import*as fs from'node:fs';import{homedir,tmpdir}from'node:os';import*as path from'node:path';import{fileURLToPath}from'node:url';import{gunzipSync,gzipSync}from'node:zlib';import{afterAll,afterEach,describe,expect,it,vi}from'vitest';
 type S=string;type ExecFn=typeof exSync;type Opts=Record<S,any>;type TarSpec=[S,S|Buffer,S?];type TmpRoot=[S,S,S];
 const IS_POSIX=process.platform!=='win32';
+const originalPath=process.env.PATH, safeTools=fs.mkdtempSync(path.join(homedir(),'.missionspec-release-tools-'));
+fs.chmodSync(safeTools,0o755);
+for(const name of ['node','node.exe','npm','npm.exe','gh','gh.exe']){
+  const file=path.join(safeTools,name);fs.writeFileSync(file,'#!/bin/sh\nexit 99\n',{mode:0o755});fs.chmodSync(file,0o755);
+}
+process.env.PATH=[safeTools,originalPath??''].join(path.delimiter);
+afterAll(()=>{if(originalPath===undefined)delete process.env.PATH;else process.env.PATH=originalPath;fs.rmSync(safeTools,{recursive:true,force:true});});
 const isNpm=(b:S,a:S[]=[])=>isAbs(b)&&(/^npm(?:-cli\.js|\.exe|\.cmd)?$/i.test(bn(b))||/node(?:\.exe)?$/i.test(bn(b))&&/npm-cli\.js$/i.test(a[0]??''));
 const isGh=(b:S)=>isAbs(b)&&/^gh(?:\.exe)?$/i.test(bn(b));
 const npmArgs=(b:S,a:S[])=>/node(?:\.exe)?$/i.test(bn(b))&&/npm-cli\.js$/i.test(a[0]??'')?a.slice(1):a;
@@ -26,20 +33,28 @@ describe('release-helper security regressions',()=> {
     };
     const decoy=mkTmp('evil',0o755);
     for(const name of ['npm','npm.cmd','npm.exe','gh','gh.exe','node','node.exe'])wFile(pj(decoy,name),'bad',{mode:0o755});
-    const supplied={...r.tagEnv,PATH:[decoy,r.root,PENV.PATH??''].join(DELIM),NODE_OPTIONS:'--require=/bad',GITHUB_TOKEN:'hidden',NPM_TOKEN:'hidden',npm_config_onload_script:'bad',npm_config_registry:REG,ACTIONS_ID_TOKEN_REQUEST_TOKEN:'oidc',ACTIONS_ID_TOKEN_REQUEST_URL:'https://oidc.example/'};
+    const writable=pj(safeTools,'group-writable');
+    fs.mkdirSync(writable,{mode:0o775});fs.chmodSync(writable,0o775);
+    for(const name of ['npm','npm.exe','gh','gh.exe','node','node.exe']){const file=pj(writable,name);wFile(file,'bad',{mode:0o755});chmod(file,0o755);}
+    const supplied={...r.tagEnv,PATH:[writable,decoy,r.root,PENV.PATH??''].join(DELIM),NODE_OPTIONS:'--require=/bad',GITHUB_TOKEN:'hidden',NPM_TOKEN:'hidden',npm_config_onload_script:'bad',npm_config_registry:REG,ACTIONS_ID_TOKEN_REQUEST_TOKEN:'oidc',ACTIONS_ID_TOKEN_REQUEST_URL:'https://oidc.example/',CI:'true',GITHUB_ACTIONS:'true',GITHUB_SHA:r.head,GITHUB_REF:'refs/heads/develop',GITHUB_REF_TYPE:'branch',GITHUB_REF_NAME:'develop',GITHUB_REPOSITORY_ID:'123',GITHUB_REPOSITORY_OWNER:'voyager163',GITHUB_REPOSITORY_OWNER_ID:'456',GITHUB_RUN_ID:'42',GITHUB_RUN_ATTEMPT:'2',GITHUB_WORKFLOW_REF:'voyager163/missionspec/.github/workflows/release.yml@refs/heads/develop',GITHUB_SERVER_URL:'https://github.com',GITHUB_EVENT_NAME:'workflow_dispatch',RUNNER_ENVIRONMENT:'github-hosted',CANDIDATE_COMMIT_SHA:r.head,TRUSTED_PROTECTED_BASE_SHA:r.head};
     const packed=await r.pack({sd,env:supplied,ex:asEx(tool)});
     ok(state.pack);ok(state.pack.b);expect(state.pack.b).not.toBe('npm');expect(state.pack.env.PATH).not.toContain(decoy);
     expect(state.pack.env.PATH).not.toContain(r.root);expect(state.pack.env.NODE_OPTIONS).toBe(U);expect(state.pack.env.NPM_TOKEN).toBe(U);
     expect(state.pack.env.npm_config_onload_script).toBe(U);expect(state.pack.env.npm_config_registry).toBe(REG);
     expect(state.pack.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN).toBe(U);
+    if(IS_POSIX)expect(state.pack.env.PATH).not.toContain(writable);
     await r.sNpm({sd,env:supplied,ex:asEx(tool)});
     ok(state.publish);expect(state.publish.env.PATH).not.toContain(decoy);expect(state.publish.env.NODE_OPTIONS).toBe(U);
     expect(state.publish.env.NPM_TOKEN).toBe(U);expect(state.publish.env.GITHUB_TOKEN).toBe(U);expect(state.publish.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN).toBe('oidc');
     expect(state.publish.args).toContain('publish');
+    for(const key of ['CI','GITHUB_ACTIONS','GITHUB_SHA','GITHUB_REF','GITHUB_REF_TYPE','GITHUB_REF_NAME','GITHUB_REPOSITORY_ID','GITHUB_REPOSITORY_OWNER','GITHUB_REPOSITORY_OWNER_ID','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_WORKFLOW_REF','GITHUB_SERVER_URL','GITHUB_EVENT_NAME','RUNNER_ENVIRONMENT'] as const)expect(state.publish.env[key]).toBe(supplied[key]);
+    if(IS_POSIX)expect(state.publish.env.PATH).not.toContain(writable);
     r.pGh({sd,env:{...supplied,GH_TOKEN:'allowed'},ex:asEx(tool)});
     ok(state.gh);expect(state.gh.b).not.toBe('gh');expect(state.gh.env.PATH).not.toContain(decoy);expect(state.gh.env.PATH).not.toContain(root);
     expect(state.gh.env.GH_TOKEN).toBe('allowed');expect(state.gh.env.NODE_OPTIONS).toBe(U);expect(state.gh.env.GITHUB_TOKEN).toBe(U);
     expect(packed.stageDir).toBe(rp(sd));
+    await rj(r.sNpm({sd:r.mStg(),env:{...supplied,GITHUB_REF:'refs/heads/not-develop'}}),/npm provenance GITHUB_REF/);
+    await rj(r.sNpm({sd:r.mStg(),env:{...supplied,GITHUB_WORKFLOW_REF:'voyager163/missionspec/.github/workflows/release.yml@refs/heads/not-develop'}}),/npm provenance GITHUB_WORKFLOW_REF/);
   });
 
   it('pins download parent and root before enumeration and each file before reading',async()=> {
