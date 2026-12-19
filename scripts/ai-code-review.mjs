@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -7,6 +8,380 @@ import { classifyPullRequestRisk, loadReviewPolicy } from './verify-ai-review-ga
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
+const independentDiffBudget = 120000;
+
+// Git C-quotes paths and may encode non-ASCII bytes as octal escapes.
+function decodeGitPath(token) {
+  if (!token.startsWith('"')) return token;
+  if (!token.endsWith('"') || token.length < 2) return null;
+
+  const escapes = {
+    a: 7,
+    b: 8,
+    t: 9,
+    n: 10,
+    v: 11,
+    f: 12,
+    r: 13,
+    '\\': 92,
+    '"': 34,
+  };
+  const bytes = [];
+  for (let index = 1; index < token.length - 1; index++) {
+    const char = token[index];
+    if (char !== '\\') {
+      const codePoint = token.codePointAt(index);
+      if (codePoint === undefined) return null;
+      bytes.push(...Buffer.from(String.fromCodePoint(codePoint)));
+      if (codePoint > 0xffff) index++;
+      continue;
+    }
+
+    const escape = token[++index];
+    if (escape === undefined || index >= token.length - 1) return null;
+    const octal = token.slice(index, index + 3);
+    if (/^[0-7]{3}$/.test(octal)) {
+      const byte = Number.parseInt(octal, 8);
+      if (byte > 255) return null;
+      bytes.push(byte);
+      index += 2;
+    } else if (Object.hasOwn(escapes, escape)) {
+      bytes.push(escapes[escape]);
+    } else {
+      return null;
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+function gitHeaderPaths(header) {
+  const rawPaths = header.slice('diff --git '.length);
+  const pairs = [];
+  for (let index = rawPaths.indexOf(' '); index !== -1; index = rawPaths.indexOf(' ', index + 1)) {
+    const left = decodeGitPath(rawPaths.slice(0, index));
+    const right = decodeGitPath(rawPaths.slice(index + 1));
+    if (left?.startsWith('a/') && right?.startsWith('b/')) {
+      pairs.push([left.slice(2), right.slice(2)]);
+    }
+  }
+
+  const samePath = pairs.find(([left, right]) => left === right);
+  return samePath ? [samePath] : pairs;
+}
+
+function gitMarkerPath(line, marker) {
+  const raw = line.slice(marker.length).replace(/\r$/, '');
+  const decoded = decodeGitPath(raw.endsWith('\t') ? raw.slice(0, -1) : raw);
+  return decoded === '/dev/null' ? null : decoded;
+}
+
+function diffSectionPaths(text) {
+  const lines = text.split('\n');
+  const header = lines[0]?.replace(/\r$/, '') ?? '';
+  const pairs = gitHeaderPaths(header);
+  let oldPath = null;
+  let newPath = null;
+  let renameFrom = null;
+  let renameTo = null;
+  let copyFrom = null;
+  let copyTo = null;
+
+  for (const line of lines.slice(1)) {
+    if (line.startsWith('@@ ')) break;
+    if (line.startsWith('rename from ')) renameFrom = gitMarkerPath(line, 'rename from ');
+    if (line.startsWith('rename to ')) renameTo = gitMarkerPath(line, 'rename to ');
+    if (line.startsWith('copy from ')) copyFrom = gitMarkerPath(line, 'copy from ');
+    if (line.startsWith('copy to ')) copyTo = gitMarkerPath(line, 'copy to ');
+    if (line.startsWith('--- ')) oldPath = gitMarkerPath(line, '--- ');
+    if (line.startsWith('+++ ')) newPath = gitMarkerPath(line, '+++ ');
+  }
+
+  const paths = [];
+  if (renameFrom && renameTo) paths.push(renameFrom, renameTo);
+  if (copyFrom && copyTo) paths.push(copyFrom, copyTo);
+  if (oldPath?.startsWith('a/')) paths.push(oldPath.slice(2));
+  if (newPath?.startsWith('b/')) paths.push(newPath.slice(2));
+  if (paths.length === 0) paths.push(...pairs.flat());
+  return [...new Set(paths)];
+}
+
+function splitDiffSections(diffText) {
+  const headers = [...diffText.matchAll(/^diff --git [^\n]*/gm)];
+  if (headers.length === 0) return { prefix: diffText, sections: [] };
+
+  return {
+    prefix: diffText.slice(0, headers[0].index),
+    sections: headers.map((header, index) => {
+      const text = diffText.slice(header.index, headers[index + 1]?.index ?? diffText.length);
+      return { text, paths: diffSectionPaths(text) };
+    }),
+  };
+}
+
+function findingPaths(file, changedFiles) {
+  if (
+    typeof file !== 'string' ||
+    file.length === 0 ||
+    file.includes('\0') ||
+    file.startsWith('/') ||
+    file.startsWith('\\\\') ||
+    /^[A-Za-z]:/.test(file) ||
+    file.split(/[\\/]/).includes('..')
+  ) {
+    return [];
+  }
+
+  const relative = file.startsWith('./') ? file.slice(2) : file;
+  const paths = [file, relative];
+  if (relative.startsWith('a/')) paths.push(relative.slice(2));
+  if (relative.startsWith('b/')) paths.push(relative.slice(2));
+  const known = paths.find((candidate) => changedFiles.includes(candidate));
+  return known ? [known] : [...new Set(paths)];
+}
+
+function findingLine(line) {
+  return Number.isInteger(line) && line > 0 ? line : null;
+}
+
+function diffLines(text) {
+  return text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+}
+
+function splitHunks(text) {
+  const headers = [...text.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@[^\n]*(?:\n|$)/gm)];
+  if (headers.length === 0) return { header: text, hunks: [] };
+
+  return {
+    header: text.slice(0, headers[0].index),
+    hunks: headers.map((header, index) => {
+      const hunkText = text.slice(header.index, headers[index + 1]?.index ?? text.length);
+      return {
+        text: hunkText,
+        header: header[0],
+        lines: diffLines(hunkText.slice(header[0].length)),
+        oldStart: Number(header[1]),
+        oldCount: header[2] === undefined ? 1 : Number(header[2]),
+        newStart: Number(header[3]),
+        newCount: header[4] === undefined ? 1 : Number(header[4]),
+      };
+    }),
+  };
+}
+
+function rangeDistance(start, count, line) {
+  if (count === 0) return Infinity;
+  return Math.max(start - line, line - (start + count - 1), 0);
+}
+
+function hunkDistance(hunk, line) {
+  if (line === null) return 0;
+  return Math.min(
+    rangeDistance(hunk.newStart, hunk.newCount, line),
+    rangeDistance(hunk.oldStart, hunk.oldCount, line),
+  );
+}
+
+function locateHunkLine(hunk, line) {
+  if (line === null || hunk.lines.length === 0) return 0;
+  let oldLine = hunk.oldStart;
+  let newLine = hunk.newStart;
+  let closest = 0;
+  let closestDistance = Infinity;
+  let matchingOld = null;
+
+  for (const [index, text] of hunk.lines.entries()) {
+    const marker = text[0];
+    const neutral = marker === '\\' || marker === '\n' || marker === '\r';
+    const oldPosition = marker === '+' || neutral ? null : oldLine;
+    const newPosition = marker === '-' || neutral ? null : newLine;
+    if (newPosition === line) return index;
+    if (oldPosition === line && matchingOld === null) matchingOld = index;
+    const distance = Math.min(
+      oldPosition === null ? Infinity : Math.abs(oldPosition - line),
+      newPosition === null ? Infinity : Math.abs(newPosition - line),
+    );
+    if (distance < closestDistance) {
+      closest = index;
+      closestDistance = distance;
+    }
+    if (marker === ' ' || marker === '-') oldLine++;
+    if (marker === ' ' || marker === '+') newLine++;
+  }
+
+  return matchingOld ?? closest;
+}
+
+function hunkPosition(hunk, index) {
+  let oldLine = hunk.oldStart;
+  let newLine = hunk.newStart;
+  for (const text of hunk.lines.slice(0, index)) {
+    const marker = text[0];
+    if (marker === ' ' || marker === '-') oldLine++;
+    if (marker === ' ' || marker === '+') newLine++;
+  }
+  return { oldLine, newLine };
+}
+
+function selectHunk(hunk, budget, line) {
+  if (hunk.text.length <= budget) return hunk.text;
+  if (hunk.header.length > budget) return '';
+  if (hunk.lines.length === 0) return hunk.header;
+
+  const anchor = locateHunkLine(hunk, line);
+  // Keep the original hunk header and identify where a truncated excerpt starts.
+  const beforeMarker = (index) => {
+    const { oldLine, newLine } = hunkPosition(hunk, index);
+    return ` [earlier diff lines omitted] excerpt starts at old ${oldLine}, new ${newLine}\n`;
+  };
+  const afterMarker = ' [later diff lines omitted]\n';
+  const reserved =
+    (anchor > 0 ? beforeMarker(hunk.lines.length).length : 0) +
+    (anchor < hunk.lines.length - 1 ? afterMarker.length : 0);
+  let remaining = budget - hunk.header.length - reserved;
+  if (remaining <= 0) return hunk.header;
+
+  let start = anchor;
+  let end = anchor + 1;
+  let anchorText = hunk.lines[anchor];
+  if (anchorText.length > remaining) {
+    anchorText = remaining > 1 ? `${anchorText.slice(0, remaining - 1)}\n` : '\n';
+    remaining = 0;
+  } else {
+    remaining -= anchorText.length;
+  }
+
+  let blockedBefore = false;
+  let blockedAfter = false;
+  while (remaining > 0 && (!blockedBefore || !blockedAfter)) {
+    if (start === 0) blockedBefore = true;
+    if (end === hunk.lines.length) blockedAfter = true;
+    if (start > 0 && !blockedBefore) {
+      const previous = hunk.lines[start - 1];
+      if (previous.length <= remaining) {
+        start--;
+        remaining -= previous.length;
+      } else {
+        blockedBefore = true;
+      }
+    }
+    if (end < hunk.lines.length && !blockedAfter && remaining > 0) {
+      const next = hunk.lines[end];
+      if (next.length <= remaining) {
+        end++;
+        remaining -= next.length;
+      } else {
+        blockedAfter = true;
+      }
+    }
+  }
+
+  const body =
+    hunk.lines.slice(start, anchor).join('') +
+    anchorText +
+    hunk.lines.slice(anchor + 1, end).join('');
+  return (
+    hunk.header +
+    (start > 0 ? beforeMarker(start) : '') +
+    body +
+    (end < hunk.lines.length ? afterMarker : '')
+  );
+}
+
+function takeGlobalPrefix(text, budget) {
+  if (text.length <= budget) return text;
+  if (budget <= 0) return '';
+  const headers = /^diff --git /m.test(text);
+  if (!headers) return text.slice(0, budget);
+
+  let offset = 0;
+  let inHunk = false;
+  let sectionStart = null;
+  for (const line of diffLines(text)) {
+    const start = offset;
+    offset += line.length;
+    const sectionHeader = line.startsWith('diff --git ');
+    const hunkHeader = line.startsWith('@@ ');
+    if (sectionHeader) {
+      inHunk = false;
+      sectionStart = start;
+    }
+    if (hunkHeader) inHunk = true;
+    if (start < budget && offset > budget) {
+      if (hunkHeader) return text.slice(0, start);
+      if (sectionHeader || (sectionStart !== null && !inHunk)) {
+        return text.slice(0, sectionStart ?? start);
+      }
+    }
+    if (offset >= budget) return text.slice(0, budget);
+  }
+  return text.slice(0, budget);
+}
+
+function selectFileDiff(text, line, budget) {
+  if (text.length <= budget) return text;
+  const { header, hunks } = splitHunks(text);
+  if (hunks.length === 0) return takeGlobalPrefix(text, budget);
+  if (header.length > budget) return '';
+
+  let remaining = budget - header.length;
+  const selected = [];
+  const ranked = hunks
+    .map((hunk, index) => ({ hunk, index, distance: hunkDistance(hunk, line) }))
+    .sort((left, right) => left.distance - right.distance || left.index - right.index);
+  for (const { hunk, index } of ranked) {
+    if (remaining <= 0) break;
+    const excerpt = selectHunk(hunk, remaining, line);
+    if (excerpt.length > 0) {
+      selected.push({ index, excerpt });
+      remaining -= excerpt.length;
+    }
+  }
+
+  return (
+    header +
+    selected
+      .sort((left, right) => left.index - right.index)
+      .map(({ excerpt }) => excerpt)
+      .join('')
+  );
+}
+
+function selectIndependentDiff(diffText, finding, changedFiles, readFileDiff) {
+  const parsed = splitDiffSections(diffText);
+  const paths = findingPaths(finding.file, changedFiles);
+  let target = parsed.sections.find((section) =>
+    section.paths.some((path) => paths.includes(path)),
+  );
+
+  if (!target && paths.length > 0 && readFileDiff) {
+    const known = paths.find((path) => changedFiles.includes(path));
+    if (known) {
+      const fileDiff = readFileDiff(known);
+      const sections = splitDiffSections(fileDiff).sections;
+      target = sections.find((section) => section.paths.some((path) => path === known));
+      if (!target && sections.length === 1) target = sections[0];
+    }
+  }
+
+  if (!target) return takeGlobalPrefix(diffText, independentDiffBudget);
+  const ownDiff = selectFileDiff(target.text, findingLine(finding.line), independentDiffBudget);
+  if (ownDiff.length === 0) return takeGlobalPrefix(diffText, independentDiffBudget);
+
+  const globalDiff =
+    parsed.prefix +
+    parsed.sections
+      .filter(
+        (section) => section !== target && !section.paths.some((path) => paths.includes(path)),
+      )
+      .map((section) => section.text)
+      .join('');
+  const separator = ownDiff.endsWith('\n') ? '' : '\n';
+  const context = takeGlobalPrefix(
+    globalDiff,
+    independentDiffBudget - ownDiff.length - separator.length,
+  );
+  return context ? ownDiff + separator + context : ownDiff;
+}
 
 async function callFoundryResponsesApi({
   baseUrl,
@@ -66,6 +441,7 @@ export async function runAiCodeReview({
   changedFiles,
   diffText,
   omittedDiffBodies = [],
+  readFileDiff,
   bearerToken,
   round = 1,
   callModel = callFoundryResponsesApi,
@@ -139,7 +515,7 @@ export async function runAiCodeReview({
   const rawFindings = Array.isArray(reviewResult.findings) ? reviewResult.findings : [];
   const verifiedFindings = [];
 
-  // Independently verify any high or critical findings using gpt-6-2-astra
+  // Independently verify high and critical findings with the policy-selected deployment.
   for (const finding of rawFindings) {
     if (finding.severity === 'critical' || finding.severity === 'high') {
       const verifySystemPrompt = `${systemPrompt}\n\nYou are the independent verifier. Verify whether the reported ${finding.severity} finding is real and supported by the diff. Return JSON: {"outcome": "confirmed" | "refuted", "rationale": "..."}`;
@@ -150,7 +526,10 @@ export async function runAiCodeReview({
         deployment: risk.verifyDeployment,
         effort: 'high',
         systemPrompt: verifySystemPrompt,
-        userContent: JSON.stringify({ finding, diff: diffText.slice(0, 120000) }),
+        userContent: JSON.stringify({
+          finding,
+          diff: selectIndependentDiff(diffText, finding, changedFiles, readFileDiff),
+        }),
       });
       verifiedFindings.push({
         ...finding,
@@ -228,10 +607,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       encoding: 'utf8',
     },
   );
-  const changedFiles = changedFilesOut
-    .split('\0')
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const changedFiles = changedFilesOut.split('\0').filter(Boolean);
 
   // Prioritize source, CLI, scripts, workflows, schemas, skills, and tests before large reference docs/lockfiles
   const prioritizedFiles = [...changedFiles].sort((a, b) => {
@@ -246,13 +622,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     return score(a) - score(b);
   });
 
-  const { diffText, omittedDiffBodies } = collectReviewDiff(prioritizedFiles, (file) =>
-    execFileSync('git', ['diff', `${baseSha}...${headSha}`, '--', file], {
+  const readFileDiff = (file) =>
+    execFileSync('git', ['diff', `${baseSha}...${headSha}`, '--', `:(literal)${file}`], {
       cwd: rootDir,
       encoding: 'utf8',
       maxBuffer: 32 * 1024 * 1024,
-    }),
-  );
+    });
+  const { diffText, omittedDiffBodies } = collectReviewDiff(prioritizedFiles, readFileDiff);
 
   // Obtain Azure AD token for Cognitive Services using az CLI (federated OIDC in GitHub Actions)
   const bearerToken =
@@ -280,6 +656,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     changedFiles,
     diffText,
     omittedDiffBodies,
+    readFileDiff,
     bearerToken,
   });
 
