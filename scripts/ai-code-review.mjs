@@ -7,6 +7,216 @@ import { classifyPullRequestRisk, loadReviewPolicy } from './verify-ai-review-ga
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
+const independentDiffBudget = 120000;
+
+function splitSections(diff) {
+  return diff.split(/(?<=\n)(?=diff --git )/).filter((text) => text.startsWith('diff --git '));
+}
+
+function matches(section, file) {
+  const header = section.split('\n', 1)[0].replace(/\r$/, '');
+  const left = `a/${file}`;
+  const right = `b/${file}`;
+  return [left, JSON.stringify(left)].some((a) =>
+    [right, JSON.stringify(right)].some((b) => header === `diff --git ${a} ${b}`),
+  );
+}
+
+function findingPath(file, changedFiles) {
+  if (
+    typeof file !== 'string' ||
+    !file ||
+    file.includes('\0') ||
+    file.startsWith('/') ||
+    file.startsWith('\\\\') ||
+    /^[A-Za-z]:/.test(file) ||
+    file.split(/[\\/]/).includes('..')
+  )
+    return null;
+  const relative = file.startsWith('./') ? file.slice(2) : file;
+  if (changedFiles.includes(relative)) return relative;
+  if (relative.startsWith('a/') || relative.startsWith('b/')) {
+    const stripped = relative.slice(2);
+    if (changedFiles.includes(stripped)) return stripped;
+  }
+  return relative;
+}
+
+function splitHunks(text) {
+  const chunks = text.split(/(?<=\n)(?=@@ )/);
+  const first = chunks.findIndex((chunk) => chunk.startsWith('@@ '));
+  if (first === -1) return { header: text, hunks: [] };
+  const hunks = chunks
+    .slice(first)
+    .map((text) => {
+      const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@[^\n]*(?:\n|$)/.exec(text);
+      if (!match) return null;
+      return {
+        text,
+        header: match[0],
+        lines: text.slice(match[0].length).match(/[^\n]*\n|[^\n]+$/g) ?? [],
+        old: Number(match[1]),
+        oldCount: match[2] === undefined ? 1 : Number(match[2]),
+        current: Number(match[3]),
+        count: match[4] === undefined ? 1 : Number(match[4]),
+      };
+    })
+    .filter(Boolean);
+  return { header: chunks.slice(0, first).join(''), hunks };
+}
+
+function distance(start, count, line) {
+  return count === 0 ? Infinity : Math.max(start - line, line - (start + count - 1), 0);
+}
+
+function hunkDistance(hunk, line) {
+  if (line === null) return 0;
+  const current = distance(hunk.current, hunk.count, line);
+  const old = distance(hunk.old, hunk.oldCount, line);
+  return current === 0 ? 0 : old === 0 ? 1 : 2 + (hunk.count > 0 ? current : old);
+}
+
+function lineIndex(hunk, line) {
+  if (line === null) return 0;
+  let old = hunk.old;
+  let current = hunk.current;
+  let oldMatch = null;
+  for (const [index, text] of hunk.lines.entries()) {
+    const marker = text[0];
+    if (marker === '+' || marker === ' ') {
+      if (current === line) return index;
+      current++;
+    }
+    if (marker === '-' || marker === ' ') {
+      if (old === line && oldMatch === null) oldMatch = index;
+      old++;
+    }
+  }
+  return oldMatch ?? 0;
+}
+
+function selectHunk(hunk, budget, line) {
+  if (hunk.text.length <= budget) return hunk.text;
+  if (hunk.header.length >= budget || hunk.lines.length === 0) return '';
+  const anchor = lineIndex(hunk, line);
+  const marker = ' [diff lines omitted]\n';
+  const reserved =
+    (anchor > 0 ? marker.length : 0) + (anchor < hunk.lines.length - 1 ? marker.length : 0);
+  let remaining = budget - hunk.header.length - reserved;
+  if (remaining <= 0) return '';
+  let start = anchor;
+  let end = anchor + 1;
+  let anchorText = hunk.lines[anchor];
+  if (anchorText.length > remaining) {
+    return '';
+  } else {
+    remaining -= anchorText.length;
+  }
+  while (remaining > 0) {
+    let added = false;
+    if (start > 0 && hunk.lines[start - 1].length <= remaining) {
+      remaining -= hunk.lines[--start].length;
+      added = true;
+    }
+    if (end < hunk.lines.length && hunk.lines[end].length <= remaining) {
+      remaining -= hunk.lines[end++].length;
+      added = true;
+    }
+    if (!added) break;
+  }
+  return (
+    hunk.header +
+    (start > 0 ? marker : '') +
+    hunk.lines.slice(start, anchor).join('') +
+    anchorText +
+    hunk.lines.slice(anchor + 1, end).join('') +
+    (end < hunk.lines.length ? marker : '')
+  );
+}
+
+function selectSection(section, line, budget) {
+  if (section.length <= budget) return section;
+  const { header, hunks } = splitHunks(section);
+  if (hunks.length === 0 || header.length >= budget) return '';
+  const target = [...hunks].sort(
+    (left, right) => hunkDistance(left, line) - hunkDistance(right, line),
+  )[0];
+  const excerpt = selectHunk(target, budget - header.length, line);
+  return excerpt ? header + excerpt : '';
+}
+
+function takePrefix(text, budget) {
+  if (text.length <= budget) return text;
+  if (budget <= 0) return '';
+  const cut = text.slice(0, budget);
+  const start = cut.lastIndexOf('\n') + 1;
+  const next = text.indexOf('\n', start);
+  const line = text.slice(start, next === -1 ? text.length : next);
+  return /^(diff --git |index |--- |\+\+\+ |@@ |old mode |new mode |new file mode |deleted file mode )/.test(
+    line,
+  ) && line.length > budget - start
+    ? text.slice(0, start)
+    : cut;
+}
+
+function unavailable(file) {
+  return {
+    diff: '',
+    available: false,
+    reason:
+      typeof file === 'string' && file.length > 0
+        ? `Finding file diff unavailable for ${JSON.stringify(file)}.`
+        : 'Finding file diff unavailable: missing filename.',
+  };
+}
+
+function selectIndependentDiff(diff, finding, changedFiles, readFileDiff) {
+  const sections = splitSections(diff);
+  const file = findingPath(finding.file, changedFiles);
+  if (!file) return unavailable(finding.file);
+  let targets = sections.filter((section) => matches(section, file));
+  if (targets.length === 0 && changedFiles.includes(file) && readFileDiff) {
+    try {
+      const fallback = readFileDiff(file);
+      if (typeof fallback === 'string') {
+        targets = splitSections(fallback).filter((section) => matches(section, file));
+      }
+    } catch (error) {
+      return {
+        ...unavailable(file),
+        reason: `Finding file diff unavailable for ${JSON.stringify(file)}: ${String(error instanceof Error ? error.message : error).slice(0, 300)}`,
+      };
+    }
+  }
+  if (targets.length === 0) return unavailable(file);
+  const line = Number.isInteger(finding.line) && finding.line > 0 ? finding.line : null;
+  if (
+    line !== null &&
+    !targets.some((target) =>
+      splitHunks(target).hunks.some(
+        (hunk) =>
+          distance(hunk.current, hunk.count, line) === 0 ||
+          distance(hunk.old, hunk.oldCount, line) === 0,
+      ),
+    )
+  ) {
+    return unavailable(file);
+  }
+  let own = targets.join('');
+  if (own.length > independentDiffBudget) {
+    const target = [...targets].sort(
+      (left, right) =>
+        Math.min(...splitHunks(left).hunks.map((hunk) => hunkDistance(hunk, line))) -
+        Math.min(...splitHunks(right).hunks.map((hunk) => hunkDistance(hunk, line))),
+    )[0];
+    own = selectSection(target, line, independentDiffBudget);
+  }
+  if (!own) return unavailable(file);
+  const global = sections.filter((section) => !targets.includes(section)).join('');
+  const separator = own.endsWith('\n') ? '' : '\n';
+  const context = takePrefix(global, independentDiffBudget - own.length - separator.length);
+  return { diff: context ? own + separator + context : own, available: true };
+}
 
 async function callFoundryResponsesApi({
   baseUrl,
@@ -66,6 +276,7 @@ export async function runAiCodeReview({
   changedFiles,
   diffText,
   omittedDiffBodies = [],
+  readFileDiff,
   bearerToken,
   round = 1,
   callModel = callFoundryResponsesApi,
@@ -139,10 +350,21 @@ export async function runAiCodeReview({
   const rawFindings = Array.isArray(reviewResult.findings) ? reviewResult.findings : [];
   const verifiedFindings = [];
 
-  // Independently verify any high or critical findings using gpt-6-2-astra
   for (const finding of rawFindings) {
     if (finding.severity === 'critical' || finding.severity === 'high') {
-      const verifySystemPrompt = `${systemPrompt}\n\nYou are the independent verifier. Verify whether the reported ${finding.severity} finding is real and supported by the diff. Return JSON: {"outcome": "confirmed" | "refuted", "rationale": "..."}`;
+      const selection = selectIndependentDiff(diffText, finding, changedFiles, readFileDiff);
+      if (!selection.available) {
+        verifiedFindings.push({
+          ...finding,
+          verification: {
+            deployment: risk.verifyDeployment,
+            outcome: 'unavailable',
+            rationale: selection.reason,
+          },
+        });
+        continue;
+      }
+      const verifySystemPrompt = `${systemPrompt}\n\nYou are the independent verifier. Verify whether the reported ${finding.severity} finding is real and supported by the diff. Return unavailable when evidence is missing. Return JSON: {"outcome": "confirmed" | "refuted" | "unavailable", "rationale": "..."}`;
       const verifyResult = await callModel({
         baseUrl: usedEndpoint.baseUrl,
         apiPath: usedEndpoint.apiPath,
@@ -150,14 +372,16 @@ export async function runAiCodeReview({
         deployment: risk.verifyDeployment,
         effort: 'high',
         systemPrompt: verifySystemPrompt,
-        userContent: JSON.stringify({ finding, diff: diffText.slice(0, 120000) }),
+        userContent: JSON.stringify({ finding, diff: selection.diff }),
       });
       verifiedFindings.push({
         ...finding,
         verification: {
           deployment: risk.verifyDeployment,
-          outcome: verifyResult.outcome === 'refuted' ? 'refuted' : 'confirmed',
-          rationale: verifyResult.rationale ?? 'Verified by independent Astra pass.',
+          outcome: ['confirmed', 'refuted', 'unavailable'].includes(verifyResult?.outcome)
+            ? verifyResult.outcome
+            : 'unavailable',
+          rationale: verifyResult?.rationale ?? 'Independent verifier returned no rationale.',
         },
       });
     } else {
@@ -209,6 +433,28 @@ export function collectReviewDiff(prioritizedFiles, readFileDiff) {
   return { diffText: diffChunks.join('\n'), omittedDiffBodies };
 }
 
+export function readReviewFileDiff(baseSha, headSha, file, cwd = rootDir) {
+  const diff = execFileSync(
+    'git',
+    [
+      '-c',
+      'core.quotePath=false',
+      'diff',
+      '--no-renames',
+      '--no-color',
+      '--src-prefix=a/',
+      '--dst-prefix=b/',
+      `${baseSha}...${headSha}`,
+      '--',
+      `:(literal)${file}`,
+    ],
+    { cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
+  );
+  return splitSections(diff)
+    .filter((section) => matches(section, file))
+    .join('');
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const repository = process.env.GITHUB_REPOSITORY ?? 'voyager163/missionspec';
   const prNumber = Number(process.env.PR_NUMBER ?? '1');
@@ -222,16 +468,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   // Complete, unfiltered NUL-delimited file list (F-008)
   const changedFilesOut = execFileSync(
     'git',
-    ['diff', '-z', '--name-only', `${baseSha}...${headSha}`],
+    ['diff', '-z', '--name-only', '--no-renames', `${baseSha}...${headSha}`],
     {
       cwd: rootDir,
       encoding: 'utf8',
     },
   );
-  const changedFiles = changedFilesOut
-    .split('\0')
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const changedFiles = changedFilesOut.split('\0').filter(Boolean);
 
   // Prioritize source, CLI, scripts, workflows, schemas, skills, and tests before large reference docs/lockfiles
   const prioritizedFiles = [...changedFiles].sort((a, b) => {
@@ -246,13 +489,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     return score(a) - score(b);
   });
 
-  const { diffText, omittedDiffBodies } = collectReviewDiff(prioritizedFiles, (file) =>
-    execFileSync('git', ['diff', `${baseSha}...${headSha}`, '--', file], {
-      cwd: rootDir,
-      encoding: 'utf8',
-      maxBuffer: 32 * 1024 * 1024,
-    }),
-  );
+  const readFileDiff = (file) => readReviewFileDiff(baseSha, headSha, file);
+  const { diffText, omittedDiffBodies } = collectReviewDiff(prioritizedFiles, readFileDiff);
 
   // Obtain Azure AD token for Cognitive Services using az CLI (federated OIDC in GitHub Actions)
   const bearerToken =
@@ -280,6 +518,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     changedFiles,
     diffText,
     omittedDiffBodies,
+    readFileDiff,
     bearerToken,
   });
 

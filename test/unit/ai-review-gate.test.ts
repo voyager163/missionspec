@@ -165,6 +165,42 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
     ).toBe(false);
   });
 
+  it('blocks unavailable independent evidence without allowing a dismissal to turn it into a refutation', () => {
+    const artifact = makeCleanArtifact({
+      coverage: { filesReviewed: ['src/core/planner.ts'] },
+      findings: [
+        {
+          id: 'F-UNAVAILABLE',
+          severity: 'high',
+          file: 'src/core/planner.ts',
+          line: 88,
+          title: 'Evidence unavailable',
+          evidence: 'The finding file diff was not available.',
+          verification: {
+            deployment: 'gpt-6-3-astra',
+            outcome: 'unavailable',
+            rationale: 'Finding file diff unavailable for "src/core/planner.ts".',
+          },
+        },
+      ],
+    });
+    const result = verifyAiReviewGate({
+      policy,
+      expectedRepository: repo,
+      expectedPrNumber: prNumber,
+      expectedHeadSha: headSha,
+      changedFiles: ['src/core/planner.ts'],
+      artifact,
+      humanDismissals: {
+        'F-UNAVAILABLE': { headSha, actor: 'voyager163', reason: 'Not a verified refutation.' },
+      },
+    });
+    expect(result.allowed).toBe(false);
+    expect(result.reasons).toContain(
+      'Blocking high finding "F-UNAVAILABLE" has unavailable independent verification evidence: Finding file diff unavailable for "src/core/planner.ts".',
+    );
+  });
+
   it('routes high-risk paths and reviewer-policy changes to gpt-6-3-astra and requires human approval', () => {
     const risk = classifyPullRequestRisk(['.github/review-policy/policy.json'], policy);
     expect(risk.tier).toBe('high');
@@ -257,14 +293,20 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
     const reviewModule = new URL('../../scripts/ai-code-review.mjs', import.meta.url).href;
     const { runAiCodeReview } = await import(reviewModule);
     const calls: Array<{ deployment: string; effort: string; userContent: string }> = [];
-    const diff = 'a'.repeat(120000) + 'b'.repeat(585000) + 'c'.repeat(1000);
+    const file = 'scripts/ai-code-review.mjs';
+    const header = `diff --git a/${file} b/${file}\nindex 1111111..2222222 100644\n--- a/${file}\n+++ b/${file}\n@@ -0,0 +1,1800 @@\n`;
+    const lines = Array.from(
+      { length: 1800 },
+      (_, index) => `+${index === 0 ? 'TARGET' : 'line'}${'x'.repeat(390)}`,
+    );
+    const diff = header + lines.join('\n') + '\n';
 
     const artifact = await runAiCodeReview({
       repository: repo,
       prNumber,
       baseSha: headSha,
       headSha,
-      changedFiles: ['scripts/ai-code-review.mjs'],
+      changedFiles: [file],
       diffText: diff,
       omittedDiffBodies: ['docs/example.md (binary asset)'],
       bearerToken: 'test-token',
@@ -274,9 +316,9 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
           return {
             summary: 'Reviewed diff',
             findings: [
-              { id: 'F-HIGH', severity: 'high' },
-              { id: 'F-CRITICAL', severity: 'critical' },
-              { id: 'F-LOW', severity: 'low' },
+              { id: 'F-HIGH', severity: 'high', file, line: 1 },
+              { id: 'F-CRITICAL', severity: 'critical', file, line: 1 },
+              { id: 'F-LOW', severity: 'low', file, line: 1 },
             ],
           };
         }
@@ -296,17 +338,21 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
       const request = calls[index + 1]!;
       expect(request.deployment).toBe('gpt-6-3-astra');
       expect(request.effort).toBe('high');
-      expect(JSON.parse(request.userContent).diff).toHaveLength(120000);
-      expect(JSON.parse(request.userContent)).toEqual({
-        finding: { id: `F-${severity.toUpperCase()}`, severity },
-        diff: diff.slice(0, 120000),
+      expect(JSON.parse(request.userContent).diff.length).toBeLessThanOrEqual(120000);
+      expect(JSON.parse(request.userContent).diff.length).toBeGreaterThan(119000);
+      expect(JSON.parse(request.userContent)).toMatchObject({
+        finding: { id: `F-${severity.toUpperCase()}`, severity, file, line: 1 },
       });
+      expect(JSON.parse(request.userContent).diff.startsWith(header)).toBe(true);
+      expect(JSON.parse(request.userContent).diff).toContain('+TARGET');
     }
     expect(artifact.coverage.omittedDiffBodies).toEqual(['docs/example.md (binary asset)']);
     expect(artifact.findings).toEqual([
       {
         id: 'F-HIGH',
         severity: 'high',
+        file,
+        line: 1,
         verification: {
           deployment: 'gpt-6-3-astra',
           outcome: 'confirmed',
@@ -316,13 +362,15 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
       {
         id: 'F-CRITICAL',
         severity: 'critical',
+        file,
+        line: 1,
         verification: {
           deployment: 'gpt-6-3-astra',
           outcome: 'confirmed',
           rationale: 'Supported by the diff.',
         },
       },
-      { id: 'F-LOW', severity: 'low' },
+      { id: 'F-LOW', severity: 'low', file, line: 1 },
     ]);
   });
 });
