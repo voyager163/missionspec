@@ -420,6 +420,11 @@ function sectionDistance(section, line, preferOld) {
   );
 }
 
+function sectionReserve(section) {
+  const { header, hunks } = splitHunks(section.text);
+  return Math.min(section.text.length, header.length + (hunks[0]?.header.length ?? 0) + 512);
+}
+
 function selectTargetDiff(targets, line, budget) {
   const hunks = targets.flatMap((target) => splitHunks(target.text).hunks);
   const preferOld = prefersOldCoordinates(hunks, line);
@@ -430,11 +435,23 @@ function selectTargetDiff(targets, line, budget) {
       distance: sectionDistance(section, line, preferOld),
     }))
     .sort((left, right) => left.distance - right.distance || left.index - right.index);
+  const reserves = ranked.slice(1).map(({ section }) => sectionReserve(section));
+  const reserveTotal = reserves.reduce((total, reserve) => total + reserve, 0);
+  const reserve = Math.min(reserveTotal, Math.floor(budget / 2));
+  const preferredOversized = ranked.length > 0 && ranked[0].section.text.length > budget - reserve;
   let remaining = budget;
   const selected = [];
-  for (const { section, index } of ranked) {
+  for (const [rank, { section, index }] of ranked.entries()) {
     if (remaining <= 0) break;
-    const excerpt = selectFileDiff(section.text, line, remaining, preferOld);
+    const allocation =
+      rank === 0
+        ? preferredOversized
+          ? budget - reserve
+          : remaining
+        : preferredOversized && reserveTotal > 0
+          ? Math.min(remaining, Math.floor((reserves[rank - 1] * reserve) / reserveTotal))
+          : remaining;
+    const excerpt = selectFileDiff(section.text, line, allocation, preferOld);
     if (excerpt.length > 0) {
       selected.push({ index, excerpt });
       remaining -= excerpt.length;
@@ -444,6 +461,12 @@ function selectTargetDiff(targets, line, budget) {
     .sort((left, right) => left.index - right.index)
     .map(({ excerpt }) => excerpt)
     .join('');
+}
+
+function unavailableSelection(file) {
+  const label =
+    typeof file === 'string' && file.length <= 4096 ? ` for ${JSON.stringify(file)}` : '';
+  return { diff: '', available: false, reason: `Finding file diff unavailable${label}.` };
 }
 
 function selectIndependentDiff(diffText, finding, changedFiles, readFileDiff) {
@@ -461,14 +484,13 @@ function selectIndependentDiff(diffText, finding, changedFiles, readFileDiff) {
   }
 
   if (targets.length === 0) {
-    if (!known) return takeGlobalPrefix(diffText, independentDiffBudget);
-    const marker = `[finding file diff unavailable: ${JSON.stringify(known)}]\n`;
-    const notice =
-      marker.length <= independentDiffBudget ? marker : '[finding file diff unavailable]\n';
-    return notice + takeGlobalPrefix(diffText, independentDiffBudget - notice.length);
+    if (finding.file === undefined || finding.file === null) {
+      return { diff: takeGlobalPrefix(diffText, independentDiffBudget), available: true };
+    }
+    return unavailableSelection(finding.file);
   }
   const ownDiff = selectTargetDiff(targets, findingLine(finding.line), independentDiffBudget);
-  if (ownDiff.length === 0) return takeGlobalPrefix(diffText, independentDiffBudget);
+  if (ownDiff.length === 0) return unavailableSelection(finding.file);
 
   const globalDiff =
     parsed.prefix +
@@ -484,7 +506,7 @@ function selectIndependentDiff(diffText, finding, changedFiles, readFileDiff) {
     globalDiff,
     independentDiffBudget - ownDiff.length - separator.length,
   );
-  return context ? ownDiff + separator + context : ownDiff;
+  return { diff: context ? ownDiff + separator + context : ownDiff, available: true };
 }
 
 async function callFoundryResponsesApi({
@@ -622,7 +644,19 @@ export async function runAiCodeReview({
   // Independently verify high and critical findings with the policy-selected deployment.
   for (const finding of rawFindings) {
     if (finding.severity === 'critical' || finding.severity === 'high') {
-      const verifySystemPrompt = `${systemPrompt}\n\nYou are the independent verifier. Verify whether the reported ${finding.severity} finding is real and supported by the diff. Return JSON: {"outcome": "confirmed" | "refuted", "rationale": "..."}`;
+      const selection = selectIndependentDiff(diffText, finding, changedFiles, readFileDiff);
+      if (!selection.available) {
+        verifiedFindings.push({
+          ...finding,
+          verification: {
+            deployment: risk.verifyDeployment,
+            outcome: 'unavailable',
+            rationale: selection.reason,
+          },
+        });
+        continue;
+      }
+      const verifySystemPrompt = `${systemPrompt}\n\nYou are the independent verifier. Verify whether the reported ${finding.severity} finding is real and supported by the diff. Return unavailable when evidence is missing or insufficient; never refute without the finding file's evidence. Return JSON: {"outcome": "confirmed" | "refuted" | "unavailable", "rationale": "..."}`;
       const verifyResult = await callModel({
         baseUrl: usedEndpoint.baseUrl,
         apiPath: usedEndpoint.apiPath,
@@ -632,15 +666,22 @@ export async function runAiCodeReview({
         systemPrompt: verifySystemPrompt,
         userContent: JSON.stringify({
           finding,
-          diff: selectIndependentDiff(diffText, finding, changedFiles, readFileDiff),
+          diff: selection.diff,
         }),
       });
+      const validOutcome = ['confirmed', 'refuted', 'unavailable'].includes(verifyResult?.outcome);
+      const outcome = validOutcome ? verifyResult.outcome : 'unavailable';
       verifiedFindings.push({
         ...finding,
         verification: {
           deployment: risk.verifyDeployment,
-          outcome: verifyResult.outcome === 'refuted' ? 'refuted' : 'confirmed',
-          rationale: verifyResult.rationale ?? 'Verified by independent Astra pass.',
+          outcome,
+          rationale: validOutcome
+            ? (verifyResult.rationale ??
+              (outcome === 'unavailable'
+                ? 'Independent verifier reported unavailable evidence.'
+                : 'Verified by independent Astra pass.'))
+            : `Independent verifier returned an invalid outcome: ${String(verifyResult?.outcome ?? 'missing')}.`,
         },
       });
     } else {
@@ -692,6 +733,24 @@ export function collectReviewDiff(prioritizedFiles, readFileDiff) {
   return { diffText: diffChunks.join('\n'), omittedDiffBodies };
 }
 
+export function readReviewFileDiff(baseSha, headSha, file, cwd = rootDir) {
+  return execFileSync(
+    'git',
+    [
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-color',
+      '--src-prefix=a/',
+      '--dst-prefix=b/',
+      `${baseSha}...${headSha}`,
+      '--',
+      `:(literal)${file}`,
+    ],
+    { cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
+  );
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const repository = process.env.GITHUB_REPOSITORY ?? 'voyager163/missionspec';
   const prNumber = Number(process.env.PR_NUMBER ?? '1');
@@ -726,12 +785,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     return score(a) - score(b);
   });
 
-  const readFileDiff = (file) =>
-    execFileSync('git', ['diff', `${baseSha}...${headSha}`, '--', `:(literal)${file}`], {
-      cwd: rootDir,
-      encoding: 'utf8',
-      maxBuffer: 32 * 1024 * 1024,
-    });
+  const readFileDiff = (file) => readReviewFileDiff(baseSha, headSha, file);
   const { diffText, omittedDiffBodies } = collectReviewDiff(prioritizedFiles, readFileDiff);
 
   // Obtain Azure AD token for Cognitive Services using az CLI (federated OIDC in GitHub Actions)

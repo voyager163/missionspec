@@ -35,13 +35,21 @@ async function verifyFinding({
   finding,
   readFileDiff,
   expectedOutcome = 'confirmed',
+  verifierCalled = expectedOutcome !== 'unavailable',
+  modelOutcome,
 }: {
   changedFiles: string[];
   diffText: string;
   finding: { file: string; line?: number };
   readFileDiff?: (file: string) => string;
-  expectedOutcome?: 'confirmed' | 'refuted';
-}): Promise<{ primary: string; independent: string }> {
+  expectedOutcome?: 'confirmed' | 'refuted' | 'unavailable';
+  verifierCalled?: boolean;
+  modelOutcome?: string;
+}): Promise<{
+  primary: string;
+  independent: string;
+  verification?: { outcome: string; rationale: string };
+}> {
   const { runAiCodeReview } = await import(reviewModule);
   const calls: string[] = [];
   const artifact = await runAiCodeReview({
@@ -63,14 +71,18 @@ async function verifyFinding({
       }
       const diff = JSON.parse(request.userContent).diff as string;
       return {
-        outcome: diff.includes('TARGET') ? 'confirmed' : 'refuted',
+        outcome: modelOutcome ?? (diff.includes('TARGET') ? 'confirmed' : 'refuted'),
         rationale: 'Checked target evidence.',
       };
     },
   });
-  expect(calls).toHaveLength(2);
+  expect(calls).toHaveLength(verifierCalled ? 2 : 1);
   expect(artifact.findings[0]?.verification.outcome).toBe(expectedOutcome);
-  return { primary: calls[0]!, independent: calls[1]! };
+  return {
+    primary: calls[0]!,
+    independent: calls[1] ?? '',
+    verification: artifact.findings[0]?.verification,
+  };
 }
 
 describe('AI review evidence selection', () => {
@@ -428,14 +440,20 @@ index 1111111..2222222 100644
       git(['config', 'user.email', 'test@example.com']);
       git(['config', 'user.name', 'Tester']);
       git(['config', 'core.autocrlf', 'false']);
+      git(['config', 'diff.noprefix', 'true']);
+      git(['config', 'color.ui', 'always']);
       mkdirSync(join(dir, 'src', 'core'), { recursive: true });
       writeFileSync(join(dir, target), 'baseline\nkeep\n');
       git(['add', '--', `:(literal)${target}`]);
       git(['-c', 'commit.gpgsign=false', 'commit', '-m', 'baseline']);
       writeFileSync(join(dir, target), 'baseline\nTARGET from Git\nkeep\n');
-      const diffText = git(['diff', '--', `:(literal)${target}`]);
+      git(['add', '--', `:(literal)${target}`]);
+      git(['-c', 'commit.gpgsign=false', 'commit', '-m', 'change']);
+      const { readReviewFileDiff } = await import(reviewModule);
+      const diffText = readReviewFileDiff('HEAD~1', 'HEAD', target, dir);
       expect(diffText).toContain(`diff --git a/${target} b/${target}\n`);
       expect(diffText).toContain('@@ -1,2 +1,3 @@');
+      expect(diffText).not.toContain('\u001b');
       const { independent } = await verifyFinding({
         changedFiles: [target],
         diffText,
@@ -492,6 +510,24 @@ new file mode 120000
     expect(oversizedDiff).toContain('new file mode 120000\n');
     expect(oversizedDiff).toContain('+TARGET new file');
     expect(oversizedDiff.length).toBeLessThanOrEqual(120000);
+
+    const smallDeletion = deleted
+      .replace('deleted file mode 100644', 'deleted file mode 120000')
+      .replace('-old file', '-old symlink');
+    const largeAddition = added
+      .replace('new file mode 120000', 'new file mode 100644')
+      .replace('+TARGET new file', `+${'x'.repeat(130000)} TARGET oversized addition`);
+    const { independent: oversizedAddition } = await verifyFinding({
+      changedFiles: [target],
+      diffText: smallDeletion + largeAddition,
+      finding: { file: target, line: 1 },
+    });
+    const additionDiff = JSON.parse(oversizedAddition).diff as string;
+    expect(additionDiff).toContain('deleted file mode 120000\n');
+    expect(additionDiff).toContain('-old symlink');
+    expect(additionDiff).toContain('new file mode 100644\n');
+    expect(additionDiff).toContain('TARGET oversized addition');
+    expect(additionDiff.length).toBeLessThanOrEqual(120000);
   });
 
   it('loads a known omitted file literally and never passes unsafe finding paths to Git', async () => {
@@ -518,7 +554,7 @@ new file mode 120000
       'C:\\src\\git-snapshot.ts',
     ];
     for (const file of unsafe) {
-      const { independent: fallback } = await verifyFinding({
+      const { independent: fallback, verification } = await verifyFinding({
         changedFiles: [target],
         diffText: own,
         finding: { file },
@@ -526,8 +562,10 @@ new file mode 120000
           requested.push(path);
           return own;
         },
+        expectedOutcome: 'unavailable',
       });
-      expect(JSON.parse(fallback).diff).toContain('TARGET from omitted file');
+      expect(fallback).toBe('');
+      expect(verification?.rationale).toContain('Finding file diff unavailable');
     }
     expect(requested).toEqual([target]);
   });
@@ -538,7 +576,7 @@ new file mode 120000
     const earlier = fileDiff('scripts/earlier.mjs', hunk(1, ['+EARLIER']));
     const requested: string[] = [];
     for (const fallback of [fileDiff(wrong, hunk(1, ['+TARGET wrong file'])), '']) {
-      const { independent } = await verifyFinding({
+      const { independent, verification } = await verifyFinding({
         changedFiles: ['scripts/earlier.mjs', target],
         diffText: earlier,
         finding: { file: target, line: 1 },
@@ -546,14 +584,30 @@ new file mode 120000
           requested.push(file);
           return fallback;
         },
-        expectedOutcome: 'refuted',
+        expectedOutcome: 'unavailable',
       });
-      const diff = JSON.parse(independent).diff as string;
-      expect(diff.startsWith(`[finding file diff unavailable: "${target}"]\n`)).toBe(true);
-      expect(diff).toContain('diff --git a/scripts/earlier.mjs');
-      expect(diff).not.toContain(`diff --git a/${wrong}`);
-      expect(diff).not.toContain('TARGET wrong file');
+      expect(independent).toBe('');
+      expect(verification?.rationale).toContain(`Finding file diff unavailable for "${target}".`);
     }
     expect(requested).toEqual([target, target]);
+  });
+
+  it('preserves an explicit or invalid verifier outcome as unavailable rather than confirmed', async () => {
+    const target = 'src/core/git-snapshot.ts';
+    const diffText = fileDiff(target, hunk(1, ['+TARGET']));
+    for (const modelOutcome of ['unavailable', 'invalid']) {
+      const { verification } = await verifyFinding({
+        changedFiles: [target],
+        diffText,
+        finding: { file: target, line: 1 },
+        modelOutcome,
+        expectedOutcome: 'unavailable',
+        verifierCalled: true,
+      });
+      expect(verification?.outcome).toBe('unavailable');
+      if (modelOutcome === 'invalid') {
+        expect(verification?.rationale).toContain('invalid outcome');
+      }
+    }
   });
 });

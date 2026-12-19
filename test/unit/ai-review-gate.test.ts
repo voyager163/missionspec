@@ -165,6 +165,42 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
     ).toBe(false);
   });
 
+  it('blocks unavailable independent evidence without allowing a dismissal to turn it into a refutation', () => {
+    const artifact = makeCleanArtifact({
+      coverage: { filesReviewed: ['src/core/planner.ts'] },
+      findings: [
+        {
+          id: 'F-UNAVAILABLE',
+          severity: 'high',
+          file: 'src/core/planner.ts',
+          line: 88,
+          title: 'Evidence unavailable',
+          evidence: 'The finding file diff was not available.',
+          verification: {
+            deployment: 'gpt-6-3-astra',
+            outcome: 'unavailable',
+            rationale: 'Finding file diff unavailable for "src/core/planner.ts".',
+          },
+        },
+      ],
+    });
+    const result = verifyAiReviewGate({
+      policy,
+      expectedRepository: repo,
+      expectedPrNumber: prNumber,
+      expectedHeadSha: headSha,
+      changedFiles: ['src/core/planner.ts'],
+      artifact,
+      humanDismissals: {
+        'F-UNAVAILABLE': { headSha, actor: 'voyager163', reason: 'Not a verified refutation.' },
+      },
+    });
+    expect(result.allowed).toBe(false);
+    expect(result.reasons).toContain(
+      'Blocking high finding "F-UNAVAILABLE" has unavailable independent verification evidence: Finding file diff unavailable for "src/core/planner.ts".',
+    );
+  });
+
   it('routes high-risk paths and reviewer-policy changes to gpt-6-3-astra and requires human approval', () => {
     const risk = classifyPullRequestRisk(['.github/review-policy/policy.json'], policy);
     expect(risk.tier).toBe('high');

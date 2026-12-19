@@ -180,9 +180,18 @@ export function verifyAiReviewGate({
     for (const f of findings) {
       if (blockingSeverities.has(f.severity)) {
         // High/critical findings require independent verification record on the artifact
-        if (!f.verification || !['confirmed', 'refuted'].includes(f.verification.outcome)) {
+        if (
+          !f.verification ||
+          !['confirmed', 'refuted', 'unavailable'].includes(f.verification.outcome)
+        ) {
           reasons.push(
             `Blocking ${f.severity} finding "${f.id}" lacks independent verification outcome.`,
+          );
+          continue;
+        }
+        if (f.verification.outcome === 'unavailable') {
+          reasons.push(
+            `Blocking ${f.severity} finding "${f.id}" has unavailable independent verification evidence: ${f.verification.rationale ?? 'No rationale supplied.'}`,
           );
           continue;
         }
