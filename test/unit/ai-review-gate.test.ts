@@ -220,13 +220,13 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
     expect(blockedStaleHuman.allowed).toBe(false);
   });
 
-  it('fits file diffs within a 550000-character primary budget and keeps later fitting files', async () => {
+  it('fits file diffs within a 675000-character primary budget and keeps later fitting files', async () => {
     const reviewModule = new URL('../../scripts/ai-code-review.mjs', import.meta.url).href;
     const { collectReviewDiff } = await import(reviewModule);
     const fileDiffs = new Map([
-      ['src/first.ts', 'a'.repeat(400000)],
-      ['src/large.ts', 'b'.repeat(150001)],
-      ['test/last.ts', 'c'.repeat(150000)],
+      ['src/first.ts', 'a'.repeat(500000)],
+      ['src/large.ts', 'b'.repeat(175001)],
+      ['test/last.ts', 'c'.repeat(175000)],
       ['docs/overflow.md', 'd'],
     ]);
     const requestedFiles: string[] = [];
@@ -246,18 +246,18 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
       `${fileDiffs.get('src/first.ts')}\n${fileDiffs.get('test/last.ts')}`,
     );
     expect(result.omittedDiffBodies).toEqual([
-      'src/large.ts (150001 chars omitted after budget)',
+      'src/large.ts (175001 chars omitted after budget)',
       'docs/overflow.md (1 chars omitted after budget)',
       'assets/image.png (binary asset)',
       'assets/font.ttf (binary asset)',
     ]);
   });
 
-  it('sends up to 580000 primary diff characters and independently verifies high and critical findings with 120000', async () => {
+  it('sends up to 705000 primary diff characters and independently verifies high and critical findings with 120000', async () => {
     const reviewModule = new URL('../../scripts/ai-code-review.mjs', import.meta.url).href;
     const { runAiCodeReview } = await import(reviewModule);
     const calls: Array<{ deployment: string; effort: string; userContent: string }> = [];
-    const diff = 'a'.repeat(120000) + 'b'.repeat(460000) + 'c'.repeat(1000);
+    const diff = 'a'.repeat(120000) + 'b'.repeat(585000) + 'c'.repeat(1000);
 
     const artifact = await runAiCodeReview({
       repository: repo,
@@ -286,11 +286,11 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
 
     expect(calls).toHaveLength(3);
     expect(calls[0]?.deployment).toBe('gpt-6-3-astra');
-    expect(JSON.parse(calls[0]!.userContent).diff).toHaveLength(580000);
+    expect(JSON.parse(calls[0]!.userContent).diff).toHaveLength(705000);
     expect(JSON.parse(calls[0]!.userContent)).toMatchObject({
       changedFiles: ['scripts/ai-code-review.mjs'],
       omittedDiffBodies: ['docs/example.md (binary asset)'],
-      diff: diff.slice(0, 580000),
+      diff: diff.slice(0, 705000),
     });
     for (const [index, severity] of ['high', 'critical'].entries()) {
       const request = calls[index + 1]!;
