@@ -294,8 +294,12 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
     const { runAiCodeReview } = await import(reviewModule);
     const calls: Array<{ deployment: string; effort: string; userContent: string }> = [];
     const file = 'scripts/ai-code-review.mjs';
-    const header = `diff --git a/${file} b/${file}\nindex 1111111..2222222 100644\n--- a/${file}\n+++ b/${file}\n@@ -0,0 +1 @@\n`;
-    const diff = header + '+' + 'a'.repeat(120000) + 'b'.repeat(585000) + 'c'.repeat(1000);
+    const header = `diff --git a/${file} b/${file}\nindex 1111111..2222222 100644\n--- a/${file}\n+++ b/${file}\n@@ -0,0 +1,1800 @@\n`;
+    const lines = Array.from(
+      { length: 1800 },
+      (_, index) => `+${index === 0 ? 'TARGET' : 'line'}${'x'.repeat(390)}`,
+    );
+    const diff = header + lines.join('\n') + '\n';
 
     const artifact = await runAiCodeReview({
       repository: repo,
@@ -334,12 +338,13 @@ describe('AI Review Gate & rg-starfleet-shared Routing (P5-T1)', () => {
       const request = calls[index + 1]!;
       expect(request.deployment).toBe('gpt-6-3-astra');
       expect(request.effort).toBe('high');
-      expect(JSON.parse(request.userContent).diff).toHaveLength(120000);
+      expect(JSON.parse(request.userContent).diff.length).toBeLessThanOrEqual(120000);
+      expect(JSON.parse(request.userContent).diff.length).toBeGreaterThan(119000);
       expect(JSON.parse(request.userContent)).toMatchObject({
         finding: { id: `F-${severity.toUpperCase()}`, severity, file, line: 1 },
       });
       expect(JSON.parse(request.userContent).diff.startsWith(header)).toBe(true);
-      expect(JSON.parse(request.userContent).diff).toContain('[line excerpt omitted]');
+      expect(JSON.parse(request.userContent).diff).toContain('+TARGET');
     }
     expect(artifact.coverage.omittedDiffBodies).toEqual(['docs/example.md (binary asset)']);
     expect(artifact.findings).toEqual([

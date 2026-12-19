@@ -108,15 +108,7 @@ function selectHunk(hunk, budget, line) {
   let end = anchor + 1;
   let anchorText = hunk.lines[anchor];
   if (anchorText.length > remaining) {
-    const inline = ' [line excerpt omitted] ';
-    const ending = anchorText.endsWith('\n') ? '\n' : '';
-    const available = remaining - inline.length - ending.length;
-    if (available < 2) return '';
-    const head = Math.ceil(available / 2);
-    const tail = available - head;
-    const content = ending ? anchorText.slice(0, -1) : anchorText;
-    anchorText = content.slice(0, head) + inline + content.slice(content.length - tail) + ending;
-    remaining = 0;
+    return '';
   } else {
     remaining -= anchorText.length;
   }
@@ -149,7 +141,8 @@ function selectSection(section, line, budget) {
   const target = [...hunks].sort(
     (left, right) => hunkDistance(left, line) - hunkDistance(right, line),
   )[0];
-  return header + selectHunk(target, budget - header.length, line);
+  const excerpt = selectHunk(target, budget - header.length, line);
+  return excerpt ? header + excerpt : '';
 }
 
 function takePrefix(text, budget) {

@@ -222,4 +222,16 @@ index 1111111..2222222 100644
     expect(independent).toBe('');
     expect(rationale).toContain('Finding file diff unavailable');
   });
+
+  it('does not refute when the complete reported line cannot fit in the verifier cap', async () => {
+    const target = 'src/core/git-snapshot.ts';
+    const { independent, rationale } = await verifyFinding({
+      changedFiles: [target],
+      diffText: fileDiff(target, hunk(1, [`+${'x'.repeat(130000)}TARGET`])),
+      finding: { file: target, line: 1 },
+      expectedOutcome: 'unavailable',
+    });
+    expect(independent).toBe('');
+    expect(rationale).toContain('Finding file diff unavailable');
+  });
 });
