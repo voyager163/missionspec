@@ -105,7 +105,7 @@ function trustedReleaseTool(worktree, suppliedEnv, name) {
   const npmBin = find(WIN ? ['npm.exe', 'npm.cmd'] : ['npm']) ??
     (nodeBin ? trusted(pj(dn(nodeBin), 'npm')) ?? trusted(pj(dn(nodeBin), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), F) : N);
   must(nodeBin, 'Unable to locate trusted system Node executable');
-  must(npmBin, `Unable to locate trusted system npm executable (Node=${process.execPath}; real=${rp(process.execPath)}; PATH=${safePath}; candidates=${dirs.map((dir) => pj(dir, 'npm')).join(',')})`);
+  must(npmBin, `Unable to locate trusted system npm executable (Node=${process.execPath}; real=${rp(process.execPath)}; PATH=${safePath}; candidates=${dirs.map((dir) => pj(dir, 'npm')).join(',')}; diagnostics=${[...dirs.map((dir) => pj(dir, 'npm')), nodeBin && pj(dn(nodeBin), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')].filter(Boolean).map((candidate) => { try { const real=rp(candidate), stat=lSt(real); return `${candidate}=>${real}:${stat.u}:${stat.m.toString(8)}:${stat.f}:${stat.sy}`; } catch (error) { return `${candidate}:${error.code ?? error.message}`; } }).join(';')})`);
   if (WIN && lc(npmBin).endsWith('.cmd')) {
     const candidates = [pj(dn(npmBin), 'node_modules', 'npm', 'bin', 'npm-cli.js'), pj(dn(npmBin), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')];
     const npmCli = candidates.map((candidate) => trusted(candidate, F)).find(Boolean);
