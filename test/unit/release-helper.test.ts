@@ -1060,9 +1060,13 @@ const GIT_CFG = '\n[core]\nhooksPath=.git/h\n[commit]\ngpgsign=false\n[user]\nem
                 hasArgs(args, ['-H', `Content-Type: ${OCT}`, '-H', `Content-Length: ${inB!.length}`]);
                 const u = new URL(upUrl),
                   name = u.searchParams.get('name')!,
-                  id = 201 + (st.ghUp?.length ?? 0);
+                  id = st.ghNextId ?? 201;
+                st.ghNextId = id + 1;
                 be(u.pathname, `/${relP}/42/assets`);
-                if (st.failUp === name) die(`upload failed: ${name}`);
+                if (st.failUp === name) {
+                  if (st.retainStarter) st.ghAs.push({ id, name, state: 'starter', size: 0 });
+                  die(`upload failed: ${name}`);
+                }
                 (st.ghUp ??= []).push({ name, input: inB! });
                 st.ghAs.push({ id, name, bytes: inB! });
                 st.onUp?.(st);
@@ -1071,8 +1075,15 @@ const GIT_CFG = '\n[core]\nhooksPath=.git/h\n[commit]\ngpgsign=false\n[user]\nem
               const ep = args.find((a) => a.startsWith(`${api}/`)) ?? c,
                 am = ep.startsWith(`${relP}/assets/`) ? Number(ep.slice(relP.length + 8)) : 0;
               if (am) {
-                hasArgs(args, ['-H', `Accept: ${OCT}`]);
                 const hit = st.ghAs.find((a: Opts) => a.id === am);
+                if (meth === 'DELETE') {
+                  if (!hit) return e404();
+                  if (st.failDelete === am) die('403');
+                  (st.ghDel ??= []).push(am);
+                  st.ghAs = st.ghAs.filter((a: Opts) => a.id !== am);
+                  return '';
+                }
+                hasArgs(args, ['-H', `Accept: ${OCT}`]);
                 return hit ? (st.proc ? st.proc(hit.bytes, opt) : bufOf(hit.bytes)) : e404();
               }
               return jstr(
@@ -1614,6 +1625,74 @@ describe('release-helper', { timeout: 120000 }, () => {
     eq([bigR.pGh({ env: bEnv, ex: bigEx }), realN], [ghRes('created'), 3]);
     extra = 1;
     th(() => bigR.pGh({ env: bEnv, ex: bigEx }), aRe);
+  });
+  it('recovers a retained starter asset on retry without deleting other release assets', () => {
+    const r = getRepo(),
+      sd = r.mStg(),
+      bundle = rFile(pj(sd, BF)),
+      st: Opts = { ghOk: F, failUp: BF, retainStarter: T },
+      ex = r.mEx(st),
+      publish = () => r.pGh({ sd, ex });
+    th(publish, /upload failed/);
+    const starter = st.ghAs.find((a: Opts) => a.name === BF);
+    eq([st.ghCr, st.ghDr, st.ghPt | 0, st.ghUp.map((a: Opts) => a.name), starter.state, starter.size, st.ghDel], [1, T, 0, [TGZ, CS], 'starter', 0, U]);
+    delete st.failUp;
+    eq(publish(), ghRes('updated'));
+    eq([st.ghCr, st.ghDr, st.ghPt, st.ghUp.map((a: Opts) => a.name), st.ghDel], [1, F, 1, [TGZ, CS, BF], [starter.id]]);
+    eq(
+      st.ghAs.map((a: Opts) => a.name),
+      SNS,
+    );
+    const uploaded = st.ghAs.find((a: Opts) => a.name === BF);
+    ne(uploaded.id, starter.id);
+    eq([uploaded.bytes.equals(bundle), sha(uploaded.bytes), st.ghUp[2].input.equals(bundle)], [T, sha(bundle), T]);
+    expect(st.ghLog.some((c: Opts) => c.args[0] === 'api' && c.args.includes('DELETE') && c.args.includes(`repos/${SLUG}/releases/assets/${starter.id}`))).toBe(T);
+    expect(st.ghLog.some((c: Opts) => c.args[0] === 'api' && c.args.includes(`repos/${SLUG}/releases/assets/${starter.id}`) && !c.args.includes('DELETE'))).toBe(F);
+    eq(publish(), ghRes(V_EX));
+    eq([st.ghUp.length, st.ghDel], [3, [starter.id]]);
+  });
+  it('refuses to delete starter assets in published releases or with ambiguous identity or metadata', () => {
+    const r = getRepo(),
+      sd = r.mStg(),
+      bundle = rFile(pj(sd, BF)),
+      starter = (overrides: Opts = {}) => ({ id: 3, name: BF, state: 'starter', size: 0, ...overrides }),
+      assets = (a: Opts, extra: Opts[] = []) => [{ id: 1, name: TGZ, bytes: r.tgz }, { id: 2, name: CS, bytes: bufOf(r.cs) }, a, ...extra],
+      cases: [Opts, RegExp][] = [
+        [{ ghDr: F, ghAs: assets(starter()) }, /not in a draft release/],
+        [{ ghDr: T, ghAs: assets(starter({ state: 'processing' })) }, /Asset .* mismatch/],
+        [{ ghDr: T, ghAs: assets(starter({ state: U, bytes: bufOf('') })) }, /Asset .* mismatch/],
+        [{ ghDr: T, ghAs: assets(starter(), [{ id: 4, name: BF, state: 'starter' }]) }, /Asset .* mismatch/],
+        [{ ghDr: T, ghAs: assets(starter({ id: 2 })) }, /duplicate asset ID/],
+        [{ ghDr: T, ghAs: assets(starter({ id: Number.MAX_SAFE_INTEGER + 1 })) }, /Asset .* mismatch/],
+        [{ ghDr: T, ghAs: assets(starter(), [{ id: 4, name: 'unrelated.txt', state: 'starter' }]) }, /Bad asset/],
+        [{ ghDr: T, ghAs: assets(starter({ size: bundle.byteLength + 1 })) }, /untrusted starter asset/],
+        [{ ghDr: T, ghAs: assets(starter({ digest: `sha256:${'f'.repeat(64)}` })) }, /untrusted starter asset/],
+      ];
+    for (const [state, error] of cases) {
+      const st: Opts = { ghOk: T, ...state };
+      th(() => r.pGh({ sd, ex: r.mEx(st) }), error);
+      eq([st.ghDel, st.ghUp, st.ghPt | 0], [U, U, 0]);
+    }
+  });
+  it('rechecks starter ownership before deletion and reports deletion failures without uploading', () => {
+    const r = getRepo(),
+      sd = r.mStg(),
+      starter = () => ({ id: 3, name: BF, state: 'starter', size: 0 }),
+      assets = () => [{ id: 1, name: TGZ, bytes: r.tgz }, { id: 2, name: CS, bytes: bufOf(r.cs) }, starter()];
+    for (const change of ['published', 'replaced', 'denied']) {
+      const st: Opts = { ghOk: T, ghDr: T, ghAs: assets() };
+      let reads = 0;
+      const ex = asEx((b, a, o) => {
+        if (isGh(b) && a[0] === 'api' && a[1] === `repos/${SLUG}/releases/42` && ++reads === 2) {
+          if (change === 'published') st.ghDr = F;
+          if (change === 'replaced') st.ghAs[2] = { ...starter(), id: 4 };
+          if (change === 'denied') st.failDelete = 3;
+        }
+        return r.mEx(st)(b, a, o);
+      });
+      th(() => r.pGh({ sd, ex }), change === 'published' ? /not in a draft release/ : change === 'replaced' ? /starter asset 3 changed/ : /Unable to delete starter asset .* \(3\).*403/);
+      eq([st.ghDel, st.ghUp, st.ghPt | 0], [U, U, 0]);
+    }
   });
   it('ancestor chain & snapshot', async () => {
     const r = getRepo(),
