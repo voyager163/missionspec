@@ -8,7 +8,8 @@ import { faultInjector } from './fault-injection.js';
 import {
   computeApplicationTreeDigest,
   detectSubmoduleGitlinkDriftPaths,
-  isCleanLfsWorkingPath,
+  findCleanLfsWorkingPaths,
+  parseGitStatusV1,
   resolveGitUserName,
   resolveHeadSha,
   runGit,
@@ -111,27 +112,13 @@ async function getDirtyApplicationPathsWithinScope(worktreeRoot: string): Promis
   }
 
   const managedHashes = loadManagedSkillHashes(worktreeRoot);
-  const tokens = res.stdout.split('\0');
   const dirtyPaths: string[] = [...submoduleDrift];
-  let i = 0;
-  while (i < tokens.length) {
-    const token = tokens[i]!;
-    i++;
-    if (!token || token.length < 4) {
-      continue;
-    }
-    const xy = token.slice(0, 2);
-    const p1 = token.slice(3);
-    if (p1 && !isCleanMissionSpecPath(worktreeRoot, p1, managedHashes)) {
-      if (xy[0] !== ' ' || xy[1] !== 'M' || !(await isCleanLfsWorkingPath(worktreeRoot, p1))) dirtyPaths.push(p1);
-    }
-    if (xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') {
-      const p2 = tokens[i];
-      i++;
-      if (p2 && !isCleanMissionSpecPath(worktreeRoot, p2, managedHashes)) {
-        dirtyPaths.push(p2);
-      }
-    }
+  const records = parseGitStatusV1(res.stdout);
+  const candidates = records.filter((r) => r.xy[0] === ' ' && r.xy[1] === 'M' && !isCleanMissionSpecPath(worktreeRoot, r.path, managedHashes)).map((r) => r.path);
+  const cleanLfs = await findCleanLfsWorkingPaths(worktreeRoot, candidates);
+  for (const record of records) {
+    if (!cleanLfs.has(record.path) && !isCleanMissionSpecPath(worktreeRoot, record.path, managedHashes)) dirtyPaths.push(record.path);
+    if (record.original && !isCleanMissionSpecPath(worktreeRoot, record.original, managedHashes)) dirtyPaths.push(record.original);
   }
 
   return Array.from(new Set(dirtyPaths)).sort();

@@ -803,6 +803,19 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     });
     execFileSync('git', ['commit', '-m', 'm1'], { cwd: shaMain });
     expect(await getDirtyApplicationPaths(shaMain)).toEqual([]);
+    const shaCheckout = resolveSafeWorktreePath(shaMain, 'sub');
+    fs.writeFileSync(resolveSafeWorktreePath(shaCheckout, '.gitattributes'), '*.bin filter=lfs\n', 'utf8');
+    execFileSync('git', ['add', '.gitattributes'], { cwd: shaCheckout });
+    const lfsBytes = Buffer.from([1, 2, 3]);
+    const lfsHash = (await import('node:crypto')).createHash('sha256').update(lfsBytes).digest('hex');
+    const lfsPointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${lfsHash}\nsize ${lfsBytes.length}\n`;
+    const lfsOid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: shaCheckout, input: lfsPointer, encoding: 'utf8' }).trim();
+    execFileSync('git', ['update-index', '--add', '--cacheinfo', `100644,${lfsOid},asset.bin`], { cwd: shaCheckout });
+    execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@e.com', 'commit', '-m', 'sub LFS'], { cwd: shaCheckout });
+    execFileSync('git', ['add', 'sub'], { cwd: shaMain });
+    execFileSync('git', ['commit', '-m', 'sync LFS gitlink'], { cwd: shaMain });
+    fs.writeFileSync(resolveSafeWorktreePath(shaCheckout, 'asset.bin'), lfsBytes);
+    expect(await getDirtyApplicationPaths(shaMain)).toEqual([]);
     execFileSync('git', ['update-index', '--skip-worktree', '--', 'sub'], { cwd: shaMain });
     fs.rmSync(resolveSafeWorktreePath(shaMain, 'sub'), { recursive: true, force: true });
     expect(await getDirtyApplicationPaths(shaMain)).toEqual([]);
@@ -974,6 +987,11 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     execFileSync('git', ['config', '--worktree', 'user.name', 'Linked Only'], { cwd: linked });
     expect(await resolveGitUserName(linked)).toBe('Linked Only');
     expect(await resolveGitUserName(repo)).toBe('Main Only');
+    execFileSync('git', ['config', '--worktree', '--unset', 'user.name'], { cwd: repo });
+    fs.writeFileSync(path.join(common, 'glob.cfg'), '[user]\n\tname = Glob User\n', 'utf8');
+    fs.appendFileSync(config, '\n[includeIf "onbranch:feature/**/review"]\n\tpath = ./glob.cfg\n', 'utf8');
+    execFileSync('git', ['switch', '-c', 'feature/review'], { cwd: repo });
+    expect(await resolveGitUserName(repo)).toBe('Glob User');
   });
 
   it('preserves global core.autocrlf without loading global Git configuration into child processes', async () => {
@@ -1041,6 +1059,12 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(await getDirtyApplicationPaths(repo)).toEqual([]);
     expect((await captureGitTwoLayerSnapshot(repo)).dirtyPaths).toEqual([]);
     expect(fs.existsSync(marker)).toBe(false);
+    if (process.platform !== 'win32') {
+      fs.chmodSync(resolveSafeWorktreePath(repo, 'asset.bin'), 0o755);
+      expect(await getDirtyApplicationPaths(repo)).toEqual(['asset.bin']);
+      expect((await captureGitTwoLayerSnapshot(repo)).dirtyPaths).toEqual(['asset.bin']);
+      fs.chmodSync(resolveSafeWorktreePath(repo, 'asset.bin'), 0o644);
+    }
     fs.writeFileSync(resolveSafeWorktreePath(repo, 'asset.bin'), Buffer.from([9, 8, 7, 6, 5]));
     expect(await getDirtyApplicationPaths(repo)).toEqual(['asset.bin']);
     expect((await captureGitTwoLayerSnapshot(repo)).dirtyPaths).toEqual(['asset.bin']);

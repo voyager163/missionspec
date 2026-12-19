@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
   detectSubmoduleGitlinkDriftPaths,
-  isCleanLfsWorkingPath,
+  findCleanLfsWorkingPaths,
   readPinnedRegularFileInRootSync,
   resolveGitWorktreeDirs,
   resolveHeadSha,
@@ -256,9 +256,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
     }
   }
 
-  for (const p of workingModifiedPaths) {
-    if (await isCleanLfsWorkingPath(worktreeRoot, p)) statusTouchedPaths.delete(p);
-  }
+  for (const p of await findCleanLfsWorkingPaths(worktreeRoot, [...workingModifiedPaths])) statusTouchedPaths.delete(p);
 
   // All relevant paths = union of tracked files and dirty/untracked paths
   const allPaths = Array.from(

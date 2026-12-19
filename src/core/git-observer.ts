@@ -609,7 +609,7 @@ function gitConfigGlobMatches(pattern: string, value: string, ignoreCase = false
     if (ch === '*') {
       if (glob[i + 1] === '*') {
         i++;
-        if (glob[i + 1] === '/' && (i === 1 || glob[i - 1] === '/')) {
+        if (glob[i + 1] === '/' && (i === 1 || glob[i - 2] === '/')) {
           regex += '(?:.*/)?';
           i++;
         } else regex += '.*';
@@ -1616,8 +1616,13 @@ export async function detectSubmoduleGitlinkDriftPaths(
       ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all'],
       { disallowedRoots: subDisallowed },
     );
+    const records = parseGitStatusV1(subStatus.stdout);
+    const cleanLfs = await findCleanLfsWorkingPaths(
+      subDir,
+      records.filter((record) => record.xy[0] === ' ' && record.xy[1] === 'M').map((record) => record.path),
+    );
     if (
-      subStatus.stdout.length > 0 ||
+      records.some((record) => !cleanLfs.has(record.path)) ||
       (await detectSubmoduleGitlinkDriftPaths(subDir, subDisallowed)).length > 0
     ) {
       dirtySet.add(subRelPath);
@@ -1684,15 +1689,25 @@ export async function runGit(
   }
 }
 
-export async function isCleanLfsWorkingPath(worktreeRoot: string, relPath: string): Promise<boolean> {
-  const attr = await runGit(worktreeRoot, ['--literal-pathspecs', 'check-attr', '-z', 'filter', '--', relPath]);
-  const fields = attr.stdout.split('\0');
-  if (fields[1] !== 'filter' || fields[2] !== 'lfs') return false;
-  const index = await runGit(worktreeRoot, ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', relPath]);
-  const record = index.stdout.split('\0').find((value) => value.endsWith(`\t${relPath}`));
-  if (!record) return false;
+export function parseGitStatusV1(stdout: string): Array<{ xy: string; path: string; original?: string }> {
+  const records: Array<{ xy: string; path: string; original?: string }> = [];
+  const tokens = stdout.split('\0');
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    if (token.length < 4) continue;
+    const xy = token.slice(0, 2), relPath = token.slice(3);
+    if (!relPath) continue;
+    if (xy.includes('R') || xy.includes('C')) {
+      const original = tokens[++i];
+      records.push({ xy, path: relPath, ...(original ? { original } : {}) });
+    } else records.push({ xy, path: relPath });
+  }
+  return records;
+}
+
+async function isCleanKnownLfsWorkingPath(worktreeRoot: string, relPath: string, record: string): Promise<boolean> {
   const meta = record.slice(0, record.indexOf('\t')).split(/\s+/);
-  if (meta[2] !== '0' || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(meta[1] ?? '')) return false;
+  if (meta[2] !== '0' || !/^(100644|100755)$/.test(meta[0] ?? '') || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(meta[1] ?? '')) return false;
   const oid = meta[1]!;
   const size = Number((await runGit(worktreeRoot, ['cat-file', '-s', oid])).stdout.trim());
   if (!Number.isSafeInteger(size) || size > 1024) return false;
@@ -1716,8 +1731,43 @@ export async function isCleanLfsWorkingPath(worktreeRoot: string, relPath: strin
     throw err;
   }
   if (stat.isSymbolicLink() || !stat.isFile() || stat.size !== Number(expectedSize)) return false;
+  const fileMode = (await runGit(worktreeRoot, ['config', '--bool', 'core.filemode'], { allowFailure: true })).stdout.trim();
+  if ((fileMode === 'true' || (!fileMode && process.platform !== 'win32')) &&
+      ((stat.mode & 0o111) !== 0) !== (meta[0] === '100755')) return false;
   const read = readPinnedRegularFileInRootSync(worktreeRoot, relPath, { required: true, label: `lfs:${relPath}`, hashOnly: true });
   return read?.sha256 === hash && read.stat.dev === stat.dev && read.stat.ino === stat.ino && read.stat.size === Number(expectedSize);
+}
+
+export async function findCleanLfsWorkingPaths(worktreeRoot: string, relPaths: readonly string[]): Promise<Set<string>> {
+  const clean = new Set<string>(), paths = [...new Set(relPaths)].sort();
+  if (paths.length === 0) return clean;
+  const batches: string[][] = [];
+  let batch: string[] = [], bytes = 0;
+  for (const relPath of paths) {
+    const size = Buffer.byteLength(relPath, 'utf8') + 1;
+    if (batch.length > 0 && (batch.length >= 128 || bytes + size > 32768)) { batches.push(batch); batch = []; bytes = 0; }
+    batch.push(relPath); bytes += size;
+  }
+  if (batch.length > 0) batches.push(batch);
+  for (const group of batches) {
+    const attr = await runGit(worktreeRoot, ['--literal-pathspecs', 'check-attr', '-z', 'filter', '--', ...group]);
+    const fields = attr.stdout.split('\0'), lfs: string[] = [];
+    for (let i = 0; i + 2 < fields.length; i += 3) {
+      if (fields[i + 1] === 'filter' && fields[i + 2] === 'lfs') lfs.push(fields[i]!);
+    }
+    if (lfs.length === 0) continue;
+    const index = await runGit(worktreeRoot, ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', ...lfs]);
+    const records = new Map<string, string>();
+    for (const record of index.stdout.split('\0').filter(Boolean)) {
+      const tab = record.indexOf('\t');
+      if (tab > 0) records.set(record.slice(tab + 1), record);
+    }
+    for (const relPath of lfs) {
+      const record = records.get(relPath);
+      if (record && await isCleanKnownLfsWorkingPath(worktreeRoot, relPath, record)) clean.add(relPath);
+    }
+  }
+  return clean;
 }
 
 export async function resolveGitWorktreeDirs(
