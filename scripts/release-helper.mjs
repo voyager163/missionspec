@@ -105,7 +105,7 @@ function trustedReleaseTool(worktree, suppliedEnv, name) {
   const npmBin = find(WIN ? ['npm.exe', 'npm.cmd'] : ['npm']) ??
     (nodeBin ? trusted(pj(dn(nodeBin), 'npm')) ?? trusted(pj(dn(nodeBin), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), F) : N);
   must(nodeBin, 'Unable to locate trusted system Node executable');
-  must(npmBin, 'Unable to locate trusted system npm executable');
+  must(npmBin, `Unable to locate trusted system npm executable (Node=${process.execPath}; real=${rp(process.execPath)}; PATH=${safePath}; candidates=${dirs.map((dir) => pj(dir, 'npm')).join(',')})`);
   if (WIN && lc(npmBin).endsWith('.cmd')) {
     const candidates = [pj(dn(npmBin), 'node_modules', 'npm', 'bin', 'npm-cli.js'), pj(dn(npmBin), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')];
     const npmCli = candidates.map((candidate) => trusted(candidate, F)).find(Boolean);
