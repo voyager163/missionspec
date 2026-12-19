@@ -38,7 +38,7 @@ const downloadFixture = (r: Repo) => {
     pj(d, MF),
     jstr({
       schemaVersion: 1,
-      packageName: PKG,
+      packageName: r.packageName,
       packageVersion: VER,
       githubRepo: SLUG,
       expectedTag: TAG,
@@ -394,6 +394,299 @@ describe('release-helper security regressions', () => {
     expect(exists(`${orphan}${JSFX}.tmp-${DP2}`)).toBe(false);
   });
 
+  it('propagates journal deletion failures after commit and retries without false success', async () => {
+    for (const code of ['EIO', 'EACCES']) {
+      const r = getRepo(),
+        sd = aTmp(`journal-${code}`),
+        journal = `${sd}${JSFX}`,
+        failure = Object.assign(Error(`journal ${code}`), { code });
+      mk7(sd);
+      const oldIno = inoOf(sd);
+      let fail = T,
+        committed = F,
+        backup = '',
+        attempts = 0;
+      await isolatedRelease(
+        {
+          unlinkSync: (p: S) => {
+            if (bn(p) === bn(journal)) {
+              attempts++;
+              if (fail) throw failure;
+            }
+            return fs.unlinkSync(p);
+          },
+        },
+        async (h) => {
+          const pack = (hooks?: Opts) =>
+            h.packAndStageReleaseArtifacts({
+              realRoot: r.root,
+              env: r.tagEnv,
+              stageDir: sd,
+              packageVersion: VER,
+              execFileImpl: r.mEx(),
+              hooks,
+            });
+          await expect(
+            pack({
+              [H_ACM]: (event: Opts) => {
+                committed = T;
+                backup = pj(dn(sd), event[K_BL]);
+                isHere(journal);
+                isHere(backup);
+              },
+            }),
+          ).rejects.toBe(failure);
+          expect(committed).toBe(T);
+          expect(attempts).toBe(1);
+          isHere(journal);
+          isGone(backup);
+          isGone(`${sd}.lock`);
+          const nextIno = inoOf(sd);
+          expect(nextIno).not.toBe(oldIno);
+          eq(lsDir(sd).sort(), [MF, CS, BF, TGZ].sort());
+          expect(() => h.recoverStageReplaceJournalSync(sd, r.root)).toThrow(failure);
+          isHere(journal);
+          be(inoOf(sd), nextIno);
+          fail = F;
+          const retry = await pack();
+          be(retry.stageDir, rp(sd));
+          eq(retry.digests, r.digests);
+          be(inoOf(sd), nextIno);
+          be(attempts, 3);
+          goneAll([journal, backup, `${sd}.lock`]);
+        },
+      );
+    }
+  });
+
+  it('only accepts ENOENT for journal deletion and fsyncs the parent before success', async () => {
+    const r = getRepo(),
+      sd = aTmp('journal-absent'),
+      journal = `${sd}${JSFX}`;
+    mk7(sd);
+    const parentIno = inoOf(dn(sd));
+    let removed = F,
+      synced = F;
+    await isolatedRelease(
+      {
+        unlinkSync: (p: S) => {
+          if (bn(p) === bn(journal)) {
+            fs.unlinkSync(p);
+            removed = T;
+            throw Object.assign(Error('already removed'), { code: 'ENOENT' });
+          }
+          return fs.unlinkSync(p);
+        },
+        fsyncSync: (fd: number) => {
+          if (removed && fs.fstatSync(fd, { bigint: T }).ino.toString() === parentIno) synced = T;
+          return fs.fsyncSync(fd);
+        },
+      },
+      async (h) => {
+        const packed = await h.packAndStageReleaseArtifacts({
+          realRoot: r.root,
+          env: r.tagEnv,
+          stageDir: sd,
+          packageVersion: VER,
+          execFileImpl: r.mEx(),
+        });
+        be(packed.stageDir, rp(sd));
+      },
+    );
+    be(removed, T);
+    if (IS_POSIX) be(synced, T);
+    isGone(journal);
+  });
+
+  it('does not report success when parent synchronization fails after journal deletion', async () => {
+    if (!IS_POSIX) return;
+    const r = getRepo(),
+      sd = aTmp('journal-fsync'),
+      journal = `${sd}${JSFX}`,
+      failure = Object.assign(Error('journal fsync EIO'), { code: 'EIO' });
+    mk7(sd);
+    const parentIno = inoOf(dn(sd));
+    let committed = F,
+      failed = F;
+    await isolatedRelease(
+      {
+        fsyncSync: (fd: number) => {
+          if (
+            committed &&
+            !exists(journal) &&
+            fs.fstatSync(fd, { bigint: T }).ino.toString() === parentIno &&
+            !failed
+          ) {
+            failed = T;
+            throw failure;
+          }
+          return fs.fsyncSync(fd);
+        },
+      },
+      async (h) => {
+        await expect(
+          h.packAndStageReleaseArtifacts({
+            realRoot: r.root,
+            env: r.tagEnv,
+            stageDir: sd,
+            packageVersion: VER,
+            execFileImpl: r.mEx(),
+            hooks: { [H_ACM]: () => (committed = T) },
+          }),
+        ).rejects.toBe(failure);
+        be(failed, T);
+        isGone(journal);
+        isHere(pj(sd, MF));
+        be(h.recoverStageReplaceJournalSync(sd, r.root), null);
+        await rj(
+          h.packAndStageReleaseArtifacts({
+            realRoot: r.root,
+            env: r.tagEnv,
+            stageDir: sd,
+            packageVersion: VER,
+            execFileImpl: r.mEx(),
+          }),
+          EMP_RE,
+        );
+      },
+    );
+  });
+
+  it('packs and prepares stages at the manifest and tarball size boundaries', async () => {
+    const baseline = await getRepo().pack({ sd: aTmp('size-baseline') }),
+      baseSize = fs.statSync(pj(baseline.stageDir, MF)).size,
+      prefix = '@msn-control/',
+      nameAt = (size: number) => `${prefix}${'x'.repeat(size - prefix.length)}`,
+      eligible = (r: Repo, packed: Opts) => {
+        const dst = aTmp('size-download');
+        be(prepDl(packed.stageDir, dst, r.root, r.tagEnv, {}, r.mEx()), rp(dst));
+        eq(rdMan(dst, r.root), rdMan(packed.stageDir, r.root));
+        eq(lsDir(dst).sort(), [MF, CS, BF, TGZ].sort());
+      };
+    const manifestSize = PKG.length + DL_M - baseSize,
+      manifest = mkRepo({ packageName: nameAt(manifestSize) }),
+      packedManifest = await manifest.pack({ sd: aTmp('manifest-cap') });
+    be(fs.statSync(pj(packedManifest.stageDir, MF)).size, DL_M);
+    eligible(manifest, packedManifest);
+    const oversizedManifest = mkRepo({ packageName: nameAt(manifestSize + 1) }),
+      manifestDest = aTmp('manifest-over');
+    await rj(oversizedManifest.pack({ sd: manifestDest }), new RegExp(`Size>${DL_M}: ${MF}`));
+    isGone(manifestDest);
+
+    const tar = mkRepo({ tgzB: sizedTgz(DL_T) }),
+      packedTar = await tar.pack({ sd: aTmp('tar-cap') });
+    be(tar.tgz.byteLength, DL_T);
+    be(fs.statSync(packedTar.tarballPath).size, DL_T);
+    eq(packedTar.digests, tar.digests);
+    eligible(tar, packedTar);
+    const tarDest = aTmp('tar-over');
+    await rj(
+      tar.pack({ sd: tarDest, ex: packTar(tar, bCat([tar.tgz, bAlloc(1)])) }),
+      new RegExp(`Size>${DL_T}: ${TGZ}`),
+    );
+    isGone(tarDest);
+  });
+
+  it('enforces bundle and aggregate size boundaries before commit and during recovery', async () => {
+    const baseline = await getRepo().pack({ sd: aTmp('aggregate-baseline') }),
+      manifestSize = fs.statSync(pj(baseline.stageDir, MF)).size,
+      checksumSize = fs.statSync(pj(baseline.stageDir, CS)).size,
+      tarSize = DL_T - manifestSize - checksumSize,
+      r = mkRepo({ tgzB: sizedTgz(tarSize), bundleSize: DL_B }),
+      sd = aTmp('aggregate-cap'),
+      packed = await r.pack({ sd });
+    be(fs.statSync(packed.qualificationBundlePath).size, DL_B);
+    be(
+      fs.statSync(packed.tarballPath).size +
+        fs.statSync(packed.qualificationBundlePath).size +
+        manifestSize +
+        checksumSize,
+      DL_A,
+    );
+    const dst = aTmp('aggregate-download');
+    be(prepDl(sd, dst, r.root, r.tagEnv, {}, r.mEx()), rp(dst));
+    eq(rdMan(dst, r.root).digests, r.digests);
+
+    const over = aTmp('aggregate-over');
+    await rj(r.pack({ sd: over, ex: packTar(r, bCat([r.tgz, bAlloc(1)])) }), /^Size$/);
+    isGone(over);
+    const bundle = mkRepo({ bundleSize: DL_B + 1 }),
+      bundleDest = aTmp('bundle-over');
+    await rj(bundle.pack({ sd: bundleDest }), new RegExp(`Size>${DL_B}: ${BF}`));
+    isGone(bundleDest);
+
+    const replacement = aTmp('aggregate-recovery');
+    mk7(replacement);
+    const journal = `${replacement}${JSFX}`;
+    let backup = '',
+      nextIno = '';
+    await rj(
+      r.pack({
+        sd: replacement,
+        hooks: {
+          skipRollback: T,
+          [H_ACM]: (event: Opts) => {
+            backup = pj(dn(replacement), event[K_BL]);
+            nextIno = inoOf(replacement);
+            die('interrupted aggregate replacement');
+          },
+        },
+      }),
+      /interrupted aggregate replacement/,
+    );
+    isHere(journal);
+    isHere(backup);
+    const tarPath = pj(replacement, TGZ),
+      tarIno = inoOf(tarPath),
+      realRead = fs.readSync,
+      reads: S[] = [];
+    rewrRo(tarPath, bCat([r.tgz, bAlloc(1)]));
+    await isolatedRelease(
+      {
+        readSync: (fd: number, ...args: any[]) => {
+          reads.push(fs.fstatSync(fd, { bigint: T }).ino.toString());
+          return (realRead as any)(fd, ...args);
+        },
+      },
+      (h) =>
+        th(
+          () => h.recoverStageReplaceJournalSync(replacement, r.root),
+          /Unrecognized or conflicting stage replacement state/,
+        ),
+    );
+    expect(reads).not.toContain(tarIno);
+    isHere(journal);
+    isHere(backup);
+    rewrRo(tarPath, r.tgz);
+    be(inoOf(replacement), nextIno);
+    rh.recoverStageReplaceJournalSync(replacement, r.root);
+    goneAll([journal, backup]);
+    be(inoOf(replacement), nextIno);
+    eq(rdMan(replacement, r.root).digests, r.digests);
+  });
+
+  it('rejects an oversized packed checksum before the replacement commit', async () => {
+    const r = getRepo(),
+      sd = aTmp('checksum-cap');
+    mk7(sd);
+    const original = inoOf(sd),
+      journal = `${sd}${JSFX}`;
+    await rj(
+      r.pack({
+        sd,
+        hooks: {
+          [H_BBK]: (event: Opts) => {
+            rewrRo(pj(dn(sd), event[K_NL], CS), 'x'.repeat(DL_C + 1));
+          },
+        },
+      }),
+      new RegExp(`Size>${DL_C}: ${CS.replace('.', '\\.')}`),
+    );
+    be(inoOf(sd), original);
+    eq(lsDir(sd), []);
+    goneAll([journal, `${sd}.lock`]);
+  });
+
   it('fails closed when hardlinks are unavailable and never replaces a concurrent journal or lock', async () => {
     const r = getRepo(),
       unavailable = Object.assign(Error('hardlinks unavailable'), { code: 'ENOTSUP' }),
@@ -569,7 +862,7 @@ const rh = await import(RH),
   w6 = (p: S, c: S | Buffer) => wFile(p, c, M600),
   w4 = (p: S, c: S | Buffer) => wFile(p, c, M444),
   qa = (x: any) => x.qualificationAttestation,
-  rewrRo = (p: S, c: S) => (chmod(p, 0o600), w4(p, c)),
+  rewrRo = (p: S, c: S | Buffer) => (chmod(p, 0o600), w4(p, c)),
   [KC, KB, KS, KR, KRT, KRN, KIT, KSD, KWT, K_PT, K_PJ]: any = sp(
     'CANDIDATE_COMMIT_SHA TRUSTED_PROTECTED_BASE_SHA GITHUB_SHA GITHUB_REPOSITORY GITHUB_REF_TYPE GITHUB_REF_NAME INPUT_RELEASE_TAG RELEASE_STAGE_DIR RELEASE_WORKTREE_ROOT packageTarballSha256 packageJsonSha256',
   ),
@@ -619,7 +912,7 @@ const rh = await import(RH),
       new Response(b, { status }),
   chkWinLk = (p: S) => !PX && th(() => rename(p, `${p}-mv`), /EPERM|EACCES/i),
   tamper = (d: S, ns: readonly S[]) => (rmDir(d, RM_RF), mk7(d), ns.forEach((n) => wFile(pj(d, n), 'TAMPERED'))),
-  mkTgz = (es: TarSpec[]) => {
+  mkTgz = (es: TarSpec[], gzipOptions?: { level: number }) => {
     const bs: Buffer[] = [],
       oct = (n: number, w: number) => n.toString(8).padStart(w, '0');
     for (const [n, c, t = '0'] of es) {
@@ -638,7 +931,7 @@ const rh = await import(RH),
       );
       bs.push(h, d, bAlloc((512 - (d.length % 512)) % 512));
     }
-    return gzipSync(bCat([...bs, bAlloc(1024)]));
+    return gzipSync(bCat([...bs, bAlloc(1024)]), gzipOptions);
   },
   pax = (k: S, v: S) => {
     const s = ` ${k}=${v}\n`,
@@ -785,10 +1078,37 @@ afterEach(() => {
 afterAll(() => cRoots(sRoots));
 const GIT_CFG = '\n[core]\nhooksPath=.git/h\n[commit]\ngpgsign=false\n[user]\nemail=t@e.co\nname=T\n',
   SNS = [TGZ, CS, BF] as const,
+  [DL_M, DL_C, DL_B, DL_T, DL_A] = [65536, 4096, 4 * 1024 * 1024, 32 * 1024 * 1024, 36 * 1024 * 1024] as const,
+  padBundle = (raw: S, size?: number) => (size === U ? raw : `${raw}${' '.repeat(size - Buffer.byteLength(raw))}`),
+  sizedTgz = (size: number) => {
+    const gz = mkTgz(
+      [
+        [TP, BJ],
+        ['package/padding', bAlloc(size - 8192)],
+      ],
+      { level: 0 },
+    );
+    const extra = bAlloc(size - gz.byteLength);
+    // Gzip's optional extra field pads a valid tarball without changing its contents.
+    extra.writeUInt16LE(extra.byteLength - 2);
+    const header = Buffer.from(gz.subarray(0, 10));
+    header.writeUInt8(header.readUInt8(3) | 4, 3);
+    return bCat([header, extra, gz.subarray(10)]);
+  },
+  packTar = (r: Repo, tgz: Buffer) => {
+    const ex = r.mEx();
+    return asEx((b, a, o) => {
+      if (isNpm(b, a) && npmArgs(b, a)[0] === 'pack') {
+        wFile(pj(argAfter(npmArgs(b, a), K_PD), TGZ), tgz);
+        return jstr([{ filename: TGZ }]);
+      }
+      return ex(b, a, o);
+    });
+  },
   mkRepo = (o?: Opts) => {
     const root = aRoot(o?.shared ? sRoots : tRoots, 'mr-'),
       pkg: Opts = {
-        name: PKG,
+        name: o?.packageName ?? PKG,
         version: VER,
         repository: o && 'repository' in o ? o.repository : BP.repository,
         ...(o?.bin ? { bin: o.bin } : {}),
@@ -796,7 +1116,7 @@ const GIT_CFG = '\n[core]\nhooksPath=.git/h\n[commit]\ngpgsign=false\n[user]\nem
       },
       pkgJson = `${jstr(pkg)}\n`,
       pkgSha = sha(pkgJson),
-      tgz = bufOf(o?.tgzB ?? BT),
+      tgz = bufOf(o?.tgzB ?? (pkg.name === PKG ? BT : mkTgz([[TP, `${jstr({ ...BP, name: pkg.name })}\n`]]))),
       digests = rh.computeArtifactDigests(tgz),
       cs = rh.formatSha256ChecksumLine(digests.sha256, TGZ);
     for (const d of sp('scripts docs/qualification .git/h')) mkDir(wt(root, d), REC);
@@ -810,7 +1130,10 @@ const GIT_CFG = '\n[core]\nhooksPath=.git/h\n[commit]\ngpgsign=false\n[user]\nem
       bp = wt(root, BREL);
     wFile(
       bp,
-      `${jstr(mkSigned({ [K_PT]: digests.sha256, headOid: baseC, [K_PJ]: pkgSha, ...(o?.preB?.({ root, baseCommit: baseC, pkgSha }) ?? {}), ...o?.bPat }))}\n`,
+      padBundle(
+        `${jstr(mkSigned({ [K_PT]: digests.sha256, headOid: baseC, [K_PJ]: pkgSha, packageName: pkg.name, ...(o?.preB?.({ root, baseCommit: baseC, pkgSha }) ?? {}), ...o?.bPat }))}\n`,
+        o?.bundleSize,
+      ),
     );
     for (const a of [sp('add .'), ['commit', '-m', TAG], ['tag', TAG], sp(`remote add origin ${ORIGIN}`)])
       gitIn(root, ...a);
@@ -931,6 +1254,7 @@ const GIT_CFG = '\n[core]\nhooksPath=.git/h\n[commit]\ngpgsign=false\n[user]\nem
       sOpts = (x: Opts = {}) => ({ [KSG]: x.sd ?? mStg(), filename: TGZ, digests, ...bEx(x) });
     return {
       root,
+      packageName: pkg.name,
       tgz,
       digests,
       cs,
@@ -939,7 +1263,7 @@ const GIT_CFG = '\n[core]\nhooksPath=.git/h\n[commit]\ngpgsign=false\n[user]\nem
       mStg,
       mEx,
       pack: (x?: Opts) => rh.packAndStageReleaseArtifacts({ ...PV, ...bEx(x) }),
-      sNpm: (x?: Opts) => rh.stagePublishNpmPackage({ packageName: PKG, ...PV, fetchImpl: f404, ...sOpts(x) }),
+      sNpm: (x?: Opts) => rh.stagePublishNpmPackage({ packageName: pkg.name, ...PV, fetchImpl: f404, ...sOpts(x) }),
       pGh: (x?: Opts) => rh.publishGitHubRelease({ expectedTag: TAG, ...sOpts(x) }),
       vt: (x?: Opts) => rh.verifyReleaseTagAndCommit(bEx(x)),
       snap: <X>(x: Opts, cb: (s: any) => X) => rh.withImmutablePublicationSnapshot({ ...sOpts(x), ...PV }, cb),

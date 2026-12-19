@@ -228,18 +228,12 @@ function readDownloadedStageFiles(src) {
         pin();
       }
       must(names.length === 4 && names.includes(MF) && names.includes(BF), E_SF);
-      chkSz(stats.get(MF), MF, DL_M);
+      chkStageSizes((n) => stats.get(n));
       const manifest = rdPin(MF, src, stats.get(MF), DL_M);
       pin();
       const parsed = pMan(utf8(manifest));
       must(isSet(names, parsed), E_SF);
-      const files = [
-        [parsed[K_CF], DL_C],
-        [BF, DL_B],
-        [parsed[K_FN], DL_T],
-      ];
-      for (const [name, cap] of files) chkSz(stats.get(name), name, cap);
-      must(manifest.byteLength + files.reduce((total2, [name]) => total2 + stats.get(name).sz, 0) <= DL_A, 'Size');
+      const files = chkStageSizes((n) => stats.get(n), parsed).slice(1);
       let total = manifest.byteLength;
       const result = [[MF, manifest]];
       for (const [name, cap] of files) {
@@ -762,6 +756,25 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
   },
   chkSz = (s, n, m) => {
     if (isDef(m)) must(s.sz <= m, `Size>${m}: ${n}`);
+  },
+  chkStageSizes = (stat, m) => {
+    const files = [
+        [MF, DL_M],
+        ...(m
+          ? [
+              [m[K_CF], DL_C],
+              [BF, DL_B],
+              [m[K_FN], DL_T],
+            ]
+          : []),
+      ],
+      sizes = files.map(([n, cap]) => {
+        const s = stat(n);
+        chkSz(s, n, cap);
+        return s.sz;
+      });
+    if (m) must(sizes.reduce((total, size) => total + size, 0) <= DL_A, 'Size');
+    return files;
   },
   rdPin = (n, ep, exp, maxB) => {
     chkB(n);
@@ -1320,8 +1333,12 @@ ithub.com repository',
   },
   jNm = (l) => `${l}.replace-journal.json`,
   rmJrn = (jL, pFd) => {
-    rmQ(jL);
-    fsyFd(pFd);
+    try {
+      ulS(jL);
+    } catch (e) {
+      if (eCode(e) !== 'ENOENT') throw e;
+    }
+    if (!WIN) fsyS(pFd);
   },
   rmBnd = (d) => {
     if (d && getBind(pres(d))[1]) cleanStage(d);
@@ -1564,11 +1581,10 @@ ithub.com repository',
                 mb = rd(MF, DL_M),
                 m = pMan(utf8(mb)),
                 es = lsS('.');
+              must(sha256(mb) === expM && isSet(es, m) && es.every((fn) => okF(lOpt(fn))));
+              chkStageSizes(lSt, m);
               must(
-                sha256(mb) === expM &&
-                  isSet(es, m) &&
-                  es.every((fn) => okF(lOpt(fn))) &&
-                  eqDig(artDig(rd(m[K_FN], DL_T)), m[K_DG]) &&
+                eqDig(artDig(rd(m[K_FN], DL_T)), m[K_DG]) &&
                   utf8(rd(m[K_CF], DL_C)) === csLine(m[K_DG].sha256, m[K_FN]) &&
                   sha256(rd(BF, DL_B)) === m[K_QB],
               );
@@ -1655,8 +1671,8 @@ ithub.com repository',
       unT = () => unBind(tk, rT);
     if (!tb || !wt || tb.p !== pR || dn(rF) !== pR || tb.l !== tL) bd();
     reqIno(pinD(pR, loc.pSt), tb.pd, tb.pi, () => badPar(rF));
-    const mR = rdFile(rT, MF);
-    pMan(utf8(mR.bytes));
+    const mR = rdFile(rT, MF, U, DL_M),
+      m = pMan(utf8(mR.bytes));
     fsyDir(rT);
     const un = lockStage(rF, wt);
     try {
@@ -1668,6 +1684,7 @@ ithub.com repository',
           chkT = () => {
             cD(pSt);
             reqIno(chkPrv(lOpt(tL), rT), tb.dd, tb.di, bd);
+            x.inD(tL, () => chkStageSizes(lSt, m), bd);
           },
           f0 = (chkT(), assertStageEmptyOrAbsentSync(x, fL, rF));
         if (f0) {
@@ -1712,19 +1729,25 @@ ithub.com repository',
             rmJrn(jL, pFd);
             jLv = 0;
           } catch (er) {
-            if (!hk?.skipRollback)
-              tryQ(() => {
-                cD(pSt);
-                if (st === 0 && !lOpt(bk)) {
-                  rmJrn(jL, pFd);
-                  jLv = 0;
-                } else if (st === 1 && !lOpt(fL) && dIno(lOpt(bk), f0.dev, f0.ino)) {
-                  rnS(bk, fL);
+            try {
+              if (!hk?.skipRollback) {
+                const rollback = tryQ(() => {
+                  cD(pSt);
+                  if (st === 0 && !lOpt(bk)) return 1;
+                  if (st === 1 && !lOpt(fL) && dIno(lOpt(bk), f0.dev, f0.ino)) {
+                    rnS(bk, fL);
+                    return 1;
+                  }
+                  return 0;
+                });
+                if (rollback) {
                   rmJrn(jL, pFd);
                   jLv = 0;
                 }
-              });
-            if (jLv) unT();
+              }
+            } finally {
+              if (jLv) unT();
+            }
             throw er;
           }
         } else {
@@ -1778,17 +1801,19 @@ ithub.com repository',
         post = chkT(),
         pr = (must(sameId(post, pre), 'Drifted'), pJson(rawP, 'pack')),
         fn = chkTgz((isArr(pr) ? pr[0] : pr)?.[K_FN], K_FN),
-        { bytes: tgz } = rdFile(pT, fn),
+        { bytes: tgz } = rdFile(pT, fn, U, DL_T),
         dg = artDig(tgz),
         csF = shaNm(fn),
-        { [K_PJ]: _p, ...mId } = post;
-      for (const [n, c] of [
-        [fn, tgz],
-        [csF, csLine(dg.sha256, fn)],
-        [BF, rdFile(rt, BREL, QD).bytes],
-        [MF, jLn({ schemaVersion: 1, ...mId, [K_FN]: fn, [K_CF]: csF, [K_DG]: dg })],
-      ])
-        wrStage(tmp, n, c);
+        { [K_PJ]: _p, ...mId } = post,
+        files = [
+          [fn, tgz],
+          [csF, csLine(dg.sha256, fn)],
+          [BF, rdFile(rt, BREL, QD, DL_B).bytes],
+          [MF, jLn({ schemaVersion: 1, ...mId, [K_FN]: fn, [K_CF]: csF, [K_DG]: dg })],
+        ],
+        sizes = new Map(files.map(([n, c]) => [n, { sz: isBuf(c) ? c.byteLength : Buffer.byteLength(c, 'utf8') }]));
+      chkStageSizes((n) => sizes.get(n), { [K_CF]: csF, [K_FN]: fn });
+      for (const [n, c] of files) wrStage(tmp, n, c);
       must(
         verifyStageArtifactsSync({
           ...post,
