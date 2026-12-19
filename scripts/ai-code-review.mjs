@@ -118,7 +118,7 @@ function splitDiffSections(diffText) {
   };
 }
 
-function findingPaths(file, changedFiles) {
+function findingPaths(file, changedFiles, renames) {
   if (
     typeof file !== 'string' ||
     file.length === 0 ||
@@ -136,7 +136,11 @@ function findingPaths(file, changedFiles) {
   if (relative.startsWith('a/')) paths.push(relative.slice(2));
   if (relative.startsWith('b/')) paths.push(relative.slice(2));
   const known = paths.find((candidate) => changedFiles.includes(candidate));
-  return known ? [known] : [...new Set(paths)];
+  if (known) return [known];
+  for (const [destination, source] of renames) {
+    if (paths.includes(source) && changedFiles.includes(destination)) return [destination, source];
+  }
+  return [...new Set(paths)];
 }
 
 function findingLine(line) {
@@ -463,30 +467,45 @@ function selectTargetDiff(targets, line, budget) {
     .join('');
 }
 
-function unavailableSelection(file) {
+function unavailableSelection(file, error) {
+  if (file === undefined || file === null || file === '') {
+    return {
+      diff: '',
+      available: false,
+      reason: 'Finding file diff unavailable: missing filename.',
+    };
+  }
   const label =
     typeof file === 'string' && file.length <= 4096 ? ` for ${JSON.stringify(file)}` : '';
-  return { diff: '', available: false, reason: `Finding file diff unavailable${label}.` };
+  const detail = error
+    ? ` (${String(error instanceof Error ? error.message : error)
+        .replace(/\s+/g, ' ')
+        .slice(0, 300)})`
+    : '';
+  return { diff: '', available: false, reason: `Finding file diff unavailable${label}${detail}.` };
 }
 
-function selectIndependentDiff(diffText, finding, changedFiles, readFileDiff) {
+function selectIndependentDiff(diffText, finding, changedFiles, readFileDiff, renames) {
   const parsed = splitDiffSections(diffText);
-  const paths = findingPaths(finding.file, changedFiles);
+  const paths = findingPaths(finding.file, changedFiles, renames);
   const known = paths.find((path) => changedFiles.includes(path));
   let targets = parsed.sections.filter((section) =>
     section.paths.some((path) => paths.includes(path)),
   );
 
   if (targets.length === 0 && known && readFileDiff) {
-    const fileDiff = readFileDiff(known);
+    let fileDiff;
+    try {
+      fileDiff = readFileDiff(known);
+    } catch (error) {
+      return unavailableSelection(finding.file, error);
+    }
+    if (typeof fileDiff !== 'string') return unavailableSelection(finding.file);
     const sections = splitDiffSections(fileDiff).sections;
     targets = sections.filter((section) => section.paths.some((path) => path === known));
   }
 
   if (targets.length === 0) {
-    if (finding.file === undefined || finding.file === null) {
-      return { diff: takeGlobalPrefix(diffText, independentDiffBudget), available: true };
-    }
     return unavailableSelection(finding.file);
   }
   const ownDiff = selectTargetDiff(targets, findingLine(finding.line), independentDiffBudget);
@@ -568,6 +587,7 @@ export async function runAiCodeReview({
   diffText,
   omittedDiffBodies = [],
   readFileDiff,
+  renames = new Map(),
   bearerToken,
   round = 1,
   callModel = callFoundryResponsesApi,
@@ -644,7 +664,13 @@ export async function runAiCodeReview({
   // Independently verify high and critical findings with the policy-selected deployment.
   for (const finding of rawFindings) {
     if (finding.severity === 'critical' || finding.severity === 'high') {
-      const selection = selectIndependentDiff(diffText, finding, changedFiles, readFileDiff);
+      const selection = selectIndependentDiff(
+        diffText,
+        finding,
+        changedFiles,
+        readFileDiff,
+        renames,
+      );
       if (!selection.available) {
         verifiedFindings.push({
           ...finding,
@@ -733,7 +759,25 @@ export function collectReviewDiff(prioritizedFiles, readFileDiff) {
   return { diffText: diffChunks.join('\n'), omittedDiffBodies };
 }
 
-export function readReviewFileDiff(baseSha, headSha, file, cwd = rootDir) {
+export function collectReviewRenames(nameStatus) {
+  const records = nameStatus.split('\0');
+  const renames = new Map();
+  for (let index = 0; index < records.length; index++) {
+    const status = records[index];
+    if (!status) continue;
+    if (status.startsWith('R') || status.startsWith('C')) {
+      const source = records[++index];
+      const destination = records[++index];
+      if (source && destination) renames.set(destination, source);
+    } else {
+      index++;
+    }
+  }
+  return renames;
+}
+
+export function readReviewFileDiff(baseSha, headSha, file, cwd = rootDir, renameFrom) {
+  const paths = renameFrom && renameFrom !== file ? [renameFrom, file] : [file];
   return execFileSync(
     'git',
     [
@@ -741,11 +785,12 @@ export function readReviewFileDiff(baseSha, headSha, file, cwd = rootDir) {
       '--no-ext-diff',
       '--no-textconv',
       '--no-color',
+      '--find-renames',
       '--src-prefix=a/',
       '--dst-prefix=b/',
       `${baseSha}...${headSha}`,
       '--',
-      `:(literal)${file}`,
+      ...paths.map((path) => `:(literal)${path}`),
     ],
     { cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 },
   );
@@ -771,6 +816,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     },
   );
   const changedFiles = changedFilesOut.split('\0').filter(Boolean);
+  const renameStatus = execFileSync(
+    'git',
+    ['diff', '--name-status', '-z', '--find-renames', `${baseSha}...${headSha}`],
+    { cwd: rootDir, encoding: 'utf8' },
+  );
+  const renames = collectReviewRenames(renameStatus);
 
   // Prioritize source, CLI, scripts, workflows, schemas, skills, and tests before large reference docs/lockfiles
   const prioritizedFiles = [...changedFiles].sort((a, b) => {
@@ -785,7 +836,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     return score(a) - score(b);
   });
 
-  const readFileDiff = (file) => readReviewFileDiff(baseSha, headSha, file);
+  const readFileDiff = (file) => {
+    const renamePeer = renames.get(file) ?? [...renames].find(([, source]) => source === file)?.[0];
+    return readReviewFileDiff(baseSha, headSha, file, rootDir, renamePeer);
+  };
   const { diffText, omittedDiffBodies } = collectReviewDiff(prioritizedFiles, readFileDiff);
 
   // Obtain Azure AD token for Cognitive Services using az CLI (federated OIDC in GitHub Actions)
@@ -815,6 +869,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     diffText,
     omittedDiffBodies,
     readFileDiff,
+    renames,
     bearerToken,
   });
 

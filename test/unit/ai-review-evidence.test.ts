@@ -34,14 +34,16 @@ async function verifyFinding({
   diffText,
   finding,
   readFileDiff,
+  renames,
   expectedOutcome = 'confirmed',
   verifierCalled = expectedOutcome !== 'unavailable',
   modelOutcome,
 }: {
   changedFiles: string[];
   diffText: string;
-  finding: { file: string; line?: number };
+  finding: { file?: string | null; line?: number };
   readFileDiff?: (file: string) => string;
+  renames?: Map<string, string>;
   expectedOutcome?: 'confirmed' | 'refuted' | 'unavailable';
   verifierCalled?: boolean;
   modelOutcome?: string;
@@ -60,6 +62,7 @@ async function verifyFinding({
     changedFiles,
     diffText,
     readFileDiff,
+    renames,
     bearerToken: 'test-token',
     callModel: async (request: { userContent: string }) => {
       calls.push(request.userContent);
@@ -465,6 +468,60 @@ index 1111111..2222222 100644
     }
   });
 
+  it('collects rename metadata from Git and resolves an omitted old-path finding to its destination', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'missionspec-ai-review-rename-'));
+    const oldPath = 'src/old.ts';
+    const newPath = 'src/new.ts';
+    const git = (args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' });
+    try {
+      git(['init', '-b', 'main']);
+      git(['config', 'user.email', 'test@example.com']);
+      git(['config', 'user.name', 'Tester']);
+      git(['config', 'core.autocrlf', 'false']);
+      mkdirSync(join(dir, 'src'), { recursive: true });
+      const baseline = Array.from({ length: 20 }, (_, index) => `line ${index}: baseline content`);
+      writeFileSync(join(dir, oldPath), baseline.join('\n') + '\n');
+      git(['add', '--', `:(literal)${oldPath}`]);
+      git(['-c', 'commit.gpgsign=false', 'commit', '-m', 'baseline']);
+      git(['mv', '--', oldPath, newPath]);
+      baseline[10] = 'TARGET renamed content';
+      writeFileSync(join(dir, newPath), baseline.join('\n') + '\n');
+      git(['add', '--', `:(literal)${newPath}`]);
+      git(['-c', 'commit.gpgsign=false', 'commit', '-m', 'rename and edit']);
+
+      const { collectReviewRenames, readReviewFileDiff } = await import(reviewModule);
+      const status = git(['diff', '--name-status', '-z', '--find-renames', 'HEAD~1...HEAD']);
+      const renames = collectReviewRenames(status);
+      expect(renames.get(newPath)).toBe(oldPath);
+      const changedFiles = git(['diff', '--name-only', '-z', 'HEAD~1...HEAD'])
+        .split('\0')
+        .filter(Boolean);
+      expect(changedFiles).toContain(newPath);
+      const readFileDiff = (file: string) => {
+        const peer = renames.get(file) ?? [...renames].find(([, source]) => source === file)?.[0];
+        return readReviewFileDiff('HEAD~1', 'HEAD', file, dir, peer);
+      };
+      const diff = readFileDiff(newPath);
+      expect(diff).toContain(`diff --git a/${oldPath} b/${newPath}\n`);
+      expect(diff).toContain(`rename from ${oldPath}\nrename to ${newPath}\n`);
+      expect(diff).toContain('+TARGET renamed content');
+
+      const { independent } = await verifyFinding({
+        changedFiles,
+        diffText: '',
+        finding: { file: oldPath, line: 11 },
+        readFileDiff,
+        renames,
+      });
+      expect(JSON.parse(independent).diff).toContain(
+        `rename from ${oldPath}\nrename to ${newPath}\n`,
+      );
+      expect(JSON.parse(independent).diff).toContain('+TARGET renamed content');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('includes both same-path sections and prioritizes the addition for a file-type change', async () => {
     const target = 'src/core/git-snapshot.ts';
     const deleted = `diff --git a/${target} b/${target}
@@ -590,6 +647,66 @@ new file mode 120000
       expect(verification?.rationale).toContain(`Finding file diff unavailable for "${target}".`);
     }
     expect(requested).toEqual([target, target]);
+  });
+
+  it('records unavailable evidence for missing, null, and empty finding filenames', async () => {
+    const target = 'src/core/git-snapshot.ts';
+    const diffText = fileDiff(target, hunk(1, ['+TARGET']));
+    for (const finding of [{}, { file: null }, { file: '' }]) {
+      const { independent, verification } = await verifyFinding({
+        changedFiles: [target],
+        diffText,
+        finding,
+        expectedOutcome: 'unavailable',
+      });
+      expect(independent).toBe('');
+      expect(verification?.rationale).toContain('missing filename');
+    }
+  });
+
+  it('records a bounded fallback read error and continues verifying other findings', async () => {
+    const { runAiCodeReview } = await import(reviewModule);
+    const missing = 'src/missing.ts';
+    const present = 'src/present.ts';
+    const calls: string[] = [];
+    const artifact = await runAiCodeReview({
+      repository: repo,
+      prNumber: 8,
+      baseSha: headSha,
+      headSha,
+      changedFiles: [missing, present],
+      diffText: fileDiff(present, hunk(1, ['+TARGET present'])),
+      readFileDiff: (file: string) => {
+        expect(file).toBe(missing);
+        throw new Error('git failed\n' + 'x'.repeat(1000));
+      },
+      bearerToken: 'test-token',
+      callModel: async (request: { userContent: string }) => {
+        calls.push(request.userContent);
+        if (calls.length === 1) {
+          return {
+            findings: [
+              { id: 'F-MISSING', severity: 'high', file: missing },
+              { id: 'F-PRESENT', severity: 'high', file: present, line: 1 },
+            ],
+          };
+        }
+        return { outcome: 'confirmed', rationale: 'Present file verified.' };
+      },
+    });
+    expect(calls).toHaveLength(2);
+    expect(artifact.findings).toMatchObject([
+      {
+        id: 'F-MISSING',
+        verification: { outcome: 'unavailable' },
+      },
+      {
+        id: 'F-PRESENT',
+        verification: { outcome: 'confirmed' },
+      },
+    ]);
+    expect(artifact.findings[0].verification.rationale).toContain('git failed');
+    expect(artifact.findings[0].verification.rationale.length).toBeLessThan(400);
   });
 
   it('preserves an explicit or invalid verifier outcome as unavailable rather than confirmed', async () => {
