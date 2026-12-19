@@ -1851,7 +1851,8 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
       assets = [sa[K_FN], sa[K_CF], BF].map((n, i) => [n, toBuf(v.raw[i]), v.shas[i]]),
       expN = new Set(assets.map(([n]) => n)),
       badR = () => fail(`Bad ${tag}`),
-      badA = (n) => fail(`Asset "${n}" mismatch`),
+      badA = (n, d) => fail(`Asset "${n}" mismatch${d ? `: ${d}` : ''}`),
+      safeId = (v) => posI(v) && Number.isSafeInteger(v),
       okUp = (a) => !isDef(a.state) || a.state === 'uploaded',
       out = (action) => ({ action, tag });
     return withPub({ ...sCtx, _preverified: v }, ({ cwd, ghCfg }) => {
@@ -1870,7 +1871,7 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
           revTag(rt, env, t0, ex, v.shas[2]);
           chkRem();
         },
-        chkR = (r, dr2, eid) => (isObj(r) && posI(r.id) && (!eid || r.id === eid) && isArr(r.assets) && typeof r.draft === 'boolean' && (!isDef(dr2) || r.draft === dr2) && r.tag_name === tag ? r : badR()),
+        chkR = (r, dr2, eid) => (isObj(r) && safeId(r.id) && (!eid || r.id === eid) && isArr(r.assets) && typeof r.draft === 'boolean' && (!isDef(dr2) || r.draft === dr2) && r.tag_name === tag ? r : badR()),
         byId = (i, d) => chkR(api(`${relP}/${i}`), d, i),
         tagR = () => {
           try {
@@ -1895,15 +1896,35 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
           must(hs.length <= 1, `Conflicting releases for ${tag}`);
           return hs[0] ? chkR(hs[0], dr2) : N;
         },
+        assetList = (rel2) => {
+          const ids = new Set();
+          for (const e of rel2.assets) {
+            must(isObj(e) && expN.has(e.name), 'Bad asset');
+            if (safeId(e.id)) {
+              if (ids.has(e.id)) badA(e.name, `duplicate asset ID ${e.id}`);
+              ids.add(e.id);
+            }
+          }
+          return rel2.assets;
+        },
+        starter = (a, n, b, sh, rel2) => {
+          if (!rel2.draft) badA(n, `starter asset ${a.id} is not in a draft release (${repo}@${tag}); refusing automatic deletion; inspect the release and asset before manual recovery`);
+          if (a.size !== U && a.size !== N && (!Number.isSafeInteger(a.size) || a.size < 0 || a.size > b.byteLength)) badA(n, `untrusted starter asset ${a.id} size; refusing automatic deletion`);
+          if (a.digest !== U && a.digest !== N && a.digest !== '' && a.digest !== sh && a.digest !== `sha256:${sh}`) badA(n, `untrusted starter asset ${a.id} digest; refusing automatic deletion`);
+          return a.id;
+        },
         miss = (rel2) => {
-          for (const e of rel2.assets) must(isObj(e) && expN.has(e.name), 'Bad asset');
-          return assets.filter(([n, b, sh]) => {
-            const f = rel2.assets.filter((e) => e.name === n),
+          const list = assetList(rel2);
+          return assets.flatMap(([n, b, sh]) => {
+            const f = list.filter((e) => e.name === n),
               a = f[0];
-            if (!a) return 1;
-            if (f.length !== 1 || !posI(a.id) || !okUp(a) || (isDef(a.size) && a.size !== b.byteLength)) badA(n);
+            if (!a) return [[n, b, sh]];
+            if (f.length !== 1 || !safeId(a.id)) badA(n);
+            if (a.state === 'starter') return [[n, b, sh, starter(a, n, b, sh, rel2)]];
+            if (!okUp(a)) badA(n, `untrusted state ${str(a.state)}`);
+            if (isDef(a.size) && a.size !== b.byteLength) badA(n);
             const g = runBuf(ex, ghTool.bin, ['api', `${relP}/assets/${a.id}`, '-H', `Accept: ${OCT}`], cwd, gE, b.byteLength + DL_M);
-            return g.byteLength === b.byteLength && sha256(g) === sh ? 0 : badA(n);
+            return g.byteLength === b.byteLength && sha256(g) === sh ? [] : badA(n);
           });
         };
       chkRem();
@@ -1921,7 +1942,19 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
         m = miss(byId(id, dr));
       if (!cr) assertB();
       if (!dr && !m.length) return out(A_VE);
-      for (const [n, b] of m) {
+      for (const [n, b, sh, starterId] of m) {
+        if (starterId) {
+          const current = byId(id),
+            f = assetList(current).filter((e) => e.name === n),
+            a = f[0];
+          if (f.length !== 1 || !a || a.id !== starterId || a.state !== 'starter') badA(n, `starter asset ${starterId} changed; refusing automatic deletion`);
+          starter(a, n, b, sh, current);
+          try {
+            gh(['api', '--method', 'DELETE', `${relP}/assets/${starterId}`]);
+          } catch (e) {
+            fail(`Unable to delete starter asset "${n}" (${starterId}) from draft release ${repo}@${tag}: ${eMsg(e)}`);
+          }
+        }
         const up = pJson(
           str(runIn(ex, ghTool.bin, [...sp(`api --method POST https://uploads.github.com/${relP}/${id}/assets?name=${enc(n)} -H`), `Content-Type: ${OCT}`, '-H', `Content-Length: ${b.byteLength}`, '--input', '-'], cwd, gE, b)),
           n,
