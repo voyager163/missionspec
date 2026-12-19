@@ -108,20 +108,33 @@ function fdStat(kind: 'socket' | 'fifo' | 'file', nlink = 1, ino = 42, uid = 100
 
 const harnessUrl = pathToFileURL(path.resolve('scripts/run-qualification.mjs')).href;
 async function fd3Child(payload: unknown, token: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  const code = `import(${JSON.stringify(harnessUrl)}).then(async m=>{process.stdout.write(JSON.stringify(await m.readQualificationFd3Manifest()));}).catch(e=>{console.error(e.message);process.exitCode=1;});`;
+  const wrong = 'f'.repeat(64);
+  const code = `import(${JSON.stringify(harnessUrl)}).then(async m=>{const good=await m.readQualificationFd3Manifest();let bad;try{await m.readQualificationFd3Manifest(4,${JSON.stringify(wrong)});bad="accepted";}catch(e){bad=e.message;}process.stdout.write(JSON.stringify({good,bad}));}).catch(e=>{console.error(e.message);process.exitCode=1;});`;
   const child = spawn(process.execPath, ['-e', code], {
-    cwd: process.cwd(), stdio: ['ignore', 'pipe', 'pipe', 'pipe'], shell: false,
+    cwd: process.cwd(), stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'], shell: false,
     env: { ...process.env, COPILOT_QUALIFICATION_FD3_TOKEN: token },
   });
   let stdout = '', stderr = '';
   child.stdout?.on('data', data => { stdout += data.toString(); });
   child.stderr?.on('data', data => { stderr += data.toString(); });
-  const fd3 = child.stdio[3] as Writable;
-  fd3.on('error', () => undefined);
-  fd3.end(JSON.stringify(payload));
+  for (const fd of [3, 4]) {
+    const stream = child.stdio[fd] as Writable;
+    stream.on('error', () => undefined);
+    stream.end(JSON.stringify(payload), () => stream.destroy());
+  }
   return new Promise((resolve, reject) => {
+    const streams = [child.stdout, child.stderr].filter((stream): stream is NonNullable<typeof stream> => stream !== null);
+    let remaining = streams.length;
+    let status: { code: number | null; signal: NodeJS.Signals | null } | null = null;
+    const finish = () => {
+      if (status && remaining === 0) resolve({ code: status.code, stdout, stderr });
+    };
+    for (const stream of streams) {
+      stream.once('end', () => { remaining--; finish(); });
+      stream.once('error', reject);
+    }
     child.once('error', reject);
-    child.once('close', code => resolve({ code, stdout, stderr }));
+    child.once('exit', (code, signal) => { status = { code, signal }; finish(); });
   });
 }
 
@@ -297,12 +310,22 @@ describe('qualification fd3 and npm portability', () => {
 
   it('reads the intended child IPC token through a real fd3 pipe or socket and rejects a wrong token', async () => {
     const token = crypto.randomBytes(32).toString('hex'), payload = { fd3Token: token, manifest: { version: 1 } };
-    const valid = await fd3Child(payload, token);
-    expect(valid.code).toBe(0);
-    expect(JSON.parse(valid.stdout)).toEqual({ version: 1 });
-    const invalid = await fd3Child(payload, 'f'.repeat(64));
-    expect(invalid.code).not.toBe(0);
-    expect(invalid.stderr).toContain('token or manifest');
+    const result = await fd3Child(payload, token);
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ good: { version: 1 }, bad: expect.stringContaining('token or manifest') });
+  });
+
+  it('exits the parent bootstrap after fd3 EOF instead of waiting for the extra pipe to close', async () => {
+    const child = spawn(process.execPath, [path.resolve(harnessRel), '--bad'], { cwd: process.cwd(), stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+    let stderr = '';
+    child.stderr?.on('data', data => { stderr += data.toString(); });
+    const result = await new Promise<number | null>((resolve, reject) => {
+      const timer = setTimeout(() => { child.kill(); reject(new Error('Qualification bootstrap waited for fd3 after child exit.')); }, 25000);
+      child.once('error', error => { clearTimeout(timer); reject(error); });
+      child.once('close', code => { clearTimeout(timer); resolve(code); });
+    });
+    expect(result).toBe(2);
+    expect(stderr).toContain('Usage: node');
   });
 
   it('uses absolute Node and npm-cli.js on Windows without executing npm.cmd', () => {
