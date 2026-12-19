@@ -89,7 +89,7 @@ export async function runAiCodeReview({
       riskTier: risk.tier,
       changedFiles,
       omittedDiffBodies,
-      diff: diffText.slice(0, 530000),
+      diff: diffText.slice(0, 580000),
     },
     null,
     2,
@@ -186,6 +186,29 @@ export async function runAiCodeReview({
   };
 }
 
+export function collectReviewDiff(prioritizedFiles, readFileDiff) {
+  const diffChunks = [];
+  const omittedDiffBodies = [];
+  let totalChars = 0;
+  const maxBudget = 550000;
+
+  for (const file of prioritizedFiles) {
+    if (file.endsWith('.png') || file.endsWith('.ttf')) {
+      omittedDiffBodies.push(`${file} (binary asset)`);
+      continue;
+    }
+    const fileDiff = readFileDiff(file);
+    if (totalChars + fileDiff.length <= maxBudget) {
+      diffChunks.push(fileDiff);
+      totalChars += fileDiff.length;
+    } else {
+      omittedDiffBodies.push(`${file} (${fileDiff.length} chars omitted after budget)`);
+    }
+  }
+
+  return { diffText: diffChunks.join('\n'), omittedDiffBodies };
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const repository = process.env.GITHUB_REPOSITORY ?? 'voyager163/missionspec';
   const prNumber = Number(process.env.PR_NUMBER ?? '1');
@@ -210,7 +233,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     .filter(Boolean);
 
   // Prioritize source, CLI, scripts, workflows, schemas, skills, and tests before large reference docs/lockfiles
-  const omittedDiffBodies = [];
   const prioritizedFiles = [...changedFiles].sort((a, b) => {
     const score = (p) => {
       if (p.startsWith('src/') || p.startsWith('bin/') || p.startsWith('scripts/')) return 0;
@@ -223,28 +245,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     return score(a) - score(b);
   });
 
-  const diffChunks = [];
-  let totalChars = 0;
-  const maxBudget = 500000;
-
-  for (const file of prioritizedFiles) {
-    if (file.endsWith('.png') || file.endsWith('.ttf')) {
-      omittedDiffBodies.push(`${file} (binary asset)`);
-      continue;
-    }
-    const fileDiff = execFileSync('git', ['diff', `${baseSha}...${headSha}`, '--', file], {
+  const { diffText, omittedDiffBodies } = collectReviewDiff(prioritizedFiles, (file) =>
+    execFileSync('git', ['diff', `${baseSha}...${headSha}`, '--', file], {
       cwd: rootDir,
       encoding: 'utf8',
       maxBuffer: 32 * 1024 * 1024,
-    });
-    if (totalChars + fileDiff.length <= maxBudget) {
-      diffChunks.push(fileDiff);
-      totalChars += fileDiff.length;
-    } else {
-      omittedDiffBodies.push(`${file} (${fileDiff.length} chars omitted after budget)`);
-    }
-  }
-  const diffText = diffChunks.join('\n');
+    }),
+  );
 
   // Obtain Azure AD token for Cognitive Services using az CLI (federated OIDC in GitHub Actions)
   const bearerToken =
