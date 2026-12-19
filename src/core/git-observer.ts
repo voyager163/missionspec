@@ -713,7 +713,7 @@ function readGitRemoteUrlsPureFsSync(gitDir: string, gitCommonDir = gitDir): str
       }
     }
   };
-  for (const root of roots) read(root, 'config', 0, new Set());
+  if (gitCommonDir) read(gitCommonDir, 'config', 0, new Set());
   if (worktreeConfig && gitDir) read(gitDir, 'config.worktree', 0, new Set());
   return urls;
 }
@@ -1193,7 +1193,7 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
           : keyLower;
 
       if (allowEffectiveValues && qualifiedKey === 'core.worktree') {
-        const wtTarget = path.resolve(gitCommonDir, rawVal);
+        const wtTarget = path.resolve(gitAdminDir, rawVal);
         assertNoSymlinkInAbsoluteChainSync(wtTarget, 'core.worktree');
         if (fs.realpathSync.native(wtTarget) !== worktreeRoot) {
           throw new MissionSpecError('OPERATION_FAILED', 'Conflicting core.worktree configuration escapes verified worktree root.');
@@ -1952,18 +1952,23 @@ export async function findCleanLfsWorkingPaths(worktreeRoot: string, relPaths: r
     if (meta[2] === '0' && /^(100644|100755)$/.test(meta[0] ?? '') && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(meta[1] ?? '')) oids.add(meta[1]!);
   }
   if (oids.size === 0) return clean;
-  const input = `${[...oids].join('\n')}\n`;
-  const sizes = (await runGit(worktreeRoot, ['cat-file', '--batch-check'], { input })).stdout;
   const small = new Set<string>();
-  for (const line of sizes.split('\n').filter(Boolean)) {
-    const [oid, type, sizeText] = line.trim().split(/\s+/);
-    if (!oid || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(oid)) throw new MissionSpecError('OPERATION_FAILED', 'Malformed Git batch object ID.');
-    if (type === 'missing') throw new MissionSpecError('OPERATION_FAILED', `Missing Git object "${oid}" for LFS observation.`);
-    const size = Number(sizeText);
-    if (type === 'blob' && Number.isSafeInteger(size) && size <= 1024) small.add(oid.toLowerCase());
+  for (const group of partitionGitStdinPaths([...oids])) {
+    const sizes = (await runGit(worktreeRoot, ['cat-file', '--batch-check'], { input: `${group.join('\n')}\n` })).stdout;
+    for (const line of sizes.split('\n').filter(Boolean)) {
+      const [oid, type, sizeText] = line.trim().split(/\s+/);
+      if (!oid || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(oid)) throw new MissionSpecError('OPERATION_FAILED', 'Malformed Git batch object ID.');
+      if (type === 'missing') throw new MissionSpecError('OPERATION_FAILED', `Missing Git object "${oid}" for LFS observation.`);
+      const size = Number(sizeText);
+      if (type === 'blob' && Number.isSafeInteger(size) && size <= 1024) small.add(oid.toLowerCase());
+    }
   }
   if (small.size === 0) return clean;
-  const objects = parseGitBatchObjects((await runGit(worktreeRoot, ['cat-file', '--batch'], { input: `${[...small].join('\n')}\n`, binary: true })).stdout);
+  const objects = new Map<string, Buffer>();
+  for (const group of partitionGitStdinPaths([...small])) {
+    const batch = parseGitBatchObjects((await runGit(worktreeRoot, ['cat-file', '--batch'], { input: `${group.join('\n')}\n`, binary: true })).stdout);
+    for (const [oid, bytes] of batch) objects.set(oid, bytes);
+  }
   const mode = (await runGit(worktreeRoot, ['config', '--bool', 'core.filemode'], { allowFailure: true })).stdout.trim();
   const fileMode = mode === 'true' || (!mode && process.platform !== 'win32');
   for (const [relPath, record] of records) {

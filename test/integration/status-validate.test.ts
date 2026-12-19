@@ -989,6 +989,10 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.writeFileSync(path.join(linkedAdmin, 'config'), '[user]\nname = Private Admin\n[core]\nbare = true\n');
     expect(execFileSync('git', ['config', '--get', 'user.name'], { cwd: linked, encoding: 'utf8' }).trim()).toBe('Tester');
     expect(await resolveGitUserName(linked)).toBe('Tester');
+    const relative = path.relative(linkedAdmin, linked).split(path.sep).join('/');
+    execFileSync('git', ['config', '--worktree', 'core.worktree', relative], { cwd: linked });
+    expect(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: linked, encoding: 'utf8' }).trim()).toBe(linked);
+    expect(await getDirtyApplicationPaths(linked)).toEqual([]);
     execFileSync('git', ['config', '--worktree', 'user.name', 'Main Only'], { cwd: repo });
     execFileSync('git', ['config', '--worktree', 'core.worktree', repo], { cwd: repo });
     expect(await resolveGitUserName(repo)).toBe('Main Only');
@@ -1141,6 +1145,15 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     execFileSync('git', ['config', 'extensions.worktreeConfig', 'true'], { cwd: repo });
     execFileSync('git', ['config', '--worktree', 'remote.origin.url', 'https://example.com/team/repo.git'], { cwd: repo });
     expect(readGlobalGitAutoCrlfPureFsSync(env, context)).toBe('input');
+    execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@e.com', 'commit', '--allow-empty', '-m', 'seed linked'], { cwd: repo });
+    const holder = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-remote-linked-')));
+    tempDirs.push(holder);
+    const linked = path.join(holder, 'linked');
+    execFileSync('git', ['worktree', 'add', '--detach', linked, 'HEAD'], { cwd: repo });
+    const admin = path.resolve(linked, execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-dir'], { cwd: linked, encoding: 'utf8' }).trim());
+    fs.writeFileSync(path.join(admin, 'config'), '[remote "private"]\nurl = https://private.example/repo.git\n');
+    fs.writeFileSync(config, '[includeIf "hasconfig:remote.*.url:https://private.example/**"]\npath = shared.cfg\n');
+    expect(readGlobalGitUserNamePureFsSync(env, { gitDir: admin, gitCommonDir: path.join(repo, '.git') })).toBeNull();
   });
 
   it('preserves global core.autocrlf without loading global Git configuration into child processes', async () => {
@@ -1253,6 +1266,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(groups.flat()).toEqual(paths);
     expect(groups.every((g) => g.length <= 128)).toBe(true);
     expect(partitionGitStdinPaths(Array.from({ length: 12800 }, (_, i) => `file-${i}`))).toHaveLength(7);
+    expect(partitionGitStdinPaths(Array.from({ length: 32768 }, (_, i) => `${i}`))).toHaveLength(16);
   });
 
   it('rejects in-place file changes during streaming and non-UTF-8 Git paths', async () => {

@@ -353,6 +353,8 @@ describe('qualification signature recovery', () => {
 describe('qualification HEAD portability', () => {
   it('allows sparse-aware ls-files bookkeeping flags without broadening the observer allowlist', async () => {
     const f = await fixture();
+    expect(typeof qualificationHarness.cleanupStagingDir).toBe('function');
+    expect('cleanupStagingDirSync' in qualificationHarness).toBe(false);
     const prefix = [...OBSERVATIONAL_GIT_CONFIG_ARGS, `--git-dir=${f.gitDir}`, `--work-tree=${f.root}`];
     const env = createObservationalGitEnv();
     for (const flags of [
