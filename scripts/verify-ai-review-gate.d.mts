@@ -117,5 +117,8 @@ export function verifyAiReviewGate(input: {
   artifact: ReviewArtifact | null;
   humanApproved?: boolean;
   humanApprovalRecord?: { headSha: string; actor: string } | null;
-  humanDismissals?: Record<string, { headSha: string; actor: string; reason: string }>;
+  humanDismissals?: Record<
+    string,
+    { headSha: string; actor: string; reason: string }
+  >;
 }): GateVerificationResult;
