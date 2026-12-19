@@ -5,7 +5,11 @@
   "semi": true,
   "overrides": [
     {
-      "files": ["scripts/run-qualification.mjs", "scripts/release-helper.mjs", "test/unit/release-helper.test.ts"],
+      "files": "scripts/run-qualification.mjs",
+      "options": { "printWidth": 140 }
+    },
+    {
+      "files": ["scripts/release-helper.mjs", "test/unit/release-helper.test.ts"],
       "options": { "printWidth": 120 }
     }
   ]

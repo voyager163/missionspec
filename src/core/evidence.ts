@@ -112,7 +112,7 @@ async function getDirtyApplicationPathsWithinScope(worktreeRoot: string): Promis
   }
 
   const managedHashes = loadManagedSkillHashes(worktreeRoot);
-  const dirtyPaths: string[] = [...submoduleDrift];
+  const dirtyPaths = submoduleDrift.filter((p) => !isCleanMissionSpecPath(worktreeRoot, p, managedHashes));
   const records = parseGitStatusV1(res.stdout);
   const candidates = records.filter((r) => r.xy[0] === ' ' && r.xy[1] === 'M' && !isCleanMissionSpecPath(worktreeRoot, r.path, managedHashes)).map((r) => r.path);
   const cleanLfs = await findCleanLfsWorkingPaths(worktreeRoot, candidates);

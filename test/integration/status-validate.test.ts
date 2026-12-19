@@ -519,9 +519,11 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(sharedAfter.mtimeNs).toBe(sharedBefore.mtimeNs);
     expect(sharedAfter.ctimeNs).toBe(sharedBefore.ctimeNs);
     execFileSync('git', ['update-index', '--no-split-index'], { cwd: repo });
-    for (const s of fs.readdirSync(gitAdminPath).filter((n) => n.startsWith('sharedindex.'))) {
-      fs.unlinkSync(resolveSafeWorktreePath(repo, `.git/${s}`, '.git'));
-    }
+    expect(fs.existsSync(sharedPath)).toBe(true);
+    const orphanBefore = fs.lstatSync(sharedPath, { bigint: true });
+    expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+    const orphanAfter = fs.lstatSync(sharedPath, { bigint: true });
+    expect([orphanAfter.mtimeNs, orphanAfter.ctimeNs]).toEqual([orphanBefore.mtimeNs, orphanBefore.ctimeNs]);
 
     // Real v4 index with multiple prefix-compressed paths works cleanly without false split-index classification
     execFileSync('git', ['update-index', '--index-version', '4'], { cwd: repo });
@@ -1001,6 +1003,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.appendFileSync(config, '\n[includeIf "onbranch:never-active"]\n\tpath = ./inactive.cfg\n', 'utf8');
     expect(await getDirtyApplicationPaths(repo)).toEqual([]);
     execFileSync('git', ['pack-refs', '--all', '--prune'], { cwd: repo });
+    execFileSync('git', ['commit', '--allow-empty', '-m', 'advance packed branch'], { cwd: repo });
+    expect(await resolveHeadSha(repo)).toBe(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim());
     const linkedAdmin = path.resolve(linked, execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-dir'], { cwd: linked, encoding: 'utf8' }).trim());
     fs.mkdirSync(path.join(linkedAdmin, 'refs', 'heads'), { recursive: true });
     fs.writeFileSync(path.join(linkedAdmin, 'refs', 'heads', 'main'), `${'f'.repeat(40)}\n`);
@@ -1053,6 +1057,11 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const second = await captureGitTwoLayerSnapshot(parent);
     expect(await getDirtyApplicationPaths(parent)).toEqual([]);
     expect(compareGitTwoLayerSnapshot(first, second).workingDriftPaths).toEqual([]);
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, '.missionspec/sub'], { cwd: parent });
+    execFileSync('git', ['commit', '-m', 'register metadata gitlink'], { cwd: parent });
+    fs.writeFileSync(resolveSafeWorktreePath(parent, '.missionspec/sub/seed.txt'), 'metadata dirty\n');
+    expect(await getDirtyApplicationPaths(parent)).toEqual([]);
+    expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual([]);
     fs.writeFileSync(resolveSafeWorktreePath(sub, 'seed.txt'), 'dirty\n');
     expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
     expect(compareGitTwoLayerSnapshot(second, await captureGitTwoLayerSnapshot(parent)).workingDriftPaths).toContain('vendor/sub');
@@ -1096,6 +1105,15 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(values()).toEqual([null, null]);
     for (const value of ['yes', 'on', '1', 'TRUE']) expect(parseSystemAutoCrlfFromConfigText(`[core]\nautocrlf = ${value}\n`)).toBe('true');
     for (const value of ['no', 'off', '0', 'FALSE']) expect(parseSystemAutoCrlfFromConfigText(`[core]\nautocrlf = ${value}\n`)).toBe('false');
+    const repo = makeInitializedRepo();
+    execFileSync('git', ['remote', 'add', 'origin', 'https://example.com/team/repo.git'], { cwd: repo });
+    execFileSync('git', ['config', '--unset', 'user.name'], { cwd: repo });
+    fs.writeFileSync(config, '[includeIf "hasconfig:remote.*.url:https://example.com/**"]\npath = shared.cfg\n');
+    const context = { gitDir: path.join(repo, '.git') };
+    expect(readGlobalGitUserNamePureFsSync(env, context)).toBe('Nested');
+    expect(readGlobalGitAutoCrlfPureFsSync(env, context)).toBe('input');
+    expect(execFileSync('git', ['config', '--get', 'user.name'], { cwd: repo, env: { ...process.env, ...env }, encoding: 'utf8' }).trim()).toBe('Nested');
+    expect(execFileSync('git', ['config', '--get', 'core.autocrlf'], { cwd: repo, env: { ...process.env, ...env }, encoding: 'utf8' }).trim()).toBe('input');
   });
 
   it('preserves global core.autocrlf without loading global Git configuration into child processes', async () => {

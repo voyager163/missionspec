@@ -662,7 +662,31 @@ function gitConfigGlobMatches(pattern: string, value: string, ignoreCase = false
   return new RegExp(`${regex}$`, ignoreCase ? 'i' : '').test(value.replace(/\\/g, '/'));
 }
 
-function gitConfigConditionMatches(condition: string | null, gitDir: string, branch: string | null, configDir: string): boolean {
+function readGitRemoteUrlsPureFsSync(gitDir: string, gitCommonDir = gitDir): string[] {
+  const urls: string[] = [];
+  for (const dir of new Set([gitCommonDir, gitDir])) {
+    if (!dir) continue;
+    const config = readPinnedRegularFileInRootSync(dir, 'config', { required: false, label: 'git remote config' });
+    if (!config) continue;
+    let section = '', sub: string | null = null;
+    for (const line of stripGitConfigCommentAndJoinLogicalLines(config.bytes.toString('utf8'))) {
+      if (line.startsWith('[')) {
+        const m = /^\[\s*([A-Za-z0-9-]+)(?:\.([A-Za-z0-9._-]+)|\s+"((?:\\.|[^"\\])*)")?\s*\]$/.exec(line);
+        section = m?.[1]?.toLowerCase() ?? '';
+        sub = m?.[2] ?? m?.[3]?.replace(/\\(.)/g, '$1') ?? null;
+        continue;
+      }
+      const eq = line.indexOf('='), key = (eq < 0 ? line : line.slice(0, eq)).trim().toLowerCase();
+      if ((section === 'remote' && sub !== null && key === 'url') || /^remote\..+\.url$/.test(key)) {
+        const value = unquoteGitConfigValue(eq < 0 ? '' : line.slice(eq + 1)).trim();
+        if (value) urls.push(value);
+      }
+    }
+  }
+  return urls;
+}
+
+function gitConfigConditionMatches(condition: string | null, gitDir: string, branch: string | null, configDir: string, gitCommonDir = gitDir): boolean {
   if (!condition) return false;
   const lower = condition.toLowerCase();
   if (lower.startsWith('onbranch:')) return branch !== null && gitConfigGlobMatches(condition.slice('onbranch:'.length), branch);
@@ -671,6 +695,11 @@ function gitConfigConditionMatches(condition: string | null, gitDir: string, bra
     const raw = condition.slice(insensitive ? 'gitdir/i:'.length : 'gitdir:'.length);
     const pattern = raw.startsWith('~/') ? path.join(os.homedir(), raw.slice(2)) : raw.startsWith('./') ? path.join(configDir, raw.slice(2)) : path.isAbsolute(raw) ? raw : `**/${raw}`;
     return gitConfigGlobMatches(pattern, gitDir, insensitive);
+  }
+  const remote = 'hasconfig:remote.*.url:';
+  if (lower.startsWith(remote)) {
+    const pattern = condition.slice(remote.length);
+    return readGitRemoteUrlsPureFsSync(gitDir, gitCommonDir).some((url) => gitConfigGlobMatches(pattern, url));
   }
   return false;
 }
@@ -985,7 +1014,7 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
   };
 
   const includeIsActive = (condition: string | null, configDir: string): boolean =>
-    gitConfigConditionMatches(condition, gitAdminDir, condition?.toLowerCase().startsWith('onbranch:') ? currentBranch() : null, configDir);
+    gitConfigConditionMatches(condition, gitAdminDir, condition?.toLowerCase().startsWith('onbranch:') ? currentBranch() : null, configDir, gitCommonDir);
 
   const validDriverName = (name: string): boolean =>
     name.length > 0 && !/[\0\r\n=]/.test(name) && !name.startsWith('-');
@@ -1329,13 +1358,9 @@ function verifyGitAdminAndObjectStoreSync(state: InspectedRepoGitState): {
     required: false,
     label: 'index',
   });
-  const hasSharedIndexSibling = fs
-    .readdirSync(state.gitAdminDir)
-    .some((n) => n.startsWith('sharedindex.'));
   if (
-    hasSharedIndexSibling ||
-    (indexRead !== null &&
-      indexHasSplitLinkExtension(indexRead.bytes, state.objectFormat === 'sha256' ? 32 : 20))
+    indexRead !== null &&
+    indexHasSplitLinkExtension(indexRead.bytes, state.objectFormat === 'sha256' ? 32 : 20)
   ) {
     throw new MissionSpecError(
       'OPERATION_FAILED',
@@ -1394,7 +1419,7 @@ function resolvePinnedRefOidSync(
       throw new MissionSpecError('OPERATION_FAILED', `Invalid symbolic ref "${curRef}" in HEAD.`);
     }
     const adminRef = readPinnedRegularFileInRootSync(gitAdminDir, curRef, { required: false });
-    const commonRef = gitCommonDir !== gitAdminDir ? readPinnedRegularFileInRootSync(gitCommonDir, curRef, { required: false }) : null;
+    const commonRef = gitCommonDir !== gitAdminDir ? readPinnedRegularFileInRootSync(gitCommonDir, curRef, { required: false }) : adminRef;
     const shared = /^refs\/(?:heads|tags|remotes)\//.test(curRef);
     if (shared && !commonRef) { const oid = packedOid(curRef); if (oid) return { leafRef: curRef, oid }; }
     const selected = shared ? commonRef ?? adminRef : adminRef ?? commonRef;
@@ -1485,7 +1510,7 @@ function readGlobalGitConfigValuePureFsSync(
       }
       if (qualified !== 'include.path' && qualified !== 'includeif.path' && !(section === 'includeif' && name === 'path')) continue;
       if (qualified === 'includeif.path' || section === 'includeif') {
-        if (!gitConfigConditionMatches(sub, context.gitDir ?? '', branch(), path.dirname(cfgPath))) continue;
+        if (!gitConfigConditionMatches(sub, context.gitDir ?? '', branch(), path.dirname(cfgPath), context.gitCommonDir)) continue;
       }
       const raw = unquoteGitConfigValue(eq < 0 ? '' : line.slice(eq + 1));
       if (!raw || raw.includes('\0') || raw.split(/[\\/]/).some((s) => s === '..')) continue;

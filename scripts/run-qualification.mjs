@@ -14,19 +14,13 @@ const qualificationFd3TokenEnv = 'COPILOT_QUALIFICATION_FD3_TOKEN';
 const isAnonymousQualificationFd3 = (
   stat,
   fd = 3,
-  {
-    platform = process.platform,
-    uid = process.getuid?.(),
-    readlink = fs.readlinkSync,
-    readFile = fs.readFileSync,
-  } = {},
+  { platform = process.platform, uid = process.getuid?.(), readlink = fs.readlinkSync, readFile = fs.readFileSync } = {},
 ) => {
   if (!stat) return false;
   if (platform === 'win32' && (stat.mode & 61440) === 4096) return true;
   if (!stat.isFIFO() && !stat.isSocket()) return false;
   if (stat.isSocket() && ((uid !== void 0 && stat.uid !== uid) || (stat.nlink !== 0 && stat.nlink !== 1))) return false;
-  if (platform !== 'linux')
-    return true; /*! Linux socketpairs may expose nlink 1; proc links distinguish named descriptors. */
+  if (platform !== 'linux') return true; /*! Linux socketpairs may expose nlink 1; proc links distinguish named descriptors. */
   const optional = (fn) => {
     try {
       return fn();
@@ -38,8 +32,7 @@ const isAnonymousQualificationFd3 = (
   const link = optional(() => readlink(`/proc/self/fd/${fd}`));
   if (link !== null) {
     const match = /^(pipe|socket):\[(\d+)\]$/.exec(link);
-    if (!match || (stat.isFIFO() ? match[1] !== 'pipe' : match[1] !== 'socket') || match[2] !== String(stat.ino))
-      return false;
+    if (!match || (stat.isFIFO() ? match[1] !== 'pipe' : match[1] !== 'socket') || match[2] !== String(stat.ino)) return false;
   }
   if (stat.isSocket()) {
     const unix = optional(() => readFile('/proc/net/unix', 'utf8'));
@@ -84,10 +77,7 @@ const readQualificationFd3Manifest = async (fd = 3, expectedToken = pEnv[qualifi
       const socket = new Socket({ fd, readable: true, writable: false }),
         chunks = [];
       let end = false,
-        error =
-          socket.remoteAddress || socket.localAddress || oKs(socket.address() || {}).length
-            ? new Error(`Bad fd ${fd}.`)
-            : null;
+        error = socket.remoteAddress || socket.localAddress || oKs(socket.address() || {}).length ? new Error(`Bad fd ${fd}.`) : null;
       if (error) socket.destroy();
       socket.on('data', (chunk) => chunks.push(chunk));
       socket.once('error', (e) => {
@@ -132,8 +122,7 @@ const readQualificationFd3Manifest = async (fd = 3, expectedToken = pEnv[qualifi
 };
 const handoffLayerPath = (rel) => rel !== '.missionspec' && !rel.startsWith('.missionspec/');
 const handoffBytesEqual = (a, b) => (a === null ? b === null : b !== null && Buffer.compare(a, b) === 0);
-const handoffEntriesEqual = (a, b, equal) =>
-  a.size === b.size && [...a].every(([k, v]) => b.has(k) && equal(v, b.get(k)));
+const handoffEntriesEqual = (a, b, equal) => a.size === b.size && [...a].every(([k, v]) => b.has(k) && equal(v, b.get(k)));
 const handoffWorkingBytes = (root, rel) => {
   const abs = wtP(root, rel),
     st = ls0(abs);
@@ -190,13 +179,7 @@ const compareHandoffLayers = (sender, receiver) => {
       receiver.index,
       (a, b) =>
         a.length === b.length &&
-        a.every(
-          (x, i) =>
-            x.mode === b[i].mode &&
-            x.oid === b[i].oid &&
-            x.stage === b[i].stage &&
-            handoffBytesEqual(x.bytes, b[i].bytes),
-        ),
+        a.every((x, i) => x.mode === b[i].mode && x.oid === b[i].oid && x.stage === b[i].stage && handoffBytesEqual(x.bytes, b[i].bytes)),
     );
   const workingLayerMatched =
     handoffEntriesEqual(
@@ -208,10 +191,7 @@ const compareHandoffLayers = (sender, receiver) => {
 };
 const validateHandoffLayers = (sender, receiver) => {
   const matched = compareHandoffLayers(sender, receiver);
-  must(
-    matched.indexLayerMatched && matched.workingLayerMatched,
-    'Handoff index, working-tree bytes, or untracked digest drifted.',
-  );
+  must(matched.indexLayerMatched && matched.workingLayerMatched, 'Handoff index, working-tree bytes, or untracked digest drifted.');
   return matched;
 };
 const canonicalSignatureRequest = (request, harnessSha) => mSR(request, { harnessScriptSha256: harnessSha });
@@ -256,12 +236,8 @@ const installedQualificationSignature = (root, live, key, harnessSha, signature,
     signed = cSg(bytes, harnessSha, key);
   cLP(root, live, signed, journal);
   if (journal) {
-    must(
-      journal.phase === 'committing' && sh2(bytes) === journal.nextSha256,
-      'Recovered qualification bundle SHA-256 mismatch.',
-    );
-    if (expectedSha !== void 0)
-      must(expectedSha === journal.requestSha256, 'Signature recovery request SHA-256 mismatch.');
+    must(journal.phase === 'committing' && sh2(bytes) === journal.nextSha256, 'Recovered qualification bundle SHA-256 mismatch.');
+    if (expectedSha !== void 0) must(expectedSha === journal.requestSha256, 'Signature recovery request SHA-256 mismatch.');
     if (journal.requestCanonicalSha256 !== void 0) {
       must(
         signatureRequestCanonicalSha(signed, harnessSha) === journal.requestCanonicalSha256,
@@ -289,19 +265,11 @@ equest payload mismatch for completed bundle.',
 };
 const validateSignatureRequest = (root, live, journal, harnessSha, key) => {
   must(h6P(journal.requestSha256), 'Invalid signature recovery request SHA-256.');
-  must(
-    h6P(journal.nextSha256) && (journal.priorSha256 === null || h6P(journal.priorSha256)),
-    'Invalid signature recovery journal hashes.',
-  );
+  must(h6P(journal.nextSha256) && (journal.priorSha256 === null || h6P(journal.priorSha256)), 'Invalid signature recovery journal hashes.');
   if (journal.requestCanonicalSha256 !== void 0)
     must(h6P(journal.requestCanonicalSha256), 'Invalid signature recovery request canonical SHA-256.');
-  const liveCompleted =
-    journal.phase === 'committing' && hRl(root, BDF, QDR) && sRl(root, BDF, QDR) === journal.nextSha256;
-  const request = hRl(root, RQF, RTD)
-    ? rBy(root, RQF, RTD)
-    : liveCompleted
-      ? completedRequestBytes(root, journal.requestSha256)
-      : null;
+  const liveCompleted = journal.phase === 'committing' && hRl(root, BDF, QDR) && sRl(root, BDF, QDR) === journal.nextSha256;
+  const request = hRl(root, RQF, RTD) ? rBy(root, RQF, RTD) : liveCompleted ? completedRequestBytes(root, journal.requestSha256) : null;
   if (request !== null) {
     must(sh2(request) === journal.requestSha256, 'Signature recovery request SHA-256 mismatch.');
     if (journal.phase !== 'committing') {
@@ -358,24 +326,17 @@ const resolveQualificationHead = (gitAdminDir, gitCommonDir, read) => {
   if (!head.startsWith('ref:')) fail('Bad HEAD.');
   let ref = head.slice(4).trim();
   const roots = gitCommonDir === gitAdminDir ? [gitAdminDir] : [gitAdminDir, gitCommonDir];
-  const checkout = (oid) =>
-    ref.startsWith('refs/heads/') ? { kind: 'branch', ref } : oid ? { kind: 'detached', oid } : fail('Bad HEAD.');
+  const checkout = (oid) => (ref.startsWith('refs/heads/') ? { kind: 'branch', ref } : oid ? { kind: 'detached', oid } : fail('Bad HEAD.'));
   for (let depth = 0; depth < 5; depth++) {
     must(
-      ref.startsWith('refs/') &&
-        !/[\0\\]/.test(ref) &&
-        ref.split('/').every((s) => s && s !== '.' && s !== '..') &&
-        !ref.includes('..'),
+      ref.startsWith('refs/') && !/[\0\\]/.test(ref) && ref.split('/').every((s) => s && s !== '.' && s !== '..') && !ref.includes('..'),
       `Invalid symbolic ref "${ref}" in HEAD.`,
     );
     const ordered = /^refs\/(?:heads|tags|remotes)\//.test(ref) ? [...roots].reverse() : roots;
     const packed = (read(gitCommonDir, 'packed-refs') || '')
       .split(/\r?\n/)
       .map((line) => line.trim())
-      .find(
-        (line) =>
-          line && !/^[#^]/.test(line) && line.indexOf(' ') > 0 && line.slice(line.indexOf(' ') + 1).trim() === ref,
-      );
+      .find((line) => line && !/^[#^]/.test(line) && line.indexOf(' ') > 0 && line.slice(line.indexOf(' ') + 1).trim() === ref);
     if (ordered[0] === gitCommonDir && !read(gitCommonDir, ref) && packed) {
       const oid = lo(packed.slice(0, packed.indexOf(' ')));
       must(
@@ -504,19 +465,13 @@ const verifySignatureRecoveryControls = async ({
     expected = { requestSha256: reqSha, packageJsonSha256: pkgSha };
   if (!rq.has()) rq.put(requestBytes);
   must(rq.sha() === reqSha);
-  const stage = (phase, extra = {}, write = true, next = nxD) =>
-    stB(phase, vPr, priorH, 'signed', next, { ...expected, ...extra }, write);
+  const stage = (phase, extra = {}, write = true, next = nxD) => stB(phase, vPr, priorH, 'signed', next, { ...expected, ...extra }, write);
   const rejects = async (c, message) => {
     const bundleSha = bd.sha(),
       journalSha = jShaOf(c.tx),
       requestSha = rq.has() ? rq.sha() : null;
     await th02(recPub, message);
-    must(
-      bd.sha() === bundleSha &&
-        jShaOf(c.tx) === journalSha &&
-        hasJ(c.tx) &&
-        (rq.has() ? rq.sha() : null) === requestSha,
-    );
+    must(bd.sha() === bundleSha && jShaOf(c.tx) === journalSha && hasJ(c.tx) && (rq.has() ? rq.sha() : null) === requestSha);
     c.journal.retire();
     bd.put(vPr);
     rq.put(requestBytes);
@@ -651,18 +606,7 @@ rite-signing-request',
     'PATH HOME USER LOGNAME SHELL TMPDIR TMP TEMP LANG LC_ALL TERM SYSTEMROOT COMSPEC WINDIR PATHEXT APPDATA LOCALAPPDATA USERPROFILE',
   ),
   IGC = new Set(sp0('status ls-files diff')),
-  {
-    O_RDONLY,
-    O_WRONLY,
-    O_RDWR,
-    O_CREAT,
-    O_EXCL,
-    O_TRUNC = 0,
-    O_APPEND = 0,
-    O_NOFOLLOW = 0,
-    O_DIRECTORY = 0,
-    X_OK,
-  } = fs.constants,
+  { O_RDONLY, O_WRONLY, O_RDWR, O_CREAT, O_EXCL, O_TRUNC = 0, O_APPEND = 0, O_NOFOLLOW = 0, O_DIRECTORY = 0, X_OK } = fs.constants,
   ORN = O_RDONLY | O_NOFOLLOW,
   DOF = ORN | O_DIRECTORY,
   OXN = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW,
@@ -1026,23 +970,16 @@ const rlI = (b, c) => {
   rgD = (st) => !!(st && !isSym(st) && st.isDirectory()),
   rgF = (st) => !!(st && !isSym(st) && st.isFile()),
   inD = (b, t) => must(rlI(b, t)),
-  cBs = (n) => (
-    must(strP(n) && n.length > 0 && n !== '.' && n !== '..' && !/[\0/\\]/.test(n) && !(ISW && n.includes(':'))),
-    n
-  ),
+  cBs = (n) => (must(strP(n) && n.length > 0 && n !== '.' && n !== '..' && !/[\0/\\]/.test(n) && !(ISW && n.includes(':'))), n),
   cPx = (p, l = 'temp directory') => (
-    must(
-      strP(p) && !!p && p !== '.' && !p.includes('..') && !/[\0/\\:]/.test(p),
-      `Invalid ${l} prefix "${String(p)}".`,
-    ),
+    must(strP(p) && !!p && p !== '.' && !p.includes('..') && !/[\0/\\:]/.test(p), `Invalid ${l} prefix "${String(p)}".`),
     cBs(p)
   ),
   nSy = (p) => {
     const norm = rs0(p),
       { root: rt0 } = path.parse(norm);
     let cur = rt0;
-    for (const s of norm.slice(rt0.length).split(path.sep).filter(Boolean))
-      must(!isSym(lstat((cur = pj_(cur, s)))), `Symlink "${cur}".`);
+    for (const s of norm.slice(rt0.length).split(path.sep).filter(Boolean)) must(!isSym(lstat((cur = pj_(cur, s)))), `Symlink "${cur}".`);
     return norm;
   },
   fsF = (fd) => {
@@ -1265,24 +1202,13 @@ const rlI = (b, c) => {
     chkH(ad);
     const { stat: cSt, bytes: cB, line: cL } = rdM('commondir', expCommon),
       { target: cd, st: cs } = mTD(ad, cL, expCommonStat),
-      {
-        stat: bSt,
-        bytes: bB,
-        line: bL,
-      } = rdM('gitdir', expDot ? { ...expDot.backStat, bytes: expDot.backBytes } : null),
+      { stat: bSt, bytes: bB, line: bL } = rdM('gitdir', expDot ? { ...expDot.backStat, bytes: expDot.backBytes } : null),
       back = rwM(ad, bL, false),
       wtDir = rlD(pj_(cd, 'worktrees')),
       wtStat = rDS(wtDir, expDot?.wtStat ?? null);
     must(bn(back) === '.git' && real(dn(back)) === rt0 && rlD(dn(ad)) === wtDir);
     vFl(back, ds);
-    return res(
-      ad,
-      cd,
-      as,
-      cs,
-      { kind: 'file', ...pBuf(ds, dotB), backStat: dIn(bSt), backBytes: bB, wtStat: dIn(wtStat) },
-      pBuf(cSt, cB),
-    );
+    return res(ad, cd, as, cs, { kind: 'file', ...pBuf(ds, dotB), backStat: dIn(bSt), backBytes: bB, wtStat: dIn(wtStat) }, pBuf(cSt, cB));
   },
   readPinnedFdFileSync = (abP, { expectedSha256: exS2 = null } = {}) => {
     must(strP(abP) && path.isAbsolute(abP) && rs0(abP) === abP);
@@ -1331,9 +1257,7 @@ const rlI = (b, c) => {
         strP(mn0.snapshotDir) &&
         ok6(mn0.measuredHarnessSha256) &&
         isO(mn0.entries) &&
-        [mn0.snapParentDev, mn0.snapParentIno, mn0.snapDirDev, mn0.snapDirIno].every(
-          (n) => typeof n === 'number' && Number.isFinite(n),
-        ),
+        [mn0.snapParentDev, mn0.snapParentIno, mn0.snapDirDev, mn0.snapDirIno].every((n) => typeof n === 'number' && Number.isFinite(n)),
     );
     const rRt = rlD(mn0.repoRoot),
       snR1 = rlD(snD1),
@@ -1612,9 +1536,7 @@ Dir',
           pCache = new Map();
         inD(rRt, nmRoot);
         const resDep = (impDir, dep, optOnly) => {
-            for (const s of dep?.startsWith('@')
-              ? (must(dep.split('/').length === 2 && dep.indexOf('/') > 1), dep.split('/'))
-              : [dep])
+            for (const s of dep?.startsWith('@') ? (must(dep.split('/').length === 2 && dep.indexOf('/') > 1), dep.split('/')) : [dep])
               cBs(s);
             const req = createRequire(pj_(impDir, PKF)),
               tryR = (q) => {
@@ -1937,9 +1859,7 @@ const oRT = (p, l) => {
   OPR = [
     ...sp0('normal event perf').map((k) => `trace2.${k}Target=false`),
     ...sp0('fsmonitor=false hooksPath= untrackedCache=false splitIndex=false').map((s) => `core.${s}`),
-    ...sp0(
-      'gc.auto=0 maintenance.auto=false diff.ignoreSubmodules=all status.submodulesummary=0 submodule.recurse=false',
-    ),
+    ...sp0('gc.auto=0 maintenance.auto=false diff.ignoreSubmodules=all status.submodulesummary=0 submodule.recurse=false'),
     ...sp0('attributesFile excludesFile').map((k) => `core.${k}=${NGC}`),
   ],
   OGC = new Map(
@@ -1947,12 +1867,7 @@ const oRT = (p, l) => {
       const eq = kv.indexOf('='),
         k = kv.slice(0, eq),
         v = kv.slice(eq + 1);
-      return [
-        k,
-        k === 'core.attributesFile' || k === 'core.excludesFile'
-          ? (x) => x === '/dev/null' || x === 'NUL'
-          : (x) => x === v,
-      ];
+      return [k, k === 'core.attributesFile' || k === 'core.excludesFile' ? (x) => x === '/dev/null' || x === 'NUL' : (x) => x === v];
     }),
   ),
   NSB = '--ignore-submodules=all',
@@ -1970,9 +1885,7 @@ mmon-dir|--show-toplevel|--path-format=absolute --show-toplevel --git-dir'
       ...'--quiet --short|-q'.split('|').map((s) => `symbolic-ref ${s} HEAD`),
       'ls-files --stage -z',
       'ls-files -z --stage',
-      ...'--stage -t -z|--stage -z -t|-t --stage -z|-t -z --stage|-z --stage -t|-z -t --stage'
-        .split('|')
-        .map((s) => `ls-files ${s}`),
+      ...'--stage -t -z|--stage -z -t|-t --stage -z|-t -z --stage|-z --stage -t|-z -t --stage'.split('|').map((s) => `ls-files ${s}`),
       'ls-tree -r -z HEAD',
       'cat-file --batch-check',
       'cat-file --batch',
@@ -1990,9 +1903,7 @@ lf'
             m &&
             !m[2].startsWith('-') &&
             !/[\0\r\n=]/.test(m[2]) &&
-            sp0(m[1] === 'filter' ? 'clean smudge process required' : 'textconv command cachetextconv').includes(
-              m[3],
-            ) &&
+            sp0(m[1] === 'filter' ? 'clean smudge process required' : 'textconv command cachetextconv').includes(m[3]) &&
             (m[3] === 'required' || m[3] === 'cachetextconv' ? v === 'false' : v === '')
           );
         })(),
@@ -2063,11 +1974,7 @@ ee=',
         dArgs[2] === '--' &&
         dArgs.slice(3).length > 0 &&
         dArgs.slice(3).every(safe),
-      ls =
-        literal &&
-        args[0] === 'ls-files' &&
-        pathArgs &&
-        dArgs.slice(0, sep).every((f) => sp0('--stage -z -t').includes(f));
+      ls = literal && args[0] === 'ls-files' && pathArgs && dArgs.slice(0, sep).every((f) => sp0('--stage -z -t').includes(f));
     return !!(
       vDirs &&
       args.length &&
@@ -2131,12 +2038,8 @@ ee=',
       abs = wtP(r, relFile, pfx),
       pRel = px.dirname(relFile),
       cp = pfx ? pfx.replace(/\/+$/, '') : '';
-    return stD(
-      r,
-      pRel,
-      cp && pRel && pRel !== '.' && (pRel === cp || pRel.startsWith(`${cp}/`)) ? cp : void 0,
-      opts,
-      (fd, _s, pin) => cb(fd, cBs(px.basename(relFile)), pin, abs),
+    return stD(r, pRel, cp && pRel && pRel !== '.' && (pRel === cp || pRel.startsWith(`${cp}/`)) ? cp : void 0, opts, (fd, _s, pin) =>
+      cb(fd, cBs(px.basename(relFile)), pin, abs),
     );
   },
   gAT = (d, f) => (hRl(d, f) ? rRl(d, f) : null),
@@ -2182,10 +2085,7 @@ ee=',
       baseWs = await rWB(rt0),
       msStat = rDS(mGt(baseWs), null),
       headOid = resolveQualificationHead(b.gitAdminDir, b.gitCommonDir, gAT).headOid;
-    must(
-      h4P(headOid) && lo(gSy(rt0, ['rev-parse', '--verify', `${headOid}^{commit}`], U8).trim()) === headOid,
-      'HEAD object mismatch.',
-    );
+    must(h4P(headOid) && lo(gSy(rt0, ['rev-parse', '--verify', `${headOid}^{commit}`], U8).trim()) === headOid, 'HEAD object mismatch.');
     return rLW(rt0, {
       ...baseWs,
       worktreeRoot: rt0,
@@ -2476,9 +2376,7 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
     const cDir = cgR(id),
       appRel = `${cDir}/approval.json`,
       snap = fSn(wt0, cDir),
-      { result: hRes, writeAttempts: wAt } = await wTg(wtP(rlD(wt0), cDir), 'approval.json', () =>
-        ivC(wt0, args, { headless: true }),
-      );
+      { result: hRes, writeAttempts: wAt } = await wTg(wtP(rlD(wt0), cDir), 'approval.json', () => ivC(wt0, args, { headless: true }));
     must(
       hRes.code === 2 &&
         sp0('NON_INTERACTIVE_CONFIRMATION_REQUIRED APPROVAL_TTY_REQUIRED').includes(hRes.envelope?.error?.code) &&
@@ -2534,9 +2432,7 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
     must(
       !cliHit &&
         !hGJ(mG0, txId) &&
-        rGJs(mG0).every(
-          (e) => e.txId !== txId && e.journal?.transactionId !== txId && e.journal?.stagingRelDir !== rwR,
-        ),
+        rGJs(mG0).every((e) => e.txId !== txId && e.journal?.transactionId !== txId && e.journal?.stagingRelDir !== rwR),
       `Active transaction ${txId}.`,
     );
   },
@@ -2610,9 +2506,7 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
     return sh2(
       jcs(
         v1({
-          files: m.map((e) =>
-            e.path === PMD ? { path: PMD, state: 'present', mode: 'markdown-lf', sha256: sh2(norm) } : e,
-          ),
+          files: m.map((e) => (e.path === PMD ? { path: PMD, state: 'present', mode: 'markdown-lf', sha256: sh2(norm) } : e)),
         }),
       ),
     );
@@ -2638,8 +2532,7 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
     ).map((f) => cgR(id, f));
     return { dir: cgR(id), cj, des, app, prog, cp, prop, req, tasks };
   },
-  dDg = (r, p, incProp) =>
-    sh2(jcs([sRl(r, p.cj), hRl(r, p.des) ? sRl(r, p.des) : null, incProp ? sRl(r, p.prop) : null])),
+  dDg = (r, p, incProp) => sh2(jcs([sRl(r, p.cj), hRl(r, p.des) ? sRl(r, p.des) : null, incProp ? sRl(r, p.prop) : null])),
   okC = (ws, id) => must(vCD(ws.missionSpecRoot, id).valid),
   stageJournal = (r, ws, txId, op, tid, pairs, pfx, buildExtra = () => ({}), onStaged = null, phase = 'prepared') => {
     const sg0 = sDO(txId),
@@ -2677,16 +2570,7 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
       staged: sgL,
     };
   },
-  journalWrite = (
-    r,
-    ws,
-    txId,
-    op,
-    tid,
-    pairs,
-    pfx,
-    { extra: ex0, check, onPrep, onCom, onFirst, onDone, fault = null } = {},
-  ) => {
+  journalWrite = (r, ws, txId, op, tid, pairs, pfx, { extra: ex0, check, onPrep, onCom, onFirst, onDone, fault = null } = {}) => {
     const { journal: jr0, stgDir: sg0, staged: sgL } = stageJournal(r, ws, txId, op, tid, pairs, pfx, ex0, check);
     onPrep?.(sg0, sgL);
     jr0.record.phase = 'committing';
@@ -2963,32 +2847,23 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
         req = jDc(cfg.requirements),
         tasks = jDc(cfg.tasks),
         popFault = () => must(f !== 'prop', 'F_POP_P');
-      journalWrite(
-        r,
-        ws,
-        txId,
-        OP_POP,
-        id,
-        [...(hasP ? [[p.prop, prop]] : []), [p.req, req], [p.tasks, tasks]],
-        p.dir,
-        {
-          extra: () => ({ stateDigest }),
-          check: () => cPM(r, ws, id, p, prop, req, tasks),
-          ...(hasP ? { onFirst: popFault } : { onCom: popFault }),
-          onDone: (stg, sgL) => {
-            okC(ws, id);
-            if (f === 'cln') {
-              dST(
-                r,
-                stg,
-                sgL.map((s) => s.entry),
-              );
-              fail('F_POP_C');
-            }
-          },
-          fault: f,
+      journalWrite(r, ws, txId, OP_POP, id, [...(hasP ? [[p.prop, prop]] : []), [p.req, req], [p.tasks, tasks]], p.dir, {
+        extra: () => ({ stateDigest }),
+        check: () => cPM(r, ws, id, p, prop, req, tasks),
+        ...(hasP ? { onFirst: popFault } : { onCom: popFault }),
+        onDone: (stg, sgL) => {
+          okC(ws, id);
+          if (f === 'cln') {
+            dST(
+              r,
+              stg,
+              sgL.map((s) => s.entry),
+            );
+            fail('F_POP_C');
+          }
         },
-      );
+        fault: f,
+      });
     });
   },
   rcP = (wt0, id) =>
@@ -3063,14 +2938,7 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
       manifest: mn0,
       writer,
       stateDigest: sh2(
-        jcs([
-          eRev,
-          chgRec.status ?? null,
-          writer.owner,
-          writer.generation,
-          cp?.checkpointId ?? null,
-          mn0.filter((e) => e.path !== PMD),
-        ]),
+        jcs([eRev, chgRec.status ?? null, writer.owner, writer.generation, cp?.checkpointId ?? null, mn0.filter((e) => e.path !== PMD)]),
       ),
     };
   },
@@ -3267,9 +3135,7 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
   },
   mSn = (wt0, sk0) =>
     new Map(
-      [...fSn(wt0)].filter(
-        ([p]) => p === 'MISSIONSPEC.md' || p === MSD || p.startsWith(`${MSD}/`) || p === sk0 || p.startsWith(`${sk0}/`),
-      ),
+      [...fSn(wt0)].filter(([p]) => p === 'MISSIONSPEC.md' || p === MSD || p.startsWith(`${MSD}/`) || p === sk0 || p.startsWith(`${sk0}/`)),
     ),
   VUL = pathToFileURL(pj_(SND, VRF)).href,
   mCJ = (body) =>
@@ -3340,15 +3206,7 @@ one',
   }),
   chA = async (wt0, clId, ss0, snR0) => {
     if (!DSK.includes(clId)) return { adpArgs: [], instId: null, chRes: null };
-    const chRes = await cOk(wt0, [
-        'adapter',
-        'challenge',
-        '--host',
-        clId,
-        '--session',
-        ss0,
-        ...(snR0 ? ['--sentinel', snR0] : []),
-      ]),
+    const chRes = await cOk(wt0, ['adapter', 'challenge', '--host', clId, '--session', ss0, ...(snR0 ? ['--sentinel', snR0] : [])]),
       instId = dOf(chRes).adapterInstanceId;
     return { adpArgs: ['--host', clId, '--adapter-instance', instId], instId, chRes };
   },
@@ -3359,9 +3217,7 @@ one',
   stR = async (wt0, id) => dOf(await cOk(wt0, ['status', id])).revision,
   clSs = async (wt0, id, rev, sess, clId = null, hRf = null) => {
     const { adpArgs } = clId ? await chA(wt0, clId, sess) : { adpArgs: [] },
-      generation = dOf(
-        await cOk(wt0, clA(id, sess, rev, [...(hRf ? ['--handoff-ref', hRf] : []), ...adpArgs])),
-      ).generation,
+      generation = dOf(await cOk(wt0, clA(id, sess, rev, [...(hRf ? ['--handoff-ref', hRf] : []), ...adpArgs]))).generation,
       gen = String(generation);
     return { generation, gen, fc: fnC(wt0, id, rev, sess, gen) };
   },
@@ -3444,8 +3300,7 @@ ed\nunstaged\n',
       must(!dOf(init2).created.length && !dOf(init2).updated.length && byC === 0);
       rp.put(skillRel, edited);
       const initEd = await rp.cli(['init', '--agents', fm0, '--yes']),
-        a14Ok =
-          iCE(initEd, 4, 'FILE_CONFLICT') && dOf(initEd)?.conflicted?.includes(skillRel) && rp.txt(skillRel) === edited;
+        a14Ok = iCE(initEd, 4, 'FILE_CONFLICT') && dOf(initEd)?.conflicted?.includes(skillRel) && rp.txt(skillRel) === edited;
       must(a14Ok);
       rp.put(skillRel, orig);
       const t1 = `T-${ssI('a')}`,
@@ -3538,11 +3393,7 @@ ed\nunstaged\n',
                 .once('error', rej)
                 .once('exit', res),
             ),
-          dynPairs = [
-            'core.autocrlf=input',
-            ...FNT,
-            ...sp0('textconv= command= cachetextconv=false').map((s) => `diff.drv.${s}`),
-          ],
+          dynPairs = ['core.autocrlf=input', ...FNT, ...sp0('textconv= command= cachetextconv=false').map((s) => `diff.drv.${s}`)],
           lWt = pj_(shD, 'linked-wt'),
           { gitAbs: ctG } = cGD(ctR);
         cr.git(['worktree', 'add', lWt, '-b', 'linked-wt']);
@@ -3796,9 +3647,7 @@ execFile' &&
         extCalls =
           [...preG, ...passG].filter((gl) => !oGL(gl)).length +
           checks.filter((l) => !chkNode(l) || hasRunner([l.effFile, ...(l.args || []), ...(l.effArgs || [])])).length,
-        [preAtt, passAtt] = [preRes, passRes].map((r) =>
-          rp.json(cgR(chg, `evidence/attempts/${dOf(r).attemptId}.json`)),
-        );
+        [preAtt, passAtt] = [preRes, passRes].map((r) => rp.json(cgR(chg, `evidence/attempts/${dOf(r).attemptId}.json`)));
       must(!chkNode({ ...checks[1], effArgs: [...args, '--extra'] }) && !chkNode({ ...checks[1], effFile: '/bin/sh' }));
       const [r0, r1] = checks.map((c) => {
           const p = '__MSR__:',
@@ -3949,9 +3798,7 @@ ${mid}line4-unstaged
         rp.git(['add', 'app.txt']);
         const indexDrift = compareHandoffLayers(sender, captureHandoffLayers(wt0));
         must(
-          !indexDrift.indexLayerMatched &&
-            indexDrift.workingLayerMatched &&
-            iCE(await rp.cli(await claimArgs()), 4, 'HANDOFF_INDEX_DRIFT'),
+          !indexDrift.indexLayerMatched && indexDrift.workingLayerMatched && iCE(await rp.cli(await claimArgs()), 4, 'HANDOFF_INDEX_DRIFT'),
         );
         stE(wt0, 'app.txt', senderIndex, senderWorking);
         validateHandoffLayers(sender, captureHandoffLayers(wt0));
@@ -4003,8 +3850,7 @@ ${mid}line4-unstaged
       dChg = 'notes-sort',
       marker = pj_(fltDir, 'f.m'),
       fltCmd = `"${NDB.replace(/\\/g, '/')}" "${pj_(fltDir, 'f.mjs').replace(/\\/g, '/')}"`,
-      qRun = (r, c, spec, all = false, o) =>
-        rQt(r, c ? ['status', c] : ['status'], spec, !all && c ? ['validate', c] : ['validate'], o),
+      qRun = (r, c, spec, all = false, o) => rQt(r, c ? ['status', c] : ['status'], spec, !all && c ? ['validate', c] : ['validate'], o),
       mkDmg = (p, id, mode) => mDR(`ms-${p}`, { changeId: id, mode, family: fm0 }),
       noMark = () => must(!has0(marker)),
       setFlt = (on) => {
@@ -4060,9 +3906,7 @@ ${mid}line4-unstaged
       rp.rm(probe, MSD);
       must(sDf(nBef, snR(wt0)) > 0);
       const trPath = pj_(wt0, 'trace2.ev'),
-        trRes = await wEv({ GIT_TRACE2_EVENT: trPath }, () =>
-          rOC(wt0, ['status', '--json'], { primeMtime: true, ...OK0 }),
-        );
+        trRes = await wEv({ GIT_TRACE2_EVENT: trPath }, () => rOC(wt0, ['status', '--json'], { primeMtime: true, ...OK0 }));
       must(trRes.commandMutations === 0 && !has0(trPath));
       noMark();
       const inTmp = mkR(wt0, 'tmp-in-wt'),
@@ -4082,11 +3926,9 @@ ${mid}line4-unstaged
         dSess = ssI('0'),
         { adpArgs } = await chA(dBef, dkI, dSess),
         dfc = fnC(dBef, dChg, rv0, dSess, '1'),
-        denied = [
-          await ivC(dBef, clA(dChg, dSess, rv0, adpArgs)),
-          await dfc.task(TSI, 'start'),
-          await dfc.cli(['archive', dChg]),
-        ].every(iCF),
+        denied = [await ivC(dBef, clA(dChg, dSess, rv0, adpArgs)), await dfc.task(TSI, 'start'), await dfc.cli(['archive', dChg])].every(
+          iCF,
+        ),
         { fc } = await rp.claim(chg, rv0, ssI('4'), dkI);
       await fc.task(TSI, 'start', OK0);
       const actQ = await checkQ(),
@@ -4212,8 +4054,7 @@ ${mid}line4-unstaged
             o,
           );
         },
-        a63 =
-          [uncDrain, uncProof, await takeover(badId)].every((r) => err4(r, 'WRITER_SHUTDOWN_UNCONFIRMED')) && owns1();
+        a63 = [uncDrain, uncProof, await takeover(badId)].every((r) => err4(r, 'WRITER_SHUTDOWN_UNCONFIRMED')) && owns1();
       await setSup({ shutdownUnconfirmed: false, outstandingOperations: [] });
       const stopRes = await recStop('checkout_switch', OK0),
         vwStop = await verifyW(),
@@ -4250,16 +4091,8 @@ hop${k}-unstaged
 `,
         );
       rp.commit('seed');
-      const script = mCJ(
-          'for(let k=1;k<=3;k++)if(rd(`hop${k}.txt`).toString()!==`hop${k}-staged\\nhop${k}-unstaged\\n`)process.exit(1);',
-        ),
-        rv0 = await btC(
-          wt0,
-          FMS,
-          chg,
-          'A34',
-          mSp({ evidenceMode: 'runnable', checkIds: ['c'], checks: [mNC('c', script)] }),
-        );
+      const script = mCJ('for(let k=1;k<=3;k++)if(rd(`hop${k}.txt`).toString()!==`hop${k}-staged\\nhop${k}-unstaged\\n`)process.exit(1);'),
+        rv0 = await btC(wt0, FMS, chg, 'A34', mSp({ evidenceMode: 'runnable', checkIds: ['c'], checks: [mNC('c', script)] }));
       rp.commit('approved');
       const clients = sp0('copilot-app chatgpt-desktop claude-desktop copilot-app'),
         hops = [];
@@ -4350,9 +4183,7 @@ hop${k}-unstaged
       omitKeys = (o, ks) => fEn(oEn(o).filter(([x]) => !ks.includes(x))),
       { writeAttempts: badW } = await wWr(async () => {
         await thA(
-          ['../escape-', 'sub/nested-', 'foo\\bar-', '..bad-', '.', '..', 'c:bad-', '', 'a\0b', `../${f012}`].map(
-            (b) => () => mTD0(b),
-          ),
+          ['../escape-', 'sub/nested-', 'foo\\bar-', '..bad-', '.', '..', 'c:bad-', '', 'a\0b', `../${f012}`].map((b) => () => mTD0(b)),
           'prefix',
         );
         await thA(
@@ -4365,11 +4196,7 @@ hop${k}-unstaged
       dBef = lsD(inDist).sort();
     await wTE(inDist, async () => {
       await thA(
-        [
-          ...[WTR, inDist].map((d) => () => otD(WTR, d)),
-          () => mGR('ms-in'),
-          () => bootstrapSnap(WTR, pj_(WTR, HRF), false, false),
-        ],
+        [...[WTR, inDist].map((d) => () => otD(WTR, d)), () => mGR('ms-in'), () => bootstrapSnap(WTR, pj_(WTR, HRF), false, false)],
         'strictly outside',
       );
       must(eqA(lsD(inDist).sort(), dBef));
@@ -4489,14 +4316,7 @@ g-leak-${uuid().slice(0, 8)}`;
               { launches: iL } = await oLn(async () => {
                 for (const a of [stA, lsA]) cCp.execFileSync(PGT.realPath, a, { cwd: r, env: idxEnv, shell: false });
               });
-            must(
-              ib.readUInt32BE(4) === ver &&
-                !spX(ib, expLen) &&
-                !spI(gd) &&
-                [stA, lsA].every(okA) &&
-                iL.length === 2 &&
-                iL.every(oGL),
-            );
+            must(ib.readUInt32BE(4) === ver && !spX(ib, expLen) && !spI(gd) && [stA, lsA].every(okA) && iL.length === 2 && iL.every(oGL));
           }
           if (isSha256) {
             ir.git(['-c', 'user.name=Q', '-c', 'user.email=q@e', 'commit', '-m', 'i']);
@@ -4526,9 +4346,7 @@ ove',
             ]);
           }
           ir.git(['update-index', '--split-index']);
-          must(
-            spI(gd) && !okA(stA) && rSI(r) >= 1 && spX(ir.bytes('.git/index', '.git'), expLen) && spI(gd) && !okA(stA),
-          );
+          must(spI(gd) && !okA(stA) && rSI(r) >= 1 && spX(ir.bytes('.git/index', '.git'), expLen) && spI(gd) && !okA(stA));
         });
       const fakeWt = mkR(sDir, 'fake'),
         tarDir = mkR(sDir, 'tar'),
@@ -4740,10 +4558,7 @@ ection mismatch (${devNullFd3.status}).`,
         [1, 99],
       ]) {
         q.putJson(CFF, { schemaVersion: sv, repositoryFormatVersion: rfv, hosts: ['copilot'] });
-        await thA(
-          [() => commitReq(iWs), () => recoverQualificationJournal(qr0, iWs), () => applyProd(dSig, z64)],
-          'Unsupported',
-        );
+        await thA([() => commitReq(iWs), () => recoverQualificationJournal(qr0, iWs), () => applyProd(dSig, z64)], 'Unsupported');
         must(!has0(jDir) && !q.has(STD) && q.sha(mRel) === mSha && !rq.has());
       }
       q.put(CFF, oCf);
@@ -4784,9 +4599,10 @@ a regular dir',
       await cleanupStagingDir(qr0, uRel);
       must(!q.has(uRel, RTD));
       const baseP = JSON.parse(
-          JSON.stringify(vMd.createSyntheticQualificationBundle(), (k, v) =>
-            k === 'isSyntheticSelfTest' ? void 0 : v,
-          ).replace(/([0-9a-f])\1{63}/g, (m) => sh2(m[0])),
+          JSON.stringify(vMd.createSyntheticQualificationBundle(), (k, v) => (k === 'isSyntheticSelfTest' ? void 0 : v)).replace(
+            /([0-9a-f])\1{63}/g,
+            (m) => sh2(m[0]),
+          ),
         ),
         oPkg = pkgDoc(),
         dPkg = pkgDoc({ description: 'dirty' }),
@@ -4907,10 +4723,7 @@ a regular dir',
         expPrepRej = async (c) => (await eQF(), checkB(nextJson, c.tx, true), c.journal.retire()),
         livePrep = stB('prepared', '{"u":1}\n', sh2('p')),
         lpRel = livePrep.journal.stagingRelDir;
-      await thA(
-        [() => cleanStg(qr0, lpRel), () => cleanStg(qr0, lpRel, qWs), () => cleanupStagingDir(qr0, lpRel)],
-        'Active transaction',
-      );
+      await thA([() => cleanStg(qr0, lpRel), () => cleanStg(qr0, lpRel, qWs), () => cleanupStagingDir(qr0, lpRel)], 'Active transaction');
       must(q.has(livePrep.journal.record.entries[0].stagingRelPath, RTD));
       await expPrepRej(livePrep);
       const { publicKey: pubK, privateKey: privK } = crypto.generateKeyPairSync('ed25519'),
@@ -4940,10 +4753,7 @@ a regular dir',
       retireStg(pNull);
       await recProd();
       must(!bd.has() && !hasJ(pNull.tx));
-      const lgO = omitKeys(
-          baseP,
-          sp0('executionMode packageName reapprovalAndArchiveRecovery qualificationAttestation'),
-        ),
+      const lgO = omitKeys(baseP, sp0('executionMode packageName reapprovalAndArchiveRecovery qualificationAttestation')),
         lgD = jDc(lgO);
       must(iLB(lgO) && !cPy(lgO, { allowSynthetic: false }).valid);
       const pLeg = stB('prepared', lgD, null, FLG);
@@ -5031,16 +4841,7 @@ a regular dir',
         true,
         vPr,
         nxD,
-        () =>
-          stB(
-            'committing',
-            vPr,
-            priorH,
-            'signed',
-            nxD,
-            { requestSha256: reqSha, packageJsonSha256: prI.pkgSha },
-            false,
-          ),
+        () => stB('committing', vPr, priorH, 'signed', nxD, { requestSha256: reqSha, packageJsonSha256: prI.pkgSha }, false),
         [],
         () => (chkBndQ(), must(!rq.has())),
       );
@@ -5110,12 +4911,7 @@ a regular dir',
         [mJR(oTx), jDc(oRec)],
         [`${oRec.stagingRelDir}/o.txt`, 'keep\n'],
       ]);
-      must(
-        (await rcP(qr0, rpC)) === true &&
-          jShaOf(oTx) === oSha &&
-          q.has(mJR(oTx)) &&
-          q.txt(`${oRec.stagingRelDir}/o.txt`) === 'keep\n',
-      );
+      must((await rcP(qr0, rpC)) === true && jShaOf(oTx) === oSha && q.has(mJR(oTx)) && q.txt(`${oRec.stagingRelDir}/o.txt`) === 'keep\n');
       rmJ(oTx);
       q.rm(mJR(oTx));
       await cleanupStagingDir(qr0, oRec.stagingRelDir);
@@ -5206,8 +5002,7 @@ T2',
           nextP = `${origP}
 Updated R2.
 `,
-          amend = (r, txt, owner, rev, gen, flS = null) =>
-            amP(r, chg, txt, { rev, owner, gen: Number(gen), faultStage: flS });
+          amend = (r, txt, owner, rev, gen, flS = null) => amP(r, chg, txt, { rev, owner, gen: Number(gen), faultStage: flS });
         await thA(
           [
             [origP, dOwner],
@@ -5432,11 +5227,7 @@ tion package identity mismatch.',
         const snapTgz = sWP(sn0, tgz);
         wBf(sn0, tgz, tgB, void 0, 292);
         runQualificationNpm(
-          [
-            ...sp0('install --ignore-scripts --no-save --no-package-lock --no-audit --no-fund --silent --prefix'),
-            pf0,
-            snapTgz,
-          ],
+          [...sp0('install --ignore-scripts --no-save --no-package-lock --no-audit --no-fund --silent --prefix'), pf0, snapTgz],
           { cwd: pf0, ...U8 },
           npmTool,
         );
@@ -5584,9 +5375,7 @@ tion package identity mismatch.',
           hSha = rHS(r);
         must(
           sp0(`none ${FLG} signed`).includes(fmt) &&
-            (pSha === null
-              ? fmt === 'none' && pH === null
-              : h6P(pSha) && (fmt === FLG ? pH === null : fmt === 'signed' && ok6(pH))),
+            (pSha === null ? fmt === 'none' && pH === null : h6P(pSha) && (fmt === FLG ? pH === null : fmt === 'signed' && ok6(pH))),
         );
         validateSignatureRequest(r, lws(), j, hSha, kPm);
         rQT(
@@ -5596,11 +5385,7 @@ tion package identity mismatch.',
           BDF,
           QDR,
           (b) => cLP(r, lws(), cSg(b, hSha, kPm), j),
-          pSha === null
-            ? null
-            : fmt === FLG
-              ? (b) => must(sh2(b) === pSha && iPr(b, kPm).fmt === FLG)
-              : (b) => cSg(b, pH, kPm),
+          pSha === null ? null : fmt === FLG ? (b) => must(sh2(b) === pSha && iPr(b, kPm).fmt === FLG) : (b) => cSg(b, pH, kPm),
         );
         if (j.phase === 'committing') {
           validateSignatureRequest(r, lws(), j, hSha, kPm);
@@ -5659,11 +5444,7 @@ ournal is still active.',
             priorBundleFormat: prior.fmt,
             priorHarnessScriptSha256: prior.hSha,
           },
-          () => (
-            must(sRl(cr0, RQF, RTD) === lSha),
-            rememberQualificationRequest(cr0, lSha, reqBytes),
-            rmR(cr0, RQF, RTD)
-          ),
+          () => (must(sRl(cr0, RQF, RTD) === lSha), rememberQualificationRequest(cr0, lSha, reqBytes), rmR(cr0, RQF, RTD)),
         );
       lgQ(`Wrote signed bundle to ${wtP(cr0, BDF)}\
  (sha256: ${outSha})`);
