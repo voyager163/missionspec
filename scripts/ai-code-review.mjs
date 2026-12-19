@@ -89,7 +89,7 @@ export async function runAiCodeReview({
       riskTier: risk.tier,
       changedFiles,
       omittedDiffBodies,
-      diff: diffText.slice(0, 580000),
+      diff: diffText.slice(0, 705000),
     },
     null,
     2,
@@ -190,7 +190,7 @@ export function collectReviewDiff(prioritizedFiles, readFileDiff) {
   const diffChunks = [];
   const omittedDiffBodies = [];
   let totalChars = 0;
-  const maxBudget = 550000;
+  const maxBudget = 675000;
 
   for (const file of prioritizedFiles) {
     if (file.endsWith('.png') || file.endsWith('.ttf')) {
@@ -216,7 +216,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const headSha =
     process.env.HEAD_SHA ??
     execFileSync('git', ['rev-parse', 'HEAD'], { cwd: rootDir, encoding: 'utf8' }).trim();
-  const outPath = process.env.AI_REVIEW_ARTIFACT_PATH ?? path.join(rootDir, 'ai-review-result.json');
+  const outPath =
+    process.env.AI_REVIEW_ARTIFACT_PATH ?? path.join(rootDir, 'ai-review-result.json');
 
   // Complete, unfiltered NUL-delimited file list (F-008)
   const changedFilesOut = execFileSync(
