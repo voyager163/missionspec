@@ -306,6 +306,9 @@ describe('qualification HEAD portability', () => {
     const ws = await resolveQualificationWorkspace(linked);
     expect(ws.sourceCheckout).toEqual({ kind: 'branch', ref: 'refs/heads/main' });
     expect(readLockedWorkspaceIdentitySync(linked, ws)).toMatchObject({ headOid: f.ws.headOid, sourceCheckout: { kind: 'branch', ref: 'refs/heads/main' } });
+    fs.writeFileSync(path.join(f.gitDir, 'refs', 'heads', 'alias'), 'ref: refs/heads/main\n');
+    fs.writeFileSync(path.join(admin, 'refs', 'heads', 'alias'), 'ref: refs/heads/missing\n');
+    expect((await resolveQualificationWorkspace(linked)).sourceCheckout).toEqual({ kind: 'branch', ref: 'refs/heads/main' });
   });
 });
 
@@ -327,8 +330,8 @@ describe('qualification fd3 and npm portability', () => {
     expect(isAnonymousQualificationFd3(fdStat('socket', 0), 3, { platform: 'darwin', uid: 1000 })).toBe(true);
     expect(isAnonymousQualificationFd3(fdStat('socket', 2), 3, { platform: 'linux', uid: 1000 })).toBe(false);
     expect(isAnonymousQualificationFd3(fdStat('file'), 3, { platform: 'linux', uid: 1000 })).toBe(false);
-    expect(isAnonymousQualificationFd3(fdStat('char'), 3, { platform: 'win32' })).toBe(true);
-    expect(isAnonymousQualificationFd3(fdStat('file', 0, 0), 3, { platform: 'win32' })).toBe(true);
+    expect(isAnonymousQualificationFd3({ ...fdStat('char'), mode: 0o010000 }, 3, { platform: 'win32' })).toBe(true);
+    expect(isAnonymousQualificationFd3({ ...fdStat('char'), mode: 0o020000 }, 3, { platform: 'win32' })).toBe(false);
   });
 
   it('reads the intended child IPC token through a real fd3 pipe or socket and rejects a wrong token', async () => {

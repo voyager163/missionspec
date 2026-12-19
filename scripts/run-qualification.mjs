@@ -14,7 +14,7 @@ import * as zlib from 'node:zlib';
 const qualificationFd3TokenEnv = 'COPILOT_QUALIFICATION_FD3_TOKEN';
 const isAnonymousQualificationFd3 = (stat, fd = 3, { platform = process.platform, uid = process.getuid?.(), readlink = fs.readlinkSync, readFile = fs.readFileSync } = {}) => {
   if (!stat) return false;
-  if (platform === 'win32' && (stat.isCharacterDevice?.() || stat.isFile?.() && stat.ino === 0 && stat.nlink === 0)) return true;
+  if (platform === 'win32' && (stat.mode & 0o170000) === 0o010000) return true;
   if (!stat.isFIFO() && !stat.isSocket()) return false;
   if (stat.isSocket() && (uid !== undefined && stat.uid !== uid || (stat.nlink !== 0 && stat.nlink !== 1))) return false;
   if (platform !== 'linux') return true;
@@ -220,7 +220,8 @@ const resolveQualificationHead = (gitAdminDir, gitCommonDir, read) => {
   for (let depth = 0; depth < 5; depth++) {
     must(ref.startsWith('refs/') && !/[\0\\]/.test(ref) && ref.split('/').every(s => s && s !== '.' && s !== '..') && !ref.includes('..'),
       `Invalid symbolic ref "${ref}" in HEAD.`);
-    const value = roots.map(dir => read(dir, ref)).find(item => item !== null)?.trim();
+    const ordered = /^refs\/(?:heads|tags|remotes)\//.test(ref) ? [...roots].reverse() : roots;
+    const value = ordered.map(dir => read(dir, ref)).find(item => item !== null)?.trim();
     if (value !== undefined) {
       if (value.startsWith('ref:')) { ref = value.slice(4).trim(); continue; }
       must(h4P(lo(value)), `Malformed Git ref content in "${ref}".`);

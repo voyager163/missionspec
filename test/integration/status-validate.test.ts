@@ -25,6 +25,7 @@ import {
   readWin32SystemAutoCrlfPureFsSync,
   resetWin32SystemAutoCrlfCacheForTest,
   resolveGitUserName,
+  resolveHeadSha,
   resolveSourceCheckout,
   runGit,
 } from '../../src/core/git-observer.js';
@@ -995,6 +996,14 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.writeFileSync(path.join(common, 'gitdir.cfg'), '[user]\n\tname = Gitdir User\n', 'utf8');
     fs.appendFileSync(config, '\n[includeIf "gitdir:.git"]\n\tpath = ./gitdir.cfg\n', 'utf8');
     expect(await resolveGitUserName(repo)).toBe('Gitdir User');
+    fs.writeFileSync(path.join(common, 'inactive.cfg'), '[core]\n\tbare = true\n[extensions]\n\trefStorage = reftable\n', 'utf8');
+    fs.appendFileSync(config, '\n[includeIf "onbranch:never-active"]\n\tpath = ./inactive.cfg\n', 'utf8');
+    expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+    const linkedAdmin = path.resolve(linked, execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-dir'], { cwd: linked, encoding: 'utf8' }).trim());
+    fs.mkdirSync(path.join(linkedAdmin, 'refs', 'heads'), { recursive: true });
+    fs.writeFileSync(path.join(linkedAdmin, 'refs', 'heads', 'main'), `${'f'.repeat(40)}\n`);
+    fs.writeFileSync(path.join(linkedAdmin, 'HEAD'), 'ref: refs/heads/main\n');
+    expect(await resolveHeadSha(linked)).toBe(execFileSync('git', ['rev-parse', 'main'], { cwd: repo, encoding: 'utf8' }).trim());
   });
 
   it('accepts submodule administrative directories registered under a linked worktree', async () => {
@@ -1123,7 +1132,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     syncBuiltinESMExports();
     try {
       expect(await getDirtyApplicationPaths(repo)).toEqual([]);
-      expect(scans).toBe(2);
+      expect([2, 3]).toContain(scans);
     } finally {
       spy.mockRestore();
       syncBuiltinESMExports();

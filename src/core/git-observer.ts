@@ -1130,19 +1130,19 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
           ? `${currentSection}.${keyLower}`
           : keyLower;
 
-      if (qualifiedKey === 'core.worktree') {
+      if (allowEffectiveValues && qualifiedKey === 'core.worktree') {
         const wtTarget = path.resolve(gitCommonDir, rawVal);
         assertNoSymlinkInAbsoluteChainSync(wtTarget, 'core.worktree');
         if (fs.realpathSync.native(wtTarget) !== worktreeRoot) {
           throw new MissionSpecError('OPERATION_FAILED', 'Conflicting core.worktree configuration escapes verified worktree root.');
         }
-      } else if (qualifiedKey === 'core.bare' && rawVal.trim().toLowerCase() === 'true') {
+      } else if (allowEffectiveValues && qualifiedKey === 'core.bare' && rawVal.trim().toLowerCase() === 'true') {
         throw new MissionSpecError('OPERATION_FAILED', 'Bare Git repositories are not supported.');
-      } else if (qualifiedKey === 'extensions.refstorage' && rawVal.trim().toLowerCase() !== 'files') {
+      } else if (allowEffectiveValues && qualifiedKey === 'extensions.refstorage' && rawVal.trim().toLowerCase() !== 'files') {
         throw new MissionSpecError('OPERATION_FAILED', `Unsupported Git extensions.refStorage "${rawVal.trim()}"; MissionSpec v1 requires files ref storage.`);
-      } else if (qualifiedKey === 'extensions.objectformat' && rawVal.trim().toLowerCase() === 'sha256') {
+      } else if (allowEffectiveValues && qualifiedKey === 'extensions.objectformat' && rawVal.trim().toLowerCase() === 'sha256') {
         objectFormat = 'sha256';
-      } else if (qualifiedKey === 'extensions.worktreeconfig' && /^(true|1|yes|on)$/i.test(rawVal.trim())) {
+      } else if (allowEffectiveValues && qualifiedKey === 'extensions.worktreeconfig' && /^(true|1|yes|on)$/i.test(rawVal.trim())) {
         worktreeConfigEnabled = true;
       } else if (allowEffectiveValues && qualifiedKey === 'core.autocrlf') {
         hasLocalAutoCrlf = true;
@@ -1382,9 +1382,11 @@ function resolvePinnedRefOidSync(
       throw new MissionSpecError('OPERATION_FAILED', `Invalid symbolic ref "${curRef}" in HEAD.`);
     }
     const adminRef = readPinnedRegularFileInRootSync(gitAdminDir, curRef, { required: false });
-    const commonRef = adminRef ?? (gitCommonDir !== gitAdminDir ? readPinnedRegularFileInRootSync(gitCommonDir, curRef, { required: false }) : null);
-    if (commonRef) {
-      const val = commonRef.bytes.toString('utf8').trim();
+    const commonRef = gitCommonDir !== gitAdminDir ? readPinnedRegularFileInRootSync(gitCommonDir, curRef, { required: false }) : null;
+    const shared = /^refs\/(?:heads|tags|remotes)\//.test(curRef);
+    const selected = shared ? commonRef ?? adminRef : adminRef ?? commonRef;
+    if (selected) {
+      const val = selected.bytes.toString('utf8').trim();
       if (val.startsWith('ref:')) { curRef = val.slice(4).trim(); continue; }
       if (/^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(val)) return { leafRef: curRef, oid: val.toLowerCase() };
       throw new MissionSpecError('OPERATION_FAILED', `Malformed Git ref content in "${curRef}".`);
