@@ -10,10 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as qualificationHarness from '../../scripts/run-qualification.mjs';
 // @ts-expect-error -- qualification verifier is an ESM script without a declaration file
 import * as qualificationVerifier from '../../scripts/verify-qualification-bundle.mjs';
-import {
-  OBSERVATIONAL_GIT_CONFIG_ARGS,
-  createObservationalGitEnv,
-} from '../../src/core/git-observer.js';
+import { OBSERVATIONAL_GIT_CONFIG_ARGS, createObservationalGitEnv } from '../../src/core/git-observer.js';
 
 const {
   applyQualificationSignatureWithTestKey,
@@ -26,12 +23,8 @@ const {
   runQualificationNpm,
   validateSignatureRequest,
 } = qualificationHarness;
-const {
-  canonicalizeJcs,
-  createSyntheticQualificationBundle,
-  createTestOnlyQualificationBundleVerifier,
-  createUnsignedQualificationSigningRequest,
-} = qualificationVerifier;
+const { canonicalizeJcs, createSyntheticQualificationBundle, createTestOnlyQualificationBundleVerifier, createUnsignedQualificationSigningRequest } =
+  qualificationVerifier;
 
 const requestRel = '.missionspec/.runtime/unsigned-qualification-signing-request.json';
 const bundleRel = 'docs/qualification/v1-qualification-bundle.json';
@@ -41,8 +34,7 @@ const worktreeId = '11111111-1111-4111-8111-111111111111';
 const tempDirs: string[] = [];
 const sha = (value: string | Buffer) => crypto.hash('sha256', value, 'hex');
 const pretty = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
-const git = (cwd: string, args: string[]) =>
-  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const git = (cwd: string, args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
 function temporary(name: string): string {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), name)));
@@ -75,27 +67,21 @@ async function fixture() {
   git(root, ['config', 'user.email', 'qualifier@example.test']);
   git(root, ['config', 'user.name', 'Qualifier']);
   git(root, ['config', 'commit.gpgsign', 'false']);
-  put(
-    root,
-    '.missionspec/config.json',
-    pretty({ schemaVersion: 1, repositoryFormatVersion: 1, hosts: ['copilot'] }),
-  );
+  put(root, '.missionspec/config.json', pretty({ schemaVersion: 1, repositoryFormatVersion: 1, hosts: ['copilot'] }));
   put(root, packageRel, pretty({ name: '@msn-control/missionspec', version: '0.1.0' }));
   put(root, harnessRel, '// qualification test harness\n');
   git(root, ['add', '.missionspec/config.json', packageRel, harnessRel]);
   git(root, ['commit', '-m', 'fixture']);
   const gitDir = git(root, ['rev-parse', '--path-format=absolute', '--git-dir']);
   fs.mkdirSync(path.join(gitDir, 'missionspec', 'journals'), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(
-    path.join(gitDir, 'missionspec', 'worktree-id.json'),
-    pretty({ schemaVersion: 1, sourceWorktreeId: worktreeId }),
-  );
+  fs.writeFileSync(path.join(gitDir, 'missionspec', 'worktree-id.json'), pretty({ schemaVersion: 1, sourceWorktreeId: worktreeId }));
   const ws = await resolveQualificationWorkspace(root);
   const harnessSha = sha(read(root, harnessRel));
   const base = JSON.parse(
-    JSON.stringify(createSyntheticQualificationBundle(), (key, value) =>
-      key === 'isSyntheticSelfTest' ? undefined : value,
-    ).replace(/([0-9a-f])\1{63}/g, (match: string) => sha(match[0]!)),
+    JSON.stringify(createSyntheticQualificationBundle(), (key, value) => (key === 'isSyntheticSelfTest' ? undefined : value)).replace(
+      /([0-9a-f])\1{63}/g,
+      (match: string) => sha(match[0]!),
+    ),
   );
   Object.assign(base, {
     sourceWorktreeId: ws.sourceWorktreeId,
@@ -109,23 +95,13 @@ async function fixture() {
   const pair = crypto.generateKeyPairSync('ed25519');
   const key = pair.publicKey.export({ type: 'spki', format: 'pem' }).toString();
   const verifier = createTestOnlyQualificationBundleVerifier(key);
-  const sign = (req: typeof request) =>
-    crypto
-      .sign(null, Buffer.from(canonicalizeJcs(req.qualificationAttestation)), pair.privateKey)
-      .toString('base64');
-  const signed = (req = request) =>
-    verifier.incorporateSignature(req, sign(req), { expectedHarnessScriptSha256: harnessSha });
-  const alternate = createUnsignedQualificationSigningRequest(
-    { ...base, packageTarballSha256: sha('different package') },
-    { harnessScriptSha256: harnessSha },
-  );
+  const sign = (req: typeof request) => crypto.sign(null, Buffer.from(canonicalizeJcs(req.qualificationAttestation)), pair.privateKey).toString('base64');
+  const signed = (req = request) => verifier.incorporateSignature(req, sign(req), { expectedHarnessScriptSha256: harnessSha });
+  const alternate = createUnsignedQualificationSigningRequest({ ...base, packageTarballSha256: sha('different package') }, { harnessScriptSha256: harnessSha });
   return { root, ws, harnessSha, key, request, sign, signed, alternate, gitDir };
 }
 
-function stage(
-  f: Awaited<ReturnType<typeof fixture>>,
-  options: { raw?: string; next?: string; live?: string; canonical?: boolean } = {},
-) {
+function stage(f: Awaited<ReturnType<typeof fixture>>, options: { raw?: string; next?: string; live?: string; canonical?: boolean } = {}) {
   const raw = options.raw ?? pretty(f.request);
   const next = options.next ?? pretty(f.signed());
   const tx = crypto.randomUUID();
@@ -184,10 +160,7 @@ function fdStat(kind: 'socket' | 'fifo' | 'file' | 'char', nlink = 1, ino = 42, 
 }
 
 const harnessUrl = pathToFileURL(path.resolve('scripts/run-qualification.mjs')).href;
-async function fd3Child(
-  payload: unknown,
-  token: string,
-): Promise<{ code: number | null; stdout: string; stderr: string }> {
+async function fd3Child(payload: unknown, token: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
   const wrong = 'f'.repeat(64);
   const code = `import(${JSON.stringify(harnessUrl)}).then(async m=>{const good=await m.readQualificationFd3Manifest();let bad;try{await m.readQualificationFd3Manifest(4,${JSON.stringify(wrong)});bad="accepted";}catch(e){bad=e.message;}process.stdout.write(JSON.stringify({good,bad}));}).catch(e=>{console.error(e.message);process.exitCode=1;});`;
   const child = spawn(process.execPath, ['-e', code], {
@@ -210,9 +183,7 @@ async function fd3Child(
     stream.end(JSON.stringify(payload), () => stream.destroy());
   }
   return new Promise((resolve, reject) => {
-    const streams = [child.stdout, child.stderr].filter(
-      (stream): stream is NonNullable<typeof stream> => stream !== null,
-    );
+    const streams = [child.stdout, child.stderr].filter((stream): stream is NonNullable<typeof stream> => stream !== null);
     let remaining = streams.length;
     let status: { code: number | null; signal: NodeJS.Signals | null } | null = null;
     const finish = () => {
@@ -243,12 +214,8 @@ describe('qualification signature recovery', () => {
       next = pretty(f.signed(f.alternate)),
       staged = stage(f, { next });
     const journalBytes = fs.readFileSync(staged.journalPath, 'utf8');
-    expect(() =>
-      validateSignatureRequest(f.root, f.ws, staged.journal, f.harnessSha, f.key),
-    ).toThrow(/request payload or attestation mismatch/);
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(
-      /request payload or attestation mismatch/,
-    );
+    expect(() => validateSignatureRequest(f.root, f.ws, staged.journal, f.harnessSha, f.key)).toThrow(/request payload or attestation mismatch/);
+    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/request payload or attestation mismatch/);
     expect(exists(f.root, bundleRel)).toBe(false);
     expect(read(f.root, requestRel)).toBe(staged.raw);
     expect(read(f.root, staged.stagedRel)).toBe(next);
@@ -260,9 +227,7 @@ describe('qualification signature recovery', () => {
     const f = await fixture(),
       next = pretty(f.signed(f.alternate)),
       staged = stage(f, { next, live: next });
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(
-      /request payload or attestation mismatch/,
-    );
+    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/request payload or attestation mismatch/);
     expect(read(f.root, bundleRel)).toBe(next);
     expect(fs.existsSync(staged.journalPath)).toBe(true);
     expect(read(f.root, requestRel)).toBe(staged.raw);
@@ -278,17 +243,13 @@ describe('qualification signature recovery', () => {
       nextSha256: sha(pretty(f.signed())),
     };
     put(f.root, staged.stagedRel, pretty(f.signed()));
-    expect(() => validateSignatureRequest(f.root, f.ws, journal, f.harnessSha, f.key)).toThrow(
-      /request payload or attestation mismatch/,
-    );
+    expect(() => validateSignatureRequest(f.root, f.ws, journal, f.harnessSha, f.key)).toThrow(/request payload or attestation mismatch/);
   });
 
   it('commits the matching staged bundle and retires the journal and live request', async () => {
     const f = await fixture(),
       staged = stage(f);
-    expect(() =>
-      validateSignatureRequest(f.root, f.ws, staged.journal, f.harnessSha, f.key),
-    ).not.toThrow();
+    expect(() => validateSignatureRequest(f.root, f.ws, staged.journal, f.harnessSha, f.key)).not.toThrow();
     await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(true);
     expect(read(f.root, bundleRel)).toBe(staged.next);
     expect(exists(f.root, requestRel)).toBe(false);
@@ -302,9 +263,7 @@ describe('qualification signature recovery', () => {
       staged = stage(f, { next, live: next });
     remove(f.root, requestRel);
     remove(f.root, staged.stagedRel);
-    expect(() =>
-      validateSignatureRequest(f.root, f.ws, staged.journal, f.harnessSha, f.key),
-    ).not.toThrow();
+    expect(() => validateSignatureRequest(f.root, f.ws, staged.journal, f.harnessSha, f.key)).not.toThrow();
     await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(true);
     expect(read(f.root, bundleRel)).toBe(next);
     expect(fs.existsSync(staged.journalPath)).toBe(false);
@@ -314,9 +273,7 @@ describe('qualification signature recovery', () => {
     const badJournal = { ...bad.journal, requestSha256: sha('wrong request') };
     put(f.root, bad.mirrorRel, pretty(badJournal));
     fs.writeFileSync(bad.journalPath, pretty(badJournal));
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(
-      /request SHA-256 mismatch for completed bundle/,
-    );
+    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/request SHA-256 mismatch for completed bundle/);
     expect(read(f.root, bundleRel)).toBe(next);
     expect(fs.existsSync(bad.journalPath)).toBe(true);
   });
@@ -325,9 +282,7 @@ describe('qualification signature recovery', () => {
     const f = await fixture(),
       staged = stage(f);
     remove(f.root, requestRel);
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(
-      /absent before bundle completion/,
-    );
+    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/absent before bundle completion/);
     expect(exists(f.root, bundleRel)).toBe(false);
     expect(fs.existsSync(staged.journalPath)).toBe(true);
     expect(read(f.root, staged.stagedRel)).toBe(staged.next);
@@ -335,18 +290,12 @@ describe('qualification signature recovery', () => {
 
   it('recovers compact and CRLF requests after removal without guessing their original bytes', async () => {
     const f = await fixture();
-    for (const raw of [
-      JSON.stringify(f.request),
-      pretty(f.request).replace(/\n/g, '\r\n'),
-      `  ${JSON.stringify(f.request)}\t`,
-    ]) {
+    for (const raw of [JSON.stringify(f.request), pretty(f.request).replace(/\n/g, '\r\n'), `  ${JSON.stringify(f.request)}\t`]) {
       const next = pretty(f.signed()),
         staged = stage(f, { raw, next, live: next, canonical: true });
       remove(f.root, requestRel);
       remove(f.root, staged.stagedRel);
-      await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(
-        true,
-      );
+      await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(true);
       expect(fs.existsSync(staged.journalPath)).toBe(false);
     }
   });
@@ -366,20 +315,16 @@ describe('qualification signature recovery', () => {
       const applied = await applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(raw));
       expect(applied).toEqual(signed);
       expect(exists(f.root, requestRel)).toBe(false);
-      await expect(
-        applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(raw)),
-      ).resolves.toEqual(signed);
+      await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(raw))).resolves.toEqual(signed);
       remove(f.root, bundleRel);
       const staged = stage(f, { raw, next, canonical: true });
-      await expect(
-        applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(raw)),
-      ).resolves.toEqual(signed);
+      await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(raw))).resolves.toEqual(signed);
       expect(read(f.root, bundleRel)).toBe(next);
       expect(exists(f.root, requestRel)).toBe(false);
       expect(fs.existsSync(staged.journalPath)).toBe(false);
-      await expect(
-        applyQualificationSignatureWithTestKey(f.key, f.root, 'A'.repeat(86) + '==', sha(raw)),
-      ).rejects.toThrow(/signature does not match recovered bundle|request SHA-256 mismatch/);
+      await expect(applyQualificationSignatureWithTestKey(f.key, f.root, 'A'.repeat(86) + '==', sha(raw))).rejects.toThrow(
+        /signature does not match recovered bundle|request SHA-256 mismatch/,
+      );
       expect(read(f.root, bundleRel)).toBe(next);
     }
   });
@@ -389,39 +334,21 @@ describe('qualification signature recovery', () => {
       next = pretty(f.signed()),
       sig = f.sign(f.request);
     put(f.root, bundleRel, next);
-    await expect(
-      applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha('wrong')),
-    ).rejects.toThrow(/request SHA-256 mismatch/);
-    await expect(
-      applyQualificationSignatureWithTestKey(
-        f.key,
-        f.root,
-        'A'.repeat(86) + '==',
-        sha(pretty(f.request)),
-      ),
-    ).rejects.toThrow(/signature does not match recovered bundle/);
-    await expect(
-      applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(pretty(f.request))),
-    ).resolves.toEqual(f.signed());
+    await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha('wrong'))).rejects.toThrow(/request SHA-256 mismatch/);
+    await expect(applyQualificationSignatureWithTestKey(f.key, f.root, 'A'.repeat(86) + '==', sha(pretty(f.request)))).rejects.toThrow(
+      /signature does not match recovered bundle/,
+    );
+    await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(pretty(f.request)))).resolves.toEqual(f.signed());
     const crlf = `${JSON.stringify(f.request, null, 2).replace(/\n/g, '\r\n')}\r\n`;
-    await expect(
-      applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(crlf)),
-    ).resolves.toEqual(f.signed());
+    await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(crlf))).resolves.toEqual(f.signed());
     expect(read(f.root, bundleRel)).toBe(next);
   });
 
   it('ignores recognized orphan journal temp files without hiding invalid entries', async () => {
     const f = await fixture(),
-      temp = path.join(
-        f.gitDir,
-        'missionspec',
-        'journals',
-        `.tmp-${process.pid}-${crypto.randomUUID()}`,
-      );
+      temp = path.join(f.gitDir, 'missionspec', 'journals', `.tmp-${process.pid}-${crypto.randomUUID()}`);
     fs.writeFileSync(temp, 'interrupted');
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(
-      false,
-    );
+    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(false);
     fs.writeFileSync(path.join(path.dirname(temp), 'unexpected'), 'invalid');
     await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow();
   });
@@ -430,9 +357,7 @@ describe('qualification signature recovery', () => {
     const f = await fixture(),
       staged = stage(f),
       sig = f.sign(f.request);
-    await expect(
-      applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha('wrong')),
-    ).rejects.toThrow(/request SHA-256 mismatch/);
+    await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha('wrong'))).rejects.toThrow(/request SHA-256 mismatch/);
     expect(read(f.root, bundleRel)).toBe(staged.next);
     expect(exists(f.root, requestRel)).toBe(false);
     expect(fs.existsSync(staged.journalPath)).toBe(false);
@@ -442,11 +367,7 @@ describe('qualification signature recovery', () => {
 describe('qualification HEAD portability', () => {
   it('allows sparse-aware ls-files bookkeeping flags without broadening the observer allowlist', async () => {
     const f = await fixture();
-    const prefix = [
-      ...OBSERVATIONAL_GIT_CONFIG_ARGS,
-      `--git-dir=${f.gitDir}`,
-      `--work-tree=${f.root}`,
-    ];
+    const prefix = [...OBSERVATIONAL_GIT_CONFIG_ARGS, `--git-dir=${f.gitDir}`, `--work-tree=${f.root}`];
     const env = createObservationalGitEnv();
     for (const flags of [
       ['--stage', '-z'],
@@ -471,22 +392,12 @@ describe('qualification HEAD portability', () => {
       ['cat-file', '--batch'],
       ['config', '--bool', 'core.filemode'],
     ]) {
-      expect(isAllowedReadOnlyGitBookkeepingArgs([...prefix, ...args], { effectiveEnv: env })).toBe(
-        true,
-      );
+      expect(isAllowedReadOnlyGitBookkeepingArgs([...prefix, ...args], { effectiveEnv: env })).toBe(true);
     }
     expect(
-      isAllowedReadOnlyGitBookkeepingArgs(
-        [...prefix, '--literal-pathspecs', 'check-attr', '-z', 'filter', '--', '../escape'],
-        { effectiveEnv: env },
-      ),
+      isAllowedReadOnlyGitBookkeepingArgs([...prefix, '--literal-pathspecs', 'check-attr', '-z', 'filter', '--', '../escape'], { effectiveEnv: env }),
     ).toBe(false);
-    expect(
-      isAllowedReadOnlyGitBookkeepingArgs(
-        [...prefix, 'ls-files', '--stage', '-t', '-z', '--others'],
-        { effectiveEnv: env },
-      ),
-    ).toBe(false);
+    expect(isAllowedReadOnlyGitBookkeepingArgs([...prefix, 'ls-files', '--stage', '-t', '-z', '--others'], { effectiveEnv: env })).toBe(false);
   });
 
   it('follows indirect HEAD refs to the leaf branch and OID', async () => {
@@ -512,17 +423,11 @@ describe('qualification HEAD portability', () => {
     git(f.root, ['worktree', 'add', '--detach', linked, 'HEAD']);
     const admin = git(linked, ['rev-parse', '--path-format=absolute', '--git-dir']);
     fs.mkdirSync(path.join(admin, 'missionspec'), { recursive: true });
-    fs.writeFileSync(
-      path.join(admin, 'missionspec', 'worktree-id.json'),
-      pretty({ schemaVersion: 1, sourceWorktreeId: crypto.randomUUID() }),
-    );
+    fs.writeFileSync(path.join(admin, 'missionspec', 'worktree-id.json'), pretty({ schemaVersion: 1, sourceWorktreeId: crypto.randomUUID() }));
     fs.mkdirSync(path.join(admin, 'refs', 'heads'), { recursive: true });
     fs.writeFileSync(path.join(admin, 'refs', 'heads', 'alias'), 'ref: refs/heads/main\n');
     fs.writeFileSync(path.join(admin, 'HEAD'), 'ref: refs/heads/alias\n');
-    fs.writeFileSync(
-      path.join(f.gitDir, 'packed-refs'),
-      `# pack-refs with: peeled fully-peeled sorted\n${f.ws.headOid} refs/heads/main\n`,
-    );
+    fs.writeFileSync(path.join(f.gitDir, 'packed-refs'), `# pack-refs with: peeled fully-peeled sorted\n${f.ws.headOid} refs/heads/main\n`);
     fs.rmSync(path.join(f.gitDir, 'refs', 'heads', 'main'));
     const ws = await resolveQualificationWorkspace(linked);
     expect(ws.sourceCheckout).toEqual({ kind: 'branch', ref: 'refs/heads/main' });
@@ -577,8 +482,7 @@ describe('qualification fd3 and npm portability', () => {
         platform: 'linux',
         uid: 1000,
         readlink: () => 'socket:[42]',
-        readFile: () =>
-          'Num RefCount Protocol Flags Type St Inode Path\n000: 02 00000000 00000000 0001 03 42\n',
+        readFile: () => 'Num RefCount Protocol Flags Type St Inode Path\n000: 02 00000000 00000000 0001 03 42\n',
       }),
     ).toBe(true);
     expect(
@@ -611,21 +515,11 @@ describe('qualification fd3 and npm portability', () => {
         readFile: missing,
       }),
     ).toBe(false);
-    expect(
-      isAnonymousQualificationFd3(fdStat('socket', 0), 3, { platform: 'darwin', uid: 1000 }),
-    ).toBe(true);
-    expect(
-      isAnonymousQualificationFd3(fdStat('socket', 2), 3, { platform: 'linux', uid: 1000 }),
-    ).toBe(false);
-    expect(isAnonymousQualificationFd3(fdStat('file'), 3, { platform: 'linux', uid: 1000 })).toBe(
-      false,
-    );
-    expect(
-      isAnonymousQualificationFd3({ ...fdStat('char'), mode: 0o010000 }, 3, { platform: 'win32' }),
-    ).toBe(true);
-    expect(
-      isAnonymousQualificationFd3({ ...fdStat('char'), mode: 0o020000 }, 3, { platform: 'win32' }),
-    ).toBe(false);
+    expect(isAnonymousQualificationFd3(fdStat('socket', 0), 3, { platform: 'darwin', uid: 1000 })).toBe(true);
+    expect(isAnonymousQualificationFd3(fdStat('socket', 2), 3, { platform: 'linux', uid: 1000 })).toBe(false);
+    expect(isAnonymousQualificationFd3(fdStat('file'), 3, { platform: 'linux', uid: 1000 })).toBe(false);
+    expect(isAnonymousQualificationFd3({ ...fdStat('char'), mode: 0o010000 }, 3, { platform: 'win32' })).toBe(true);
+    expect(isAnonymousQualificationFd3({ ...fdStat('char'), mode: 0o020000 }, 3, { platform: 'win32' })).toBe(false);
   });
 
   it('reads the intended child IPC token through a real fd3 pipe or socket and rejects a wrong token', async () => {
@@ -691,9 +585,7 @@ describe('qualification fd3 and npm portability', () => {
     expect(tool).toEqual({ bin: node, args: [script] });
     expect(access).not.toHaveBeenCalled();
     const exec = vi.fn(() => 'packed');
-    expect(
-      runQualificationNpm(['pack', '--json'], { cwd: 'C:\\work', shell: true }, tool, exec),
-    ).toBe('packed');
+    expect(runQualificationNpm(['pack', '--json'], { cwd: 'C:\\work', shell: true }, tool, exec)).toBe('packed');
     expect(exec).toHaveBeenCalledWith(node, [script, 'pack', '--json'], {
       cwd: 'C:\\work',
       shell: false,
@@ -728,8 +620,6 @@ describe('qualification fd3 and npm portability', () => {
     const actual = resolveQualificationNpm();
     expect(path.isAbsolute(actual.bin)).toBe(true);
     expect(actual.bin).not.toMatch(/npm\.cmd$/i);
-    expect(runQualificationNpm(['--version'], { encoding: 'utf8' }, actual).trim()).toMatch(
-      /^\d+\.\d+\.\d+/,
-    );
+    expect(runQualificationNpm(['--version'], { encoding: 'utf8' }, actual).trim()).toMatch(/^\d+\.\d+\.\d+/);
   });
 });
