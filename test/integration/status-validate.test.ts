@@ -991,7 +991,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(await resolveGitUserName(linked)).toBe('Tester');
     const relative = path.relative(linkedAdmin, linked).split(path.sep).join('/');
     execFileSync('git', ['config', '--worktree', 'core.worktree', relative], { cwd: linked });
-    expect(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: linked, encoding: 'utf8' }).trim()).toBe(linked);
+    expect(path.resolve(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: linked, encoding: 'utf8' }).trim())).toBe(path.resolve(linked));
     expect(await getDirtyApplicationPaths(linked)).toEqual([]);
     execFileSync('git', ['config', '--worktree', 'user.name', 'Main Only'], { cwd: repo });
     execFileSync('git', ['config', '--worktree', 'core.worktree', repo], { cwd: repo });

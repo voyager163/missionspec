@@ -76,7 +76,11 @@ async function fixture() {
   fs.writeFileSync(path.join(gitDir, 'missionspec', 'worktree-id.json'), pretty({ schemaVersion: 1, sourceWorktreeId: worktreeId }));
   const ws = await resolveQualificationWorkspace(root);
   const harnessSha = sha(read(root, harnessRel));
-  const base = JSON.parse(JSON.stringify(createSyntheticQualificationBundle(), (key, value) => (key === 'isSyntheticSelfTest' ? undefined : value)).replace(/([0-9a-f])\1{63}/g, (match: string) => sha(match[0]!)));
+  const base = JSON.parse(
+    JSON.stringify(createSyntheticQualificationBundle(), (key, value) => (key === 'isSyntheticSelfTest' ? undefined : value)).replace(/([0-9a-f])\1{63}/g, (match: string) =>
+      sha(match[0]!),
+    ),
+  );
   Object.assign(base, {
     sourceWorktreeId: ws.sourceWorktreeId,
     sourceCheckout: ws.sourceCheckout,
@@ -295,7 +299,11 @@ describe('qualification signature recovery', () => {
   });
 
   it('accepts compact and CRLF requests during signing and retries idempotently after automatic recovery', async () => {
-    for (const rawFormat of [(request: unknown) => JSON.stringify(request), (request: unknown) => pretty(request).replace(/\n/g, '\r\n'), (request: unknown) => `  ${JSON.stringify(request)}\t`]) {
+    for (const rawFormat of [
+      (request: unknown) => JSON.stringify(request),
+      (request: unknown) => pretty(request).replace(/\n/g, '\r\n'),
+      (request: unknown) => `  ${JSON.stringify(request)}\t`,
+    ]) {
       const f = await fixture(),
         raw = rawFormat(f.request),
         signed = f.signed(),
@@ -312,7 +320,9 @@ describe('qualification signature recovery', () => {
       expect(read(f.root, bundleRel)).toBe(next);
       expect(exists(f.root, requestRel)).toBe(false);
       expect(fs.existsSync(staged.journalPath)).toBe(false);
-      await expect(applyQualificationSignatureWithTestKey(f.key, f.root, 'A'.repeat(86) + '==', sha(raw))).rejects.toThrow(/signature does not match recovered bundle|request SHA-256 mismatch/);
+      await expect(applyQualificationSignatureWithTestKey(f.key, f.root, 'A'.repeat(86) + '==', sha(raw))).rejects.toThrow(
+        /signature does not match recovered bundle|request SHA-256 mismatch/,
+      );
       expect(read(f.root, bundleRel)).toBe(next);
     }
   });
