@@ -1054,10 +1054,15 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     });
     syncBuiltinESMExports();
     try {
-      const [a, b] = await withGitObservationScope(() => Promise.all([captureGitTwoLayerSnapshot(linked), captureGitTwoLayerSnapshot(linked)]));
-      expect(a.workingLayer['vendor/sub']).toMatchObject({ kind: 'regular', mode: '160000' });
-      expect(b.workingLayer['vendor/sub']).toEqual(a.workingLayer['vendor/sub']);
-      expect(launches).toBe(4);
+      await withGitObservationScope(async () => {
+        const [a, b] = await Promise.all([captureGitTwoLayerSnapshot(linked), captureGitTwoLayerSnapshot(linked)]);
+        expect(a.workingLayer['vendor/sub']).toMatchObject({ kind: 'regular', mode: '160000' });
+        expect(b.workingLayer['vendor/sub']).toEqual(a.workingLayer['vendor/sub']);
+        expect(launches).toBe(4);
+        expect(await getDirtyApplicationPaths(linked)).toEqual([]);
+        fs.writeFileSync(path.join(sub, 'seed.txt'), 'dirty\n');
+        expect(await getDirtyApplicationPaths(linked)).toEqual(['vendor/sub']);
+      });
     } finally { spy.mockRestore(); syncBuiltinESMExports(); }
   });
 
@@ -1270,6 +1275,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const binary = Buffer.from([0, 255, 1]);
     const binaryOid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: binary, encoding: 'utf8' }).trim();
     expect((await runGit(repo, ['cat-file', 'blob', binaryOid], { binary: true })).stdout).toEqual(binary);
+    expect((await runGit(repo, ['cat-file', '--batch'], { input: '' })).stdout).toBe('');
   });
 
   it('bounds Windows Git path batches including executable and configuration arguments', () => {

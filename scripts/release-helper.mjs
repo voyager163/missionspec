@@ -279,9 +279,7 @@ const {
   PF_B = `${MP}\
 stage-build-`,
   PF_D = `${MP}dl-stage-`,
-  [KC, KB, KS, K_RT, K_RN, K_IT, K_RSD, K_RWR, K_GR0] = sp(
-    'CANDIDATE_COMMIT_SHA TRUSTED_PROTECTED_BASE_SHA GITHUB_SHA GITHUB_REF_TYPE GITHUB_REF_NAME INPUT_RELEASE_TAG RELEASE_STAGE_DIR RELEASE_WORKTREE_ROOT GITHUB_REPOSITORY',
-  ),
+  [KC, KB, KS, K_RT, K_RN, K_IT, K_RSD, K_RWR, K_GR0] = sp('CANDIDATE_COMMIT_SHA TRUSTED_PROTECTED_BASE_SHA GITHUB_SHA GITHUB_REF_TYPE GITHUB_REF_NAME INPUT_RELEASE_TAG RELEASE_STAGE_DIR RELEASE_WORKTREE_ROOT GITHUB_REPOSITORY'),
   OCT = 'application/octet-stream',
   M_KEYS = sp('packageName packageVersion githubRepo expectedTag headCommit qualificationBundleSha256'),
   [K_PN, K_PV, K_GR, K_ET, HEAD_COMMIT_KEY, QUALIFICATION_BUNDLE_SHA_KEY] = M_KEYS,
@@ -1955,16 +1953,7 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
           }
         }
         const up = pJson(
-          str(
-            runIn(
-              ex,
-              ghTool.bin,
-              [...sp(`api --method POST https://uploads.github.com/${relP}/${id}/assets?name=${enc(n)} -H`), `Content-Type: ${OCT}`, '-H', `Content-Length: ${b.byteLength}`, '--input', '-'],
-              cwd,
-              gE,
-              b,
-            ),
-          ),
+          str(runIn(ex, ghTool.bin, [...sp(`api --method POST https://uploads.github.com/${relP}/${id}/assets?name=${enc(n)} -H`), `Content-Type: ${OCT}`, '-H', `Content-Length: ${b.byteLength}`, '--input', '-'], cwd, gE, b)),
           n,
         );
         must(isObj(up) && posI(up.id) && up.name === n && okUp(up), `Upload "${n}"`);

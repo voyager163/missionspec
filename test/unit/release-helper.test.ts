@@ -1034,10 +1034,7 @@ const GIT_CFG = '\n[core]\nhooksPath=.git/h\n[commit]\ngpgsign=false\n[user]\nem
       mEx = (st: Opts = {}): ExecFn =>
         asEx((bin, args, opt) => {
           if (isNpm(bin, args))
-            return (
-              (args = npmArgs(bin, args)),
-              args[0] === 'pack' ? ((st.packArgs = args), (st.packEnv = opt?.env), wFile(pj(argAfter(args, K_PD), TGZ), tgz), jstr([{ filename: TGZ }])) : ((st.pub = { args, ...opt }), '')
-            );
+            return ((args = npmArgs(bin, args)), args[0] === 'pack' ? ((st.packArgs = args), (st.packEnv = opt?.env), wFile(pj(argAfter(args, K_PD), TGZ), tgz), jstr([{ filename: TGZ }])) : ((st.pub = { args, ...opt }), ''));
           if (isGh(bin)) {
             st.ghCalls = -~st.ghCalls;
             const inB = opt?.input !== U ? bufOf(opt.input) : U;
@@ -1186,14 +1183,10 @@ const getRepo = () => (shared ??= mkRepo({ shared: T })),
     ),
   getCap = (u: S, m = 'GET') =>
     JSON.parse(
-      exSync(
-        NODE,
-        ['-e', 'fetch(process.argv[1],{method:process.argv[2]}).then(async r=>console.log(JSON.stringify([r.status,r.headers.get("content-type"),Buffer.from(await r.arrayBuffer()).toString("base64")])))', u, m],
-        {
-          encoding: 'utf8',
-          ...PIPE,
-        },
-      ),
+      exSync(NODE, ['-e', 'fetch(process.argv[1],{method:process.argv[2]}).then(async r=>console.log(JSON.stringify([r.status,r.headers.get("content-type"),Buffer.from(await r.arrayBuffer()).toString("base64")])))', u, m], {
+        encoding: 'utf8',
+        ...PIPE,
+      }),
     );
 describe('release-helper', { timeout: 120000 }, () => {
   it('trust anchor & bundle', () => {

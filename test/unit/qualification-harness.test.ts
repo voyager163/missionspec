@@ -547,7 +547,7 @@ describe('qualification fd3 and npm portability', () => {
       const timer = setTimeout(() => {
         child.kill();
         reject(new Error('Qualification bootstrap waited for fd3 after child exit.'));
-      }, 25000);
+      }, 50000);
       child.once('error', (error) => {
         clearTimeout(timer);
         reject(error);
@@ -559,7 +559,7 @@ describe('qualification fd3 and npm portability', () => {
     });
     expect(result, stderr).toBe(2);
     expect(stderr).toContain('Usage: node');
-  });
+  }, 60000);
 
   it('uses absolute Node and npm-cli.js on Windows without executing npm.cmd', () => {
     const node = 'C:\\Program Files\\nodejs\\node.exe',

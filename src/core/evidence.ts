@@ -93,7 +93,7 @@ function isCleanMissionSpecPath(
  * Returns the list of dirty non-`.missionspec` paths (empty if clean).
  */
 export async function getDirtyApplicationPaths(worktreeRoot: string): Promise<string[]> {
-  return withGitObservationScope(() => getDirtyApplicationPathsWithinScope(worktreeRoot));
+  return withGitObservationScope(() => getDirtyApplicationPathsWithinScope(worktreeRoot), true);
 }
 
 async function getDirtyApplicationPathsWithinScope(worktreeRoot: string): Promise<string[]> {

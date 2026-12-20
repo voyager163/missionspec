@@ -16,6 +16,7 @@ interface CachedSubmoduleDrift { disallowed: Set<string>; pending: Promise<strin
 interface GitObservationScope {
   objectStores: Map<string, Map<string, ObjectStoreStamp>>;
   submoduleDrift: Map<string, CachedSubmoduleDrift[]>;
+  driftOperations: number;
 }
 const observationScopes = new AsyncLocalStorage<GitObservationScope>();
 
@@ -96,12 +97,19 @@ function verifyObjectStoreSync(gitCommonDir: string, force = false): void {
   throw new MissionSpecError('OPERATION_FAILED', 'Git object store changed while being inspected.');
 }
 
-/** Shares per-worktree drift and rechecks every fully observed object store before returning. */
-export async function withGitObservationScope<T>(operation: () => Promise<T>): Promise<T> {
-  if (observationScopes.getStore()) return operation();
-  const scope: GitObservationScope = { objectStores: new Map(), submoduleDrift: new Map() };
+/** Shares drift and rechecks observed object stores. */
+export async function withGitObservationScope<T>(operation: () => Promise<T>, driftOperation = false): Promise<T> {
+  const current = observationScopes.getStore();
+  const run = async (scope: GitObservationScope): Promise<T> => {
+    if (!driftOperation) return operation();
+    scope.driftOperations++;
+    try { return await operation(); }
+    finally { if (--scope.driftOperations === 0) scope.submoduleDrift.clear(); }
+  };
+  if (current) return run(current);
+  const scope: GitObservationScope = { objectStores: new Map(), submoduleDrift: new Map(), driftOperations: 0 };
   return observationScopes.run(scope, async () => {
-    const result = await operation();
+    const result = await run(scope);
     for (const gitCommonDir of scope.objectStores.keys()) verifyObjectStoreSync(gitCommonDir, true);
     return result;
   });
@@ -122,13 +130,13 @@ function execFileWithInputAsync(
   input?: string,
 ): Promise<{ stdout: Buffer; stderr: Buffer }> {
   return new Promise((resolve, reject) => {
-    const child = execFile(executable, args, { ...options, ...(input === undefined || input.length === 0 ? { stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'] } : {}), shell: false, encoding: 'buffer' }, (error, stdout, stderr) => {
+    const child = execFile(executable, args, { ...options, shell: false, encoding: 'buffer' }, (error, stdout, stderr) => {
       if (error) reject(Object.assign(error, { stdout, stderr }));
       else resolve({ stdout, stderr });
     });
-    if (input === undefined || input.length === 0) return;
-    if (!child.stdin) { reject(new Error('Git input pipe unavailable.')); return; }
-    child.stdin.on('error', reject); child.stdin.end(input);
+    if (!child.stdin) { if (input !== undefined) reject(new Error('Git input pipe unavailable.')); return; }
+    child.stdin.on('error', (err: NodeJS.ErrnoException) => { if (err.code !== 'EPIPE' || input) reject(err); });
+    child.stdin.end(input);
   });
 }
 
@@ -1670,7 +1678,7 @@ async function streamNulGitlinkRecords(
   return gitlinks;
 }
 
-/** Returns root-relative dirty gitlinks; nested traversals are shared within an observation scope. */
+/** Returns root-relative dirty gitlinks; shares nested traversals. */
 export async function detectSubmoduleGitlinkDriftPaths(
   worktreeRoot: string,
   inheritedDisallowedRoots: readonly string[] = [],
@@ -1684,7 +1692,7 @@ export async function detectSubmoduleGitlinkDriftPaths(
     );
     const roots = new Set(disallowed.map((root) => path.resolve(root)));
     const entries = scope.submoduleDrift.get(key) ?? [];
-    // A prior traversal is reusable only when it excluded at least these Git executable roots.
+    // Reuse only traversals that excluded these Git executable roots.
     const cached = entries.find((entry) => [...roots].every((root) => entry.disallowed.has(root)));
     if (cached) return cached.pending.then((paths) => [...paths]);
     const pending = detectSubmoduleGitlinkDriftPathsWithinScope(state, disallowed).catch((err: unknown) => {
@@ -1696,7 +1704,7 @@ export async function detectSubmoduleGitlinkDriftPaths(
     entries.push({ disallowed: roots, pending });
     scope.submoduleDrift.set(key, entries);
     return pending.then((paths) => [...paths]);
-  });
+  }, true);
 }
 
 async function detectSubmoduleGitlinkDriftPathsWithinScope(

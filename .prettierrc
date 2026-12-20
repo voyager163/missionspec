@@ -5,6 +5,6 @@
   "semi": true,
   "overrides": [{
     "files": ["scripts/run-qualification.mjs", "scripts/release-helper.mjs", "test/unit/release-helper.test.ts", "test/unit/qualification-harness.test.ts"],
-    "options": { "printWidth": 220 }
+    "options": { "printWidth": 230 }
   }]
 }
