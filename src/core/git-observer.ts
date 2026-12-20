@@ -12,7 +12,12 @@ import type { CheckoutIdentity } from './types.js';
 const execFileAsync = promisify(execFile);
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 interface ObjectStoreStamp { dev: bigint; ino: bigint; mode: bigint; mtimeNs: bigint; ctimeNs: bigint }
-const observationScopes = new AsyncLocalStorage<Map<string, Map<string, ObjectStoreStamp>>>();
+interface CachedSubmoduleDrift { disallowed: Set<string>; pending: Promise<string[]> }
+interface GitObservationScope {
+  objectStores: Map<string, Map<string, ObjectStoreStamp>>;
+  submoduleDrift: Map<string, CachedSubmoduleDrift[]>;
+}
+const observationScopes = new AsyncLocalStorage<GitObservationScope>();
 
 function objectStoreStamp(absPath: string): ObjectStoreStamp {
   const stat = fs.lstatSync(absPath, { bigint: true });
@@ -27,7 +32,7 @@ function verifyObjectStoreSync(gitCommonDir: string, force = false): void {
   const objectsDir = path.join(gitCommonDir, 'objects');
   assertNoSymlinkInAbsoluteChainSync(objectsDir, 'git objects directory');
   const scope = observationScopes.getStore();
-  const cached = scope?.get(gitCommonDir);
+  const cached = scope?.objectStores.get(gitCommonDir);
   if (cached && !force) {
     let stable = true;
     for (const [dir, stamp] of cached) {
@@ -84,19 +89,20 @@ function verifyObjectStoreSync(gitCommonDir: string, force = false): void {
     };
     inspectObjectsSubdir(objectsDir, 0);
     if (sameObjectStoreStamp(root, objectStoreStamp(objectsDir)) && stable) {
-      scope?.set(gitCommonDir, stamps);
+      scope?.objectStores.set(gitCommonDir, stamps);
       return;
     }
   }
   throw new MissionSpecError('OPERATION_FAILED', 'Git object store changed while being inspected.');
 }
 
+/** Shares per-worktree drift and rechecks every fully observed object store before returning. */
 export async function withGitObservationScope<T>(operation: () => Promise<T>): Promise<T> {
   if (observationScopes.getStore()) return operation();
-  const scope = new Map<string, Map<string, ObjectStoreStamp>>();
+  const scope: GitObservationScope = { objectStores: new Map(), submoduleDrift: new Map() };
   return observationScopes.run(scope, async () => {
     const result = await operation();
-    for (const gitCommonDir of scope.keys()) verifyObjectStoreSync(gitCommonDir, true);
+    for (const gitCommonDir of scope.objectStores.keys()) verifyObjectStoreSync(gitCommonDir, true);
     return result;
   });
 }
@@ -1355,7 +1361,7 @@ function verifyNoSymlinkUnderRefsSync(gitDirAbs: string): void {
   walk(refsRoot, true);
 }
 
-function verifyGitAdminAndObjectStoreSync(state: InspectedRepoGitState): {
+function verifyGitAdminSync(state: InspectedRepoGitState): {
   headRef: string | null;
   headOid: string | null;
 } {
@@ -1400,8 +1406,21 @@ function verifyGitAdminAndObjectStoreSync(state: InspectedRepoGitState): {
     );
   }
 
-  verifyObjectStoreSync(state.gitCommonDir);
+  const objectsDir = path.join(state.gitCommonDir, 'objects');
+  assertNoSymlinkInAbsoluteChainSync(objectsDir, 'git objects directory');
+  if (!fs.lstatSync(objectsDir).isDirectory()) {
+    throw new MissionSpecError('OPERATION_FAILED', 'Git objects path is not a directory.');
+  }
   return { headRef, headOid };
+}
+
+function verifyGitAdminAndObjectStoreSync(state: InspectedRepoGitState): {
+  headRef: string | null;
+  headOid: string | null;
+} {
+  const head = verifyGitAdminSync(state);
+  verifyObjectStoreSync(state.gitCommonDir);
+  return head;
 }
 
 function verifyConfigStampsUnchangedSync(stamps: readonly InspectedConfigStamp[]): void {
@@ -1651,14 +1670,39 @@ async function streamNulGitlinkRecords(
   return gitlinks;
 }
 
+/** Returns root-relative dirty gitlinks; nested traversals are shared within an observation scope. */
 export async function detectSubmoduleGitlinkDriftPaths(
   worktreeRoot: string,
   inheritedDisallowedRoots: readonly string[] = [],
 ): Promise<string[]> {
-  const state = inspectRepositoryGitConfigSync(worktreeRoot);
-  const disallowed = Array.from(
-    new Set([...inheritedDisallowedRoots, state.worktreeRoot, state.gitAdminDir, state.gitCommonDir]),
-  );
+  return withGitObservationScope(() => {
+    const state = inspectRepositoryGitConfigSync(worktreeRoot);
+    const scope = observationScopes.getStore()!;
+    const key = JSON.stringify([state.worktreeRoot, state.gitAdminDir, state.gitCommonDir]);
+    const disallowed = Array.from(
+      new Set([...inheritedDisallowedRoots, state.worktreeRoot, state.gitAdminDir, state.gitCommonDir]),
+    );
+    const roots = new Set(disallowed.map((root) => path.resolve(root)));
+    const entries = scope.submoduleDrift.get(key) ?? [];
+    // A prior traversal is reusable only when it excluded at least these Git executable roots.
+    const cached = entries.find((entry) => [...roots].every((root) => entry.disallowed.has(root)));
+    if (cached) return cached.pending.then((paths) => [...paths]);
+    const pending = detectSubmoduleGitlinkDriftPathsWithinScope(state, disallowed).catch((err: unknown) => {
+      const index = entries.findIndex((entry) => entry.pending === pending);
+      if (index !== -1) entries.splice(index, 1);
+      if (entries.length === 0) scope.submoduleDrift.delete(key);
+      throw err;
+    });
+    entries.push({ disallowed: roots, pending });
+    scope.submoduleDrift.set(key, entries);
+    return pending.then((paths) => [...paths]);
+  });
+}
+
+async function detectSubmoduleGitlinkDriftPathsWithinScope(
+  state: InspectedRepoGitState,
+  disallowed: readonly string[],
+): Promise<string[]> {
   const headSha = await resolveHeadSha(state.worktreeRoot, disallowed);
   const [indexGitlinks, headGitlinks] = await Promise.all([
     streamNulGitlinkRecords(state, ['ls-files', '--stage', '-t', '-z'], disallowed),
@@ -1992,7 +2036,7 @@ export async function resolveSourceCheckout(
   _disallowedRoots?: readonly string[],
 ): Promise<CheckoutIdentity> {
   const state = inspectRepositoryGitConfigSync(worktreeRoot);
-  const { headRef, headOid } = verifyGitAdminAndObjectStoreSync(state);
+  const { headRef, headOid } = verifyGitAdminSync(state);
   verifyConfigStampsUnchangedSync(state.configStamps);
   if (headRef && headRef.startsWith('refs/heads/')) {
     return { kind: 'branch', ref: headRef };
@@ -2011,7 +2055,7 @@ export async function resolveHeadSha(
   _disallowedRoots?: readonly string[],
 ): Promise<string | null> {
   const state = inspectRepositoryGitConfigSync(worktreeRoot);
-  const { headOid } = verifyGitAdminAndObjectStoreSync(state);
+  const { headOid } = verifyGitAdminSync(state);
   verifyConfigStampsUnchangedSync(state.configStamps);
   return headOid;
 }

@@ -318,7 +318,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
           if (code !== 'ENOENT') throw err;
         }
         if (dotGitStat) {
-          const subSnap = await captureGitTwoLayerSnapshot(subDir, disallowedRoots);
+          const subSnap = await captureGitTwoLayerSnapshotWithinScope(subDir, disallowedRoots);
           workingLayer[p] = {
             kind: 'regular',
             mode: '160000',
