@@ -927,6 +927,14 @@ const rlI = (b, c) => {
       if (!FSO.has(e?.code)) throw e;
     }
   },
+  fsJ = (fd, leaf) => {
+    try { fs.fsyncSync(fd); }
+    catch (e) {
+      if (!ISW || !sp0('EINVAL ENOTSUP EISDIR EPERM').includes(e?.code)) throw e;
+      const file = fs.openSync(leaf, ORN);
+      try { fs.fsyncSync(file); } finally { fs.closeSync(file); }
+    }
+  },
   rCw = (s, fb = null) => {
     try {
       chdir(s);
@@ -1980,9 +1988,9 @@ ee=',
       headOid,
     });
   },
-  wRl = (r, rel, c, pfx) => wBf(r, rel, tBf(c), pfx, 420),
-  wJR = (r, rel, obj, pfx) => wRl(r, rel, jDc(obj), pfx),
-  wBf = (wtR, relPath, buf, pfx, mode = 420, excl = false) => {
+  wRl = (r, rel, c, pfx, durable = false) => wBf(r, rel, tBf(c), pfx, 420, false, durable),
+  wJR = (r, rel, obj, pfx, durable = false) => wRl(r, rel, jDc(obj), pfx, durable),
+  wBf = (wtR, relPath, buf, pfx, mode = 420, excl = false, durable = false) => {
     must(isB(buf));
     const chk = (n) => {
       const s = ls0(n);
@@ -2002,7 +2010,7 @@ ee=',
       if (excl) {
         chk(bs0);
         putEx(bs0);
-        fsF(dirFd);
+        if (durable) fsJ(dirFd, bs0); else fsF(dirFd);
         return sh2(buf);
       }
       const tmp = cBs(`.tmp-${process.pid}-${uuid()}`);
@@ -2013,7 +2021,7 @@ ee=',
         fs.renameSync(tmp, bs0);
         vFl(bs0, st);
         cPn(pin);
-        fsF(dirFd);
+        if (durable) fsJ(dirFd, bs0); else fsF(dirFd);
         return sh2(buf);
       } catch (e) {
         try {
@@ -2129,7 +2137,7 @@ In scope.
 `,
   dfT = (title = 'Task', criteria = [CRI]) => [{ id: TSI, title, criteria, dependsOn: [] }],
   rVJ = (r, s, rel) => pVJ(s, rRl(r, rel), rel),
-  wGJ = (d, tx, rec) => wJR(d, gJR(tx), rec),
+  wGJ = (d, tx, rec) => wJR(d, gJR(tx), rec, void 0, true),
   hGJ = (d, tx) =>
     !!wPP(d, gJR(tx), void 0, 2, (_fd, b) => {
       const st = ls0(b);
@@ -2353,7 +2361,7 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
     mkR(r, stg);
     mkR(mGt(ws), 'journals');
     wGJ(mGt(ws), rec.transactionId, rec);
-    if (hRl(r, MSD)) wJR(r, mJR(rec.transactionId), rec);
+    if (hRl(r, MSD)) wJR(r, mJR(rec.transactionId), rec, void 0, true);
   },
   rtJ_ = (r, ws, txId, sg0, fault = null) => {
     must(sg0 === sDO(txId));
@@ -5137,6 +5145,7 @@ export {
   exT as extractAndVerifyTarballFromBuffer,
   handoffWorkingBytes,
   isAnonymousQualificationFd3,
+  journalWrite as journalWriteForTest,
   oGr as isAllowedReadOnlyGitBookkeepingArgs,
   oGL as isAllowedReadOnlyGitLaunch,
   mTD0 as mkOutsideTempDir,

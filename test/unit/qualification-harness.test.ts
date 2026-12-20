@@ -1,6 +1,8 @@
 import { execFileSync, spawn } from 'node:child_process';
 import * as crypto from 'node:crypto';
+import fsDefault from 'node:fs';
 import * as fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { Writable } from 'node:stream';
@@ -16,6 +18,7 @@ const {
   applyQualificationSignatureWithTestKey,
   isAllowedReadOnlyGitBookkeepingArgs,
   isAnonymousQualificationFd3,
+  journalWriteForTest,
   readLockedWorkspaceIdentitySync,
   recoverQualificationSignatureWithTestKey,
   resolveQualificationNpm,
@@ -203,6 +206,27 @@ afterEach(() => {
 });
 
 describe('qualification signature recovery', () => {
+  it('fails prepared and committing WAL directory flushes before replacing targets', async () => {
+    for (const phase of ['prepared', 'committing']) {
+      const f = await fixture(), tx = crypto.randomUUID(), dir = path.join(f.gitDir, 'missionspec', 'journals');
+      put(f.root, 'target.txt', 'old');
+      const ino = fs.statSync(dir, { bigint: true }).ino, realSync = fsDefault.fsyncSync, journal = path.join(dir, `${tx}.json`);
+      let armed = false;
+      const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
+        if (armed) throw Object.assign(Error('EINVAL'), { code: 'EINVAL' });
+        const st = fs.fstatSync(fd, { bigint: true });
+        if (st.isDirectory() && st.ino === ino && fs.existsSync(journal) && JSON.parse(fs.readFileSync(journal, 'utf8')).phase === phase) { armed = true; throw Object.assign(Error('EINVAL'), { code: 'EINVAL' }); }
+        return realSync(fd);
+      });
+      syncBuiltinESMExports();
+      try {
+        expect(() => journalWriteForTest(f.root, f.ws, tx, 'apply-signature', 'qual-bundle', [['target.txt', 'new']])).toThrow(/EINVAL/);
+        expect(read(f.root, 'target.txt')).toBe('old');
+        expect(JSON.parse(fs.readFileSync(journal, 'utf8')).phase).toBe(phase);
+      } finally { sync.mockRestore(); syncBuiltinESMExports(); }
+    }
+  });
+
   it('rejects a live request that does not match the staged signed payload and preserves the journal and bundle', async () => {
     const f = await fixture(),
       next = pretty(f.signed(f.alternate)),

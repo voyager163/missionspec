@@ -62,12 +62,10 @@ function loadManagedSkillHashes(worktreeRoot: string): Map<string, string> {
 
 function inspectWorkingPath(worktreeRoot: string, relPosixPath: string): WorkingPathObservation {
   const parts = relPosixPath.split('/');
-  if (!relPosixPath || relPosixPath.includes('\\') || relPosixPath.includes('\0') || path.isAbsolute(relPosixPath) || /^[A-Za-z]:/.test(relPosixPath) || parts.some((part) => !part || part === '.' || part === '..')) {
-    throw new Error(`Invalid worktree-relative snapshot path: ${relPosixPath}`);
-  }
-  let parent = fs.realpathSync.native(worktreeRoot);
-  for (const segment of parts.slice(0, -1)) {
-    parent = path.join(parent, segment);
+  const observe = { observeSymlink: true };
+  const absPath = resolveSafeWorktreePath(worktreeRoot, relPosixPath, undefined, observe);
+  for (let i = 1; i < parts.length; i++) {
+    const parent = resolveSafeWorktreePath(worktreeRoot, parts.slice(0, i).join('/'), undefined, observe);
     let parentStat: fs.Stats;
     try {
       parentStat = fs.lstatSync(parent);
@@ -79,7 +77,6 @@ function inspectWorkingPath(worktreeRoot: string, relPosixPath: string): Working
     if (parentStat.isSymbolicLink()) return { kind: 'absent' };
     if (!parentStat.isDirectory()) return { kind: 'absent' };
   }
-  const absPath = path.join(parent, parts[parts.length - 1]!);
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(absPath);
@@ -127,7 +124,7 @@ export async function captureGitTwoLayerSnapshot(
   worktreeRoot: string,
   inheritedDisallowedRoots: readonly string[] = [],
 ): Promise<GitTwoLayerSnapshot> {
-  return withGitObservationScope(() => captureGitTwoLayerSnapshotWithinScope(worktreeRoot, inheritedDisallowedRoots), worktreeRoot);
+  return withGitObservationScope(() => captureGitTwoLayerSnapshotWithinScope(worktreeRoot, inheritedDisallowedRoots), worktreeRoot, true);
 }
 
 async function captureGitTwoLayerSnapshotWithinScope(

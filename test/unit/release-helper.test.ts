@@ -356,6 +356,18 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
       expect(sha(rFile(pj(stage, TGZ)))).toBe(repo.digests.sha256);
       for (const p of [journal, backup, next, `${stage}.lock`]) expect(exists(p)).toBe(false);
     }
+    const pre = pj(parent, 'pre-backup');
+    mk7(pre);
+    let nextPre = '';
+    th(() => prepDl(source, pre, repo.root, repo.tagEnv, { skipRollback: T, [H_BBK]: (e: Opts) => { nextPre = pj(parent, e[K_NL]); die('interrupted'); } }, repo.mEx()), /interrupted/);
+    w4(pj(nextPre, 'extra'), 'x');
+    th(() => prepDl(source, pre, repo.root, repo.tagEnv, {}, repo.mEx()), /Unrecognized/);
+    isHere(pj(nextPre, 'extra'));
+    isHere(`${pre}${JSFX}`);
+    unlink(pj(nextPre, 'extra'));
+    rewrRo(pj(nextPre, CS), 'x'.repeat(rFile(pj(nextPre, CS)).length));
+    th(() => prepDl(source, pre, repo.root, repo.tagEnv, {}, repo.mEx()), /Unrecognized/);
+    isHere(`${pre}${JSFX}`);
     const stage = pj(parent, 'mismatch');
     mk7(stage);
     th(

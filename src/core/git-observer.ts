@@ -99,10 +99,10 @@ function verifyObjectStoreSync(gitCommonDir: string, force = false): void {
 }
 
 /** Shares active drift and rechecks observed object stores. */
-export async function withGitObservationScope<T>(operation: () => Promise<T>, driftRoot?: string): Promise<T> {
+export async function withGitObservationScope<T>(operation: () => Promise<T>, driftRoot?: string, fresh = false): Promise<T> {
   const current = observationScopes.getStore();
   const run = async (scope: GitObservationScope): Promise<T> => {
-    if (!driftRoot || driftOperations.getStore()) return operation();
+    if (!driftRoot || (!fresh && driftOperations.getStore())) return operation();
     return driftOperations.run({ root: path.resolve(driftRoot), started: ++scope.sequence }, operation);
   };
   if (current) return run(current);
@@ -1934,11 +1934,8 @@ function parseGitBatchObjects(output: Buffer): Map<string, Buffer> {
 function isCleanKnownLfsWorkingPath(worktreeRoot: string, relPath: string, record: string, pointer: string, fileMode: boolean): boolean {
   const meta = record.slice(0, record.indexOf('\t')).split(/\s+/);
   if (meta[2] !== '0' || !/^(100644|100755)$/.test(meta[0] ?? '') || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(meta[1] ?? '')) return false;
-  const lines = pointer.split(/\r?\n/);
-  if (lines.at(-1) === '') lines.pop();
-  if (lines.length !== 3 || lines[0] !== 'version https://git-lfs.github.com/spec/v1') return false;
-  const hash = /^oid sha256:([0-9a-f]{64})$/.exec(lines[1] ?? '')?.[1];
-  const expectedSize = /^size (0|[1-9]\d*)$/.exec(lines[2] ?? '')?.[1] ?? '';
+  const match = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\noid sha256:([0-9a-f]{64})\nsize (0|[1-9]\d*)\n$/.exec(pointer);
+  const hash = match?.[1], expectedSize = match?.[2];
   if (!hash || !expectedSize || !Number.isSafeInteger(Number(expectedSize))) return false;
   const abs = resolveSafeWorktreePath(worktreeRoot, relPath);
   let stat: fs.Stats;

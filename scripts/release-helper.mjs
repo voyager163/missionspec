@@ -536,7 +536,7 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
   fsyJrn = (fd, leaf) => {
     try { fsyS(fd); }
     catch (e) {
-      if (!WIN || !sp('EINVAL ENOTSUP EISDIR').includes(eCode(e))) throw e;
+      if (!WIN || !sp('EINVAL ENOTSUP EISDIR EPERM').includes(eCode(e))) throw e;
       const file = opS(leaf, O_RDONLY | NOF);
       try { fsyS(file); } finally { cl0(file); }
     }
@@ -1520,7 +1520,9 @@ ithub.com repository',
       pinL(fL, oD, oI);
       if (nR) {
         const np = pj(pR, nx);
-        setBind(np, pR, x.pSt, nx, pinL(nx, nD, nI), wt);
+        const st = pinL(nx, nD, nI);
+        chkNx(nx, st);
+        setBind(np, pR, x.pSt, nx, st, wt);
         cleanStage(np);
         x.cD(x.pSt);
       }

@@ -26,6 +26,7 @@ export function resolveSafeWorktreePath(
   worktreeRoot: string,
   relPosixPath: string,
   allowedPrefix?: string,
+  options?: { observeSymlink?: boolean },
 ): string {
   const realRoot = fs.realpathSync.native(worktreeRoot);
 
@@ -83,6 +84,13 @@ export function resolveSafeWorktreePath(
   let current = realRoot;
   for (const seg of segments) {
     current = path.join(current, seg);
+    if (options?.observeSymlink) {
+      let stat: fs.Stats;
+      try { stat = fs.lstatSync(current); }
+      catch (err: unknown) { if (err && typeof err === 'object' && 'code' in err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return candidateAbs; throw err; }
+      if (stat.isSymbolicLink() || (!stat.isDirectory() && current !== candidateAbs)) return candidateAbs;
+      continue;
+    }
     if (fs.existsSync(current)) {
       const realCurrent = fs.realpathSync.native(current);
       const relReal = path.relative(realRoot, realCurrent);

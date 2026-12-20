@@ -939,6 +939,9 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.symlinkSync(outside, dir);
     const snap = await captureGitTwoLayerSnapshot(repo);
     expect(snap.workingLayer['dir/tracked.txt']).toEqual({ kind: 'absent' });
+    const leaf = resolveSafeWorktreePath(repo, 'leaf');
+    fs.symlinkSync(outside, leaf);
+    expect((await captureGitTwoLayerSnapshot(repo)).workingLayer.leaf).toMatchObject({ kind: 'symlink' });
   });
 
   it('reads Windows system core.autocrlf directly from gitconfig without spawning git or activating system Trace2', () => {
@@ -1067,7 +1070,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
           fs.writeFileSync(path.join(sub, 'seed.txt'), 'dirty\n');
           expect(await getDirtyApplicationPaths(linked)).toEqual(['vendor/sub']);
         } finally { release(); await held; }
-      });
+      }, linked);
     } finally { spy.mockRestore(); syncBuiltinESMExports(); }
   });
 
@@ -1261,7 +1264,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(baseline.dirtyPaths).toEqual([]);
     expect(baseline.workingLayer['asset.bin']).toEqual({ kind: 'regular', mode: '100644', sha256: hash });
     expect(fs.existsSync(marker)).toBe(false);
-    for (const bad of [pointer.replace('size 5', 'size 05'), pointer.replace(`oid sha256:${hash}\nsize 5`, `size 5\noid sha256:${hash}`), `${pointer}extra field\n`]) {
+    for (const bad of [pointer.replace('size 5', 'size 05'), pointer.replace(`oid sha256:${hash}\nsize 5`, `size 5\noid sha256:${hash}`), `${pointer}extra field\n`, pointer.slice(0, -1), pointer.replace(/\n/g, '\r\n')]) {
       const badOid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: bad, encoding: 'utf8' }).trim();
       execFileSync('git', ['update-index', '--cacheinfo', `100644,${badOid},asset.bin`], { cwd: repo });
       execFileSync('git', ['commit', '-m', 'malformed LFS pointer'], { cwd: repo });
