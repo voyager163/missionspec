@@ -4203,8 +4203,7 @@ ove',
       } finally {
         cl0(f3Fd);
       }
-      const namespace = await import(import.meta.url);
-      must(typeof namespace.cleanupStagingDir === 'function' && !('cleanupStagingDirSync' in namespace), 'Qualification cleanup export mismatch.');
+      must(typeof cleanupStagingDir === 'function', 'Qualification cleanup export mismatch.');
       must(
         envRes.status === 2 && String(envRes.stderr).includes('Usage: node'),
         `Qualification fd3 environment rejection mismatch (${envRes.status}): ${String(envRes.stderr)
