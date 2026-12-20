@@ -127,7 +127,7 @@ export async function captureGitTwoLayerSnapshot(
   worktreeRoot: string,
   inheritedDisallowedRoots: readonly string[] = [],
 ): Promise<GitTwoLayerSnapshot> {
-  return withGitObservationScope(() => captureGitTwoLayerSnapshotWithinScope(worktreeRoot, inheritedDisallowedRoots), true);
+  return withGitObservationScope(() => captureGitTwoLayerSnapshotWithinScope(worktreeRoot, inheritedDisallowedRoots), worktreeRoot);
 }
 
 async function captureGitTwoLayerSnapshotWithinScope(

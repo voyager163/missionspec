@@ -1059,9 +1059,14 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
         expect(a.workingLayer['vendor/sub']).toMatchObject({ kind: 'regular', mode: '160000' });
         expect(b.workingLayer['vendor/sub']).toEqual(a.workingLayer['vendor/sub']);
         expect(launches).toBe(4);
-        expect(await getDirtyApplicationPaths(linked)).toEqual([]);
-        fs.writeFileSync(path.join(sub, 'seed.txt'), 'dirty\n');
-        expect(await getDirtyApplicationPaths(linked)).toEqual(['vendor/sub']);
+        let release = () => {};
+        const gate = new Promise<void>((resolve) => { release = resolve; });
+        const held = withGitObservationScope(async () => { await getDirtyApplicationPaths(origin); await gate; }, origin);
+        try {
+          expect(await getDirtyApplicationPaths(linked)).toEqual([]);
+          fs.writeFileSync(path.join(sub, 'seed.txt'), 'dirty\n');
+          expect(await getDirtyApplicationPaths(linked)).toEqual(['vendor/sub']);
+        } finally { release(); await held; }
       });
     } finally { spy.mockRestore(); syncBuiltinESMExports(); }
   });
@@ -1256,6 +1261,14 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(baseline.dirtyPaths).toEqual([]);
     expect(baseline.workingLayer['asset.bin']).toEqual({ kind: 'regular', mode: '100644', sha256: hash });
     expect(fs.existsSync(marker)).toBe(false);
+    for (const bad of [pointer.replace('size 5', 'size 05'), pointer.replace(`oid sha256:${hash}\nsize 5`, `size 5\noid sha256:${hash}`), `${pointer}extra field\n`]) {
+      const badOid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: bad, encoding: 'utf8' }).trim();
+      execFileSync('git', ['update-index', '--cacheinfo', `100644,${badOid},asset.bin`], { cwd: repo });
+      execFileSync('git', ['commit', '-m', 'malformed LFS pointer'], { cwd: repo });
+      expect(await getDirtyApplicationPaths(repo)).toContain('asset.bin');
+    }
+    execFileSync('git', ['update-index', '--cacheinfo', `100644,${oid},asset.bin`], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'restore LFS pointer'], { cwd: repo });
     if (process.platform !== 'win32') {
       fs.chmodSync(resolveSafeWorktreePath(repo, 'asset.bin'), 0o755);
       expect(await getDirtyApplicationPaths(repo)).toEqual(['asset.bin']);

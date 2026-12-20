@@ -12,13 +12,14 @@ import type { CheckoutIdentity } from './types.js';
 const execFileAsync = promisify(execFile);
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 interface ObjectStoreStamp { dev: bigint; ino: bigint; mode: bigint; mtimeNs: bigint; ctimeNs: bigint }
-interface CachedSubmoduleDrift { disallowed: Set<string>; pending: Promise<string[]> }
+interface CachedSubmoduleDrift { disallowed: Set<string>; pending: Promise<string[]>; root: string; completed?: number }
 interface GitObservationScope {
   objectStores: Map<string, Map<string, ObjectStoreStamp>>;
   submoduleDrift: Map<string, CachedSubmoduleDrift[]>;
-  driftOperations: number;
+  sequence: number;
 }
 const observationScopes = new AsyncLocalStorage<GitObservationScope>();
+const driftOperations = new AsyncLocalStorage<{ root: string; started: number }>();
 
 function objectStoreStamp(absPath: string): ObjectStoreStamp {
   const stat = fs.lstatSync(absPath, { bigint: true });
@@ -97,17 +98,15 @@ function verifyObjectStoreSync(gitCommonDir: string, force = false): void {
   throw new MissionSpecError('OPERATION_FAILED', 'Git object store changed while being inspected.');
 }
 
-/** Shares drift and rechecks observed object stores. */
-export async function withGitObservationScope<T>(operation: () => Promise<T>, driftOperation = false): Promise<T> {
+/** Shares active drift and rechecks observed object stores. */
+export async function withGitObservationScope<T>(operation: () => Promise<T>, driftRoot?: string): Promise<T> {
   const current = observationScopes.getStore();
   const run = async (scope: GitObservationScope): Promise<T> => {
-    if (!driftOperation) return operation();
-    scope.driftOperations++;
-    try { return await operation(); }
-    finally { if (--scope.driftOperations === 0) scope.submoduleDrift.clear(); }
+    if (!driftRoot || driftOperations.getStore()) return operation();
+    return driftOperations.run({ root: path.resolve(driftRoot), started: ++scope.sequence }, operation);
   };
   if (current) return run(current);
-  const scope: GitObservationScope = { objectStores: new Map(), submoduleDrift: new Map(), driftOperations: 0 };
+  const scope: GitObservationScope = { objectStores: new Map(), submoduleDrift: new Map(), sequence: 0 };
   return observationScopes.run(scope, async () => {
     const result = await run(scope);
     for (const gitCommonDir of scope.objectStores.keys()) verifyObjectStoreSync(gitCommonDir, true);
@@ -1692,19 +1691,26 @@ export async function detectSubmoduleGitlinkDriftPaths(
     );
     const roots = new Set(disallowed.map((root) => path.resolve(root)));
     const entries = scope.submoduleDrift.get(key) ?? [];
+    const operation = driftOperations.getStore()!;
     // Reuse only traversals that excluded these Git executable roots.
-    const cached = entries.find((entry) => [...roots].every((root) => entry.disallowed.has(root)));
+    const cached = entries.find((entry) => [...roots].every((root) => entry.disallowed.has(root)) &&
+      (entry.completed === undefined || (entry.root === operation.root && operation.started < entry.completed)));
     if (cached) return cached.pending.then((paths) => [...paths]);
-    const pending = detectSubmoduleGitlinkDriftPathsWithinScope(state, disallowed).catch((err: unknown) => {
-      const index = entries.findIndex((entry) => entry.pending === pending);
+    const entry: CachedSubmoduleDrift = { disallowed: roots, root: operation.root, pending: Promise.resolve([]) };
+    entry.pending = detectSubmoduleGitlinkDriftPathsWithinScope(state, disallowed).then((paths) => {
+      entry.completed = ++scope.sequence;
+      return paths;
+    }, (err: unknown) => {
+      const index = entries.indexOf(entry);
       if (index !== -1) entries.splice(index, 1);
       if (entries.length === 0) scope.submoduleDrift.delete(key);
       throw err;
     });
-    entries.push({ disallowed: roots, pending });
+    const pending = entry.pending;
+    entries.push(entry);
     scope.submoduleDrift.set(key, entries);
     return pending.then((paths) => [...paths]);
-  }, true);
+  }, worktreeRoot);
 }
 
 async function detectSubmoduleGitlinkDriftPathsWithinScope(
@@ -1928,18 +1934,12 @@ function parseGitBatchObjects(output: Buffer): Map<string, Buffer> {
 function isCleanKnownLfsWorkingPath(worktreeRoot: string, relPath: string, record: string, pointer: string, fileMode: boolean): boolean {
   const meta = record.slice(0, record.indexOf('\t')).split(/\s+/);
   if (meta[2] !== '0' || !/^(100644|100755)$/.test(meta[0] ?? '') || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(meta[1] ?? '')) return false;
-  const values = new Map<string, string>();
-  for (const line of pointer.trim().split(/\r?\n/)) {
-    const space = line.indexOf(' ');
-    if (space < 1) return false;
-    const key = line.slice(0, space);
-    if (values.has(key)) return false;
-    values.set(key, line.slice(space + 1));
-  }
-  if (values.get('version') !== 'https://git-lfs.github.com/spec/v1') return false;
-  const hash = /^sha256:([0-9a-f]{64})$/.exec(values.get('oid') ?? '')?.[1];
-  const expectedSize = values.get('size') ?? '';
-  if (!hash || !/^\d+$/.test(expectedSize) || !Number.isSafeInteger(Number(expectedSize))) return false;
+  const lines = pointer.split(/\r?\n/);
+  if (lines.at(-1) === '') lines.pop();
+  if (lines.length !== 3 || lines[0] !== 'version https://git-lfs.github.com/spec/v1') return false;
+  const hash = /^oid sha256:([0-9a-f]{64})$/.exec(lines[1] ?? '')?.[1];
+  const expectedSize = /^size (0|[1-9]\d*)$/.exec(lines[2] ?? '')?.[1] ?? '';
+  if (!hash || !expectedSize || !Number.isSafeInteger(Number(expectedSize))) return false;
   const abs = resolveSafeWorktreePath(worktreeRoot, relPath);
   let stat: fs.Stats;
   try { stat = fs.lstatSync(abs); } catch (err: unknown) {

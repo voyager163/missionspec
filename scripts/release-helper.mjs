@@ -533,6 +533,14 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
         if (!sp('EINVAL EBADF ENOTSUP').includes(eCode(e))) throw e;
       }
   },
+  fsyJrn = (fd, leaf) => {
+    try { fsyS(fd); }
+    catch (e) {
+      if (!WIN || !sp('EINVAL ENOTSUP EISDIR').includes(eCode(e))) throw e;
+      const file = opS(leaf, O_RDONLY | NOF);
+      try { fsyS(file); } finally { cl0(file); }
+    }
+  },
   fsyDir = (p) => {
     if (!WIN) {
       let fd = null;
@@ -1435,6 +1443,12 @@ ithub.com repository',
       bad();
     return { ...p, [K_DG]: { ...d } };
   },
+  chkStageContents = (ep, expected) => {
+    const rd = (n, cap) => rdPin(n, ep, undefined, cap), mb = rd(MF, DL_M), m = pMan(utf8(mb)), es = lsS('.');
+    must(sha256(mb) === expected && isSet(es, m) && es.every((n) => okF(lOpt(n))));
+    chkStageSizes(lSt, m);
+    must(eqDig(artDig(rd(m[K_FN], DL_T)), m[K_DG]) && utf8(rd(m[K_CF], DL_C)) === csLine(m[K_DG].sha256, m[K_FN]) && sha256(rd(BF, DL_B)) === m[QUALIFICATION_BUNDLE_SHA_KEY], 'Digest');
+  },
   recoverStageReplacementJournalSync = (pR, fL, rF, wt, x, exL) => {
     const jL = jNm(fL);
     x.cD(x.pSt);
@@ -1479,14 +1493,7 @@ ithub.com repository',
           (_f, s) => {
             try {
               must(sameD(s, st));
-              const ep = pj(pR, l),
-                rd = (fn, cap) => rdPin(fn, ep, undefined, cap),
-                mb = rd(MF, DL_M),
-                m = pMan(utf8(mb)),
-                es = lsS('.');
-              must(sha256(mb) === expM && isSet(es, m) && es.every((fn) => okF(lOpt(fn))));
-              chkStageSizes(lSt, m);
-              must(eqDig(artDig(rd(m[K_FN], DL_T)), m[K_DG]) && utf8(rd(m[K_CF], DL_C)) === csLine(m[K_DG].sha256, m[K_FN]) && sha256(rd(BF, DL_B)) === m[QUALIFICATION_BUNDLE_SHA_KEY]);
+              chkStageContents(pj(pR, l), expM);
             } catch {
               badJrn();
             }
@@ -1580,10 +1587,10 @@ ithub.com repository',
       inPar(pR, tb.pd, tb.pi, rF, (x) => {
         const recSt = recoverStageReplacementJournalSync(pR, fL, rF, tb.w, x, tL),
           { pFd, pSt, cD, mS } = x,
-          chkT = () => {
+          chkT = (contents = false) => {
             cD(pSt);
             reqIno(chkPrv(lOpt(tL), rT), tb.dd, tb.di, bd);
-            x.inD(tL, () => chkStageSizes(lSt, m), bd);
+            x.inD(tL, () => contents ? chkStageContents(rT, mR.sha256) : chkStageSizes(lSt, m), bd);
           },
           f0 = (chkT(), assertStageEmptyOrAbsentSync(x, fL, rF));
         if (f0) {
@@ -1595,7 +1602,7 @@ ithub.com repository',
             keepTmp: !!hk?.skipRollback,
             afterTmp: (t) => hk?.onAfterJournalTmpWrite?.({ ...ev, tmpJournalLeaf: t }),
           });
-          fsyFd(pFd);
+          fsyJrn(pFd, jL);
           let st = 0,
             jLv = 1;
           try {
@@ -1605,7 +1612,7 @@ ithub.com repository',
             rnS(fL, bk);
             st = 1;
             hk?.onAfterStageBackupRename?.(ev);
-            chkT();
+            chkT(true);
             if (lOpt(fL) || !dIno(lOpt(bk), f0.dev, f0.ino)) badJrn();
             rnS(tL, fL);
             st = 2;
@@ -1638,7 +1645,7 @@ ithub.com repository',
             throw er;
           }
         } else {
-          chkT();
+          chkT(true);
           if (lOpt(fL)) bd();
           rnS(tL, fL);
           fsyFd(pFd);

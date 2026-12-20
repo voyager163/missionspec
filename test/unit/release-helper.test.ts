@@ -464,6 +464,14 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
     be(removed, T);
     if (IS_POSIX) be(synced, T);
     isGone(journal);
+    const before = aTmp('journal-flush'),
+      old = (mk7(before), inoOf(before));
+    let armed = F;
+    await isolatedRelease(
+      { fsyncSync: (fd: number) => { if (armed) throw fsError('EINVAL'); return fs.fsyncSync(fd); } },
+      (h) => rj(packStage(h, r, before, { onAfterJournalTmpWrite: () => (armed = T) }), /EINVAL/),
+    );
+    be(inoOf(before), old);
     if (!IS_POSIX) return;
     const second = aTmp('journal-fsync'),
       j2 = `${second}${JSFX}`,
@@ -587,6 +595,8 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
     await rj(getRepo().pack({ sd: checksum, hooks: { [H_BBK]: (e: Opts) => rewrRo(pj(dn(checksum), e[K_NL], CS), 'x'.repeat(DL_C + 1)) } }), new RegExp(`Size>${DL_C}: ${CS.replace('.', '\\.')}`));
     be(inoOf(checksum), original);
     goneAll([cj, `${checksum}.lock`]);
+    await rj(getRepo().pack({ sd: checksum, hooks: { [H_ABK]: (e: Opts) => { const p = pj(dn(checksum), e[K_NL], CS); rewrRo(p, 'x'.repeat(rFile(p).length)); } } }), /Digest/);
+    be(inoOf(checksum), original);
   });
 
   it('fails closed when hardlinks are unavailable and never replaces a concurrent journal or lock', async () => {
