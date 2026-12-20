@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import childProcessDefault, { execFileSync } from 'node:child_process';
 import fsDefault from 'node:fs';
 import * as fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -31,6 +31,7 @@ import {
   resolveHeadSha,
   resolveSourceCheckout,
   runGit,
+  withGitObservationScope,
 } from '../../src/core/git-observer.js';
 import type { CanonicalRequirement } from '../../src/core/types.js';
 
@@ -1045,7 +1046,19 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.mkdirSync(path.dirname(subAdmin), { recursive: true });
     execFileSync('git', ['clone', `--separate-git-dir=${subAdmin}`, origin, sub], { cwd: linked });
     expect(await getDirtyApplicationPaths(linked)).toEqual([]);
-    expect((await captureGitTwoLayerSnapshot(linked)).workingLayer['vendor/sub']).toMatchObject({ kind: 'regular', mode: '160000' });
+    const original = childProcessDefault.spawn;
+    let launches = 0;
+    const spy = vi.spyOn(childProcessDefault, 'spawn').mockImplementation((...args) => {
+      if (Array.isArray(args[1]) && args[1].some((arg) => arg === 'ls-files' || arg === 'ls-tree')) launches++;
+      return Reflect.apply(original, childProcessDefault, args);
+    });
+    syncBuiltinESMExports();
+    try {
+      const [a, b] = await withGitObservationScope(() => Promise.all([captureGitTwoLayerSnapshot(linked), captureGitTwoLayerSnapshot(linked)]));
+      expect(a.workingLayer['vendor/sub']).toMatchObject({ kind: 'regular', mode: '160000' });
+      expect(b.workingLayer['vendor/sub']).toEqual(a.workingLayer['vendor/sub']);
+      expect(launches).toBe(4);
+    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
   });
 
   it('excludes nested MissionSpec metadata from submodule dirtiness and snapshots', async () => {
@@ -1303,6 +1316,9 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     });
     syncBuiltinESMExports();
     try {
+      expect(await resolveHeadSha(repo)).toBeTruthy();
+      expect(await resolveSourceCheckout(repo)).toEqual({ kind: 'branch', ref: 'refs/heads/main' });
+      expect(scans).toBe(0);
       expect(await getDirtyApplicationPaths(repo)).toEqual([]);
       expect([2, 3]).toContain(scans);
     } finally {
@@ -1310,4 +1326,5 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       syncBuiltinESMExports();
     }
   });
+
 });

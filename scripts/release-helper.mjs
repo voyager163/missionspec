@@ -100,9 +100,7 @@ s-runner/_work/_tool/',
     return { bin, args: [], safePath };
   }
   const nodeBin = node();
-  const npmBin =
-    find(WIN ? ['npm.exe', 'npm.cmd'] : ['npm']) ??
-    (nodeBin ? (trusted(pj(dn(nodeBin), 'npm')) ?? trusted(pj(dn(nodeBin), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), false)) : null);
+  const npmBin = find(WIN ? ['npm.exe', 'npm.cmd'] : ['npm']) ?? (nodeBin ? (trusted(pj(dn(nodeBin), 'npm')) ?? trusted(pj(dn(nodeBin), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), false)) : null);
   must(nodeBin, 'Unable to locate trusted system Node executable');
   must(npmBin, 'Unable to locate trusted system npm executable; install npm in a directory whose parents are not group- or world-writable');
   if (WIN && lc(npmBin).endsWith('.cmd')) {
@@ -852,9 +850,7 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
   rdAuto = (rt, rel, pfx, m) => (isDef(m) ? rdCap(rt, rel, pfx, m) : rdWt(rt, rel, pfx)),
   rdFile = (rt, rel, pfx, m) => {
     const r = hasTxt(rt) ? pres(rt) : '';
-    return !r || !getBind(r)[1]
-      ? rdAuto(rt, rel, pfx, m)
-      : inStg(r, () => (!isDef(pfx) && hasTxt(rel) && !/[\\/]/.test(rel) ? wSha(rdPin(rel, r, undefined, m)) : rdAuto('.', rel, pfx, m)));
+    return !r || !getBind(r)[1] ? rdAuto(rt, rel, pfx, m) : inStg(r, () => (!isDef(pfx) && hasTxt(rel) && !/[\\/]/.test(rel) ? wSha(rdPin(rel, r, undefined, m)) : rdAuto('.', rel, pfx, m)));
   },
   wrStage = (sd, fn, c, exp) => {
     chkNm(fn);
@@ -948,12 +944,7 @@ ess'
         .split(/\r?\n/)
         .forEach((l, i) => {
           const t = l.trim();
-          if (
-            t &&
-            !/^[#;]/.test(t) &&
-            /registry|^\/\/|\/\/[^/]+:|(?:^|:|_)(?:auth|token|password)/i.test(t) &&
-            !/^(?:@msn-control:)?registry=https:\/\/registry\.npmjs\.org\/?$/.test(t)
-          )
+          if (t && !/^[#;]/.test(t) && /registry|^\/\/|\/\/[^/]+:|(?:^|:|_)(?:auth|token|password)/i.test(t) && !/^(?:@msn-control:)?registry=https:\/\/registry\.npmjs\.org\/?$/.test(t))
             fail(`Bad registry in .npmrc at line ${i + 1}`);
         });
     }
@@ -1113,10 +1104,7 @@ ithub.com repository',
     chkAnc(ex, rt, gc, wtB.headOid, hc ? reqSha(hc, HEAD_COMMIT_KEY) : hdSha(ex, rt, gc));
     const tP = tarMan(tgz);
     chkPub(tP);
-    must(
-      tP.name === pN && tP.version === pV && !tP.private && !wP.private && sp('publishConfig repository bin').every((k) => jcs(tP[k] ?? null) === jcs(wP[k] ?? null)),
-      'Tarball package/package.json mismatch',
-    );
+    must(tP.name === pN && tP.version === pV && !tP.private && !wP.private && sp('publishConfig repository bin').every((k) => jcs(tP[k] ?? null) === jcs(wP[k] ?? null)), 'Tarball package/package.json mismatch');
     return { raw: [tgz, csB, bB], shas: [act.sha256, cS, bS] };
   },
   tmpParOf = (o) => o.snapshotParentDir ?? (hasTxt(o.env?.TMPDIR) ? o.env.TMPDIR : undefined),
@@ -1500,11 +1488,7 @@ ithub.com repository',
                 es = lsS('.');
               must(sha256(mb) === expM && isSet(es, m) && es.every((fn) => okF(lOpt(fn))));
               chkStageSizes(lSt, m);
-              must(
-                eqDig(artDig(rd(m[K_FN], DL_T)), m[K_DG]) &&
-                  utf8(rd(m[K_CF], DL_C)) === csLine(m[K_DG].sha256, m[K_FN]) &&
-                  sha256(rd(BF, DL_B)) === m[QUALIFICATION_BUNDLE_SHA_KEY],
-              );
+              must(eqDig(artDig(rd(m[K_FN], DL_T)), m[K_DG]) && utf8(rd(m[K_CF], DL_C)) === csLine(m[K_DG].sha256, m[K_FN]) && sha256(rd(BF, DL_B)) === m[QUALIFICATION_BUNDLE_SHA_KEY]);
             } catch {
               badJrn();
             }
@@ -1724,13 +1708,7 @@ ithub.com repository',
         }).shas[2] === post[QUALIFICATION_BUNDLE_SHA_KEY],
         'Drifted',
       );
-      const sd = commitStageSync(
-          tmp,
-          loc,
-          rt,
-          () => must(rdFile(rt, KPJ).sha256 === post[K_PJ] && rdFile(rt, BREL, QD).sha256 === post[QUALIFICATION_BUNDLE_SHA_KEY], 'Drifted'),
-          hk,
-        ),
+      const sd = commitStageSync(tmp, loc, rt, () => must(rdFile(rt, KPJ).sha256 === post[K_PJ] && rdFile(rt, BREL, QD).sha256 === post[QUALIFICATION_BUNDLE_SHA_KEY], 'Drifted'), hk),
         at = (n) => pj(sd, n);
       tmp = null;
       return {
@@ -1808,13 +1786,7 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
           pE[`npm_config_${k}`] = pE[`NPM_CONFIG_${k.toUpperCase()}`] = [REG, pub.uCfg, pub.gCfg][i];
         });
         await withSrv(tgz, sa[K_FN], async (u) =>
-          runC(
-            ex,
-            npm.bin,
-            [...npm.args, ...sp(`stage publish ${u} --provenance --access public --registry ${REG} --@msn-control:registry=${REG} --${KU}`), pub.uCfg, `--${KG}`, pub.gCfg],
-            pub.cwd,
-            pE,
-          ),
+          runC(ex, npm.bin, [...npm.args, ...sp(`stage publish ${u} --provenance --access public --registry ${REG} --@msn-control:registry=${REG} --${KU}`), pub.uCfg, `--${KG}`, pub.gCfg], pub.cwd, pE),
         );
       });
       return { action: 'staged-publish', registryUrl: url };
@@ -1822,10 +1794,7 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
     must(res.status === 200, `HTTP ${res.status}`);
     const body = await res.text(),
       m = (revTag(rt, env, t0, ex, v.shas[2]), verifyStageArtifactsSync(sCtx), pJson(body, url));
-    must(
-      (!isDef(m?.name) || m.name === t0[K_PN]) && (!isDef(m?.version) || m.version === t0[K_PV]) && m?.dist?.shasum === dg.sha1 && m?.dist?.integrity === dg.integrity,
-      'Npm digest',
-    );
+    must((!isDef(m?.name) || m.name === t0[K_PN]) && (!isDef(m?.version) || m.version === t0[K_PV]) && m?.dist?.shasum === dg.sha1 && m?.dist?.integrity === dg.integrity, 'Npm digest');
     return { action: A_VE, registryUrl: url };
   },
   mkGhEnv = (s, d, p) => {
@@ -1901,10 +1870,7 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
           revTag(rt, env, t0, ex, v.shas[2]);
           chkRem();
         },
-        chkR = (r, dr2, eid) =>
-          isObj(r) && safeId(r.id) && (!eid || r.id === eid) && isArr(r.assets) && typeof r.draft === 'boolean' && (!isDef(dr2) || r.draft === dr2) && r.tag_name === tag
-            ? r
-            : badR(),
+        chkR = (r, dr2, eid) => (isObj(r) && safeId(r.id) && (!eid || r.id === eid) && isArr(r.assets) && typeof r.draft === 'boolean' && (!isDef(dr2) || r.draft === dr2) && r.tag_name === tag ? r : badR()),
         byId = (i, d) => chkR(api(`${relP}/${i}`), d, i),
         tagR = () => {
           try {
@@ -1941,12 +1907,9 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
           return rel2.assets;
         },
         starter = (a, n, b, sh, rel2) => {
-          if (!rel2.draft)
-            badA(n, `starter asset ${a.id} is not in a draft release (${repo}@${tag}); refusing automatic deletion; inspect the release and asset before manual recovery`);
-          if (a.size !== undefined && a.size !== null && (!Number.isSafeInteger(a.size) || a.size < 0 || a.size > b.byteLength))
-            badA(n, `untrusted starter asset ${a.id} size; refusing automatic deletion`);
-          if (a.digest !== undefined && a.digest !== null && a.digest !== '' && a.digest !== sh && a.digest !== `sha256:${sh}`)
-            badA(n, `untrusted starter asset ${a.id} digest; refusing automatic deletion`);
+          if (!rel2.draft) badA(n, `starter asset ${a.id} is not in a draft release (${repo}@${tag}); refusing automatic deletion; inspect the release and asset before manual recovery`);
+          if (a.size !== undefined && a.size !== null && (!Number.isSafeInteger(a.size) || a.size < 0 || a.size > b.byteLength)) badA(n, `untrusted starter asset ${a.id} size; refusing automatic deletion`);
+          if (a.digest !== undefined && a.digest !== null && a.digest !== '' && a.digest !== sh && a.digest !== `sha256:${sh}`) badA(n, `untrusted starter asset ${a.id} digest; refusing automatic deletion`);
           return a.id;
         },
         miss = (rel2) => {
@@ -1996,14 +1959,7 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
             runIn(
               ex,
               ghTool.bin,
-              [
-                ...sp(`api --method POST https://uploads.github.com/${relP}/${id}/assets?name=${enc(n)} -H`),
-                `Content-Type: ${OCT}`,
-                '-H',
-                `Content-Length: ${b.byteLength}`,
-                '--input',
-                '-',
-              ],
+              [...sp(`api --method POST https://uploads.github.com/${relP}/${id}/assets?name=${enc(n)} -H`), `Content-Type: ${OCT}`, '-H', `Content-Length: ${b.byteLength}`, '--input', '-'],
               cwd,
               gE,
               b,
