@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { MissionSpecError } from '../cli/errors.js';
 import {
   detectSubmoduleGitlinkDriftPaths,
   findCleanLfsWorkingPaths,
@@ -121,9 +122,22 @@ async function captureGitTwoLayerSnapshotWithinScope(
   const disallowedRoots = Array.from(
     new Set([...inheritedDisallowedRoots, dirs.worktreeRoot, dirs.gitAdminDir]),
   );
-  const [headSha, sourceCheckout, lsFilesRes, statusRes, submoduleDriftPaths] = await Promise.all([
+  const [headSha, sourceCheckout] = await Promise.all([
     resolveHeadSha(worktreeRoot, disallowedRoots),
     resolveSourceCheckout(worktreeRoot, disallowedRoots),
+  ]);
+  const indexStamp = () => {
+    try {
+      const s = fs.lstatSync(path.join(dirs.gitAdminDir, 'index'), { bigint: true });
+      if (s.isSymbolicLink()) throw new MissionSpecError('OPERATION_FAILED', 'Git index became a symlink during snapshot.');
+      return `${s.dev}:${s.ino}:${s.mtimeNs}:${s.ctimeNs}:${s.size}`;
+    } catch (err: unknown) {
+      if (err && typeof err === 'object' && 'code' in err && err.code === 'ENOENT') return null;
+      throw err;
+    }
+  };
+  const beforeIndex = indexStamp();
+  const [lsFilesRes, statusRes, submoduleDriftPaths] = await Promise.all([
     runGit(worktreeRoot, ['ls-files', '-z', '--stage'], { disallowedRoots }),
     runGit(
       worktreeRoot,
@@ -359,6 +373,10 @@ async function captureGitTwoLayerSnapshotWithinScope(
   }
 
   const dirtyPaths = Array.from(statusTouchedPaths).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const [endHead, endCheckout] = await Promise.all([resolveHeadSha(worktreeRoot, disallowedRoots), resolveSourceCheckout(worktreeRoot, disallowedRoots)]);
+  if (endHead !== headSha || JSON.stringify(endCheckout) !== JSON.stringify(sourceCheckout) || indexStamp() !== beforeIndex) {
+    throw new MissionSpecError('OPERATION_FAILED', 'Git checkout or index changed during snapshot.');
+  }
 
   return {
     headSha,

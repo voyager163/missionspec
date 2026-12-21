@@ -409,7 +409,7 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
     expect(exists(`${orphan}${JSFX}.tmp-${DP2}`)).toBe(false);
   });
 
-  it('rejects checkout drift during downloaded-stage ancestry verification', () => {
+  it('rejects checkout drift during downloaded-stage ancestry verification', async () => {
     const r = mkRepo(), source = downloadFixture(r), sd = aTmp('checkout-drift'), base = gitIn(r.root, 'rev-parse', 'HEAD~1'), ex = r.mEx();
     const drift = asEx((b: S, a: S[], o?: Opts) => {
       const out = ex(b, a, o);
@@ -418,6 +418,19 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
     });
     th(() => prepDl(source, sd, r.root, r.tagEnv, {}, drift), /HEAD/);
     isGone(sd);
+    co(r.root, '-f', '--detach', r.head);
+    be(prepDl(source, sd, r.root, r.tagEnv, {}, ex), rp(sd));
+    th(() => prepDl(source, sd, r.root, r.tagEnv, {}, drift), /Drifted|HEAD/);
+    co(r.root, '-f', '--detach', r.head);
+    const packed = aTmp('pack-checkout-drift');
+    let merges = 0;
+    const packDrift = asEx((b: S, a: S[], o?: Opts) => {
+      const out = ex(b, a, o);
+      if (isGitBin(b) && a[0] === 'merge-base' && ++merges === 3) co(r.root, '-f', '--detach', base);
+      return out;
+    });
+    await rj(r.pack({ sd: packed, ex: packDrift }), /HEAD|Drifted/);
+    isGone(packed);
   });
 
   const packStage = (h: any, r: Repo, sd: S, hooks?: Opts) => h.packAndStageReleaseArtifacts({ realRoot: r.root, env: r.tagEnv, stageDir: sd, packageVersion: VER, execFileImpl: r.mEx(), hooks });

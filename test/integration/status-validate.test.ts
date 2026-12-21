@@ -1109,7 +1109,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     execFileSync('git', ['update-index', '--skip-worktree', '--', 'vendor/sub'], { cwd: linked });
     expect(await getDirtyApplicationPaths(linked)).toEqual([]);
     expect((await captureGitTwoLayerSnapshot(linked)).dirtyPaths).toEqual([]);
-  });
+  }, 60000);
 
   it('accepts a populated linked worktree backed by a bare repository', async () => {
     const origin = makeInitializedRepo(), holder = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-bare-linked-')));
@@ -1122,6 +1122,35 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     execFileSync('git', ['--git-dir', bare, 'worktree', 'add', linked, 'main'], { cwd: holder });
     expect(await getDirtyApplicationPaths(linked)).toEqual([]);
     expect((await captureGitTwoLayerSnapshot(linked)).headSha).toBe(await resolveHeadSha(linked));
+  });
+
+  it('rejects checkout and index drift while a snapshot is collecting', async () => {
+    const repo = makeInitializedRepo();
+    fs.writeFileSync(path.join(repo, 'seed.txt'), 'seed\n');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'seed'], { cwd: repo });
+    let release!: () => void, reached!: () => void, delayed = false;
+    const gate = new Promise<void>((r) => { release = r; }), ready = new Promise<void>((r) => { reached = r; }), original = childProcessDefault.spawn;
+    const spy = vi.spyOn(childProcessDefault, 'spawn').mockImplementation((...args) => {
+      const child = Reflect.apply(original, childProcessDefault, args);
+      if (!delayed && args[2]?.cwd === repo && Array.isArray(args[1]) && args[1].includes('ls-files')) {
+        delayed = true;
+        child.on = new Proxy(child.on, { apply(target, self, values) {
+          if (values[0] === 'close') { reached(); return Reflect.apply(target, self, ['close', (...event: unknown[]) => gate.then(() => values[1](...event))]); }
+          return Reflect.apply(target, self, values);
+        } });
+      }
+      return child;
+    });
+    syncBuiltinESMExports();
+    try {
+      const pending = captureGitTwoLayerSnapshot(repo);
+      await ready;
+      fs.writeFileSync(path.join(repo, 'next.txt'), 'next\n');
+      execFileSync('git', ['add', 'next.txt'], { cwd: repo });
+      execFileSync('git', ['commit', '-m', 'advance'], { cwd: repo });
+      release(); await expect(pending).rejects.toThrow(/checkout or index changed/);
+    } finally { release(); spy.mockRestore(); syncBuiltinESMExports(); }
   });
 
   it('excludes nested MissionSpec metadata from submodule dirtiness and snapshots', async () => {

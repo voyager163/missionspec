@@ -5056,6 +5056,7 @@ tion package identity mismatch.',
         validateSignatureRequest(r, lws(), j, hSha, kPm);
         rQT(r, sg0, j, BDF, QDR, (b) => cLP(r, lws(), cSg(b, hSha, kPm), j), pSha === null ? null : fmt === FLG ? (b) => must(sh2(b) === pSha && iPr(b, kPm).fmt === FLG) : (b) => cSg(b, pH, kPm));
         if (j.phase === 'committing') {
+          pnD(r, QDR, void 0, (fd) => { const leaf = bn(BDF), file = fs.openSync(leaf, O_RDWR | O_NOFOLLOW); try { fs.fsyncSync(file); } finally { cl0(file); } fsJ(fd, leaf); });
           validateSignatureRequest(r, lws(), j, hSha, kPm);
           if (hRl(r, RQF, RTD)) {
             rememberQualificationRequest(r, j.requestSha256, rBy(r, RQF, RTD));

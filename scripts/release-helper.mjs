@@ -1721,7 +1721,9 @@ ithub.com repository',
         }).shas[2] === post[QUALIFICATION_BUNDLE_SHA_KEY],
         'Drifted',
       );
-      const sd = commitStageSync(tmp, loc, rt, () => must(rdFile(rt, KPJ).sha256 === post[K_PJ] && rdFile(rt, BREL, QD).sha256 === post[QUALIFICATION_BUNDLE_SHA_KEY], 'Drifted'), hk),
+      must(post[HEAD_COMMIT_KEY] === hdSha(ex ?? exSync, rt, gitCtx(rt, env)), `${HEAD_COMMIT_KEY}!=HEAD`);
+      const stamp = checkoutStamp(rt);
+      const sd = commitStageSync(tmp, loc, rt, () => must(checkoutStamp(rt) === stamp, 'Drifted'), hk),
         at = (n) => pj(sd, n);
       tmp = null;
       return {
@@ -1840,7 +1842,9 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
       }
       const recoveredManifest = readStageManifestSync(loc.rF, m, rt);
       must(jcs(recoveredManifest) === jcs(m), 'Recovered release stage mismatch');
+      const stamp = checkoutStamp(rt);
       verifyStageArtifactsSync({ ...m, [K_RR]: rt, [K_SD]: loc.rF, env, [K_EX]: ex });
+      must(m[HEAD_COMMIT_KEY] === hdSha(ex, rt, gitCtx(rt, env)) && checkoutStamp(rt) === stamp, 'Drifted');
       return loc.rF;
     }
     let tmp = mkSib(loc.pR, PF_D, rt, loc.pSt);

@@ -238,6 +238,22 @@ describe('qualification signature recovery', () => {
     } finally { sync.mockRestore(); syncBuiltinESMExports(); }
   });
 
+  it('flushes an installed bundle directory before retiring a committing journal', async () => {
+    const f = await fixture(), next = pretty(f.signed()), staged = stage(f, { next, live: next }), target = path.join(f.root, 'docs', 'qualification');
+    const real = fsDefault.fsyncSync;
+    let armed = false;
+    const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
+      if (armed || (process.cwd() === target && fs.fstatSync(fd).isDirectory())) { armed = true; throw Object.assign(Error('EINVAL'), { code: 'EINVAL' }); }
+      return real(fd);
+    });
+    syncBuiltinESMExports();
+    try {
+      await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/EINVAL/);
+      expect(read(f.root, bundleRel)).toBe(next);
+      expect(fs.existsSync(staged.journalPath)).toBe(true);
+    } finally { sync.mockRestore(); syncBuiltinESMExports(); }
+  });
+
   it('rejects a live request that does not match the staged signed payload and preserves the journal and bundle', async () => {
     const f = await fixture(),
       next = pretty(f.signed(f.alternate)),
