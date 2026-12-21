@@ -17,6 +17,7 @@ import {
 } from '../../src/index.js';
 import {
   computeApplicationTreeDigest,
+  detectSubmoduleGitlinkDrift,
   findCleanLfsWorkingPaths,
   indexHasSplitLinkExtension,
   parseAndAssertSupportedGitVersion,
@@ -771,6 +772,10 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
         env: { ...process.env, PATH: prevPath },
       });
       expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
+      const staged = await detectSubmoduleGitlinkDrift(parentRepo);
+      expect(staged.stagedPaths).toContain('vendor/sub');
+      expect(staged.workingPaths).not.toContain('vendor/sub');
+      expect((await captureGitTwoLayerSnapshot(parentRepo)).dirtyPaths).toContain('vendor/sub');
       expect(fs.existsSync(subMarker)).toBe(false);
 
       // Commit staged gitlink in parent, then replace/remove vendor/sub checkout -> must report dirty (F-004)
@@ -1168,7 +1173,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const spy = vi.spyOn(fsDefault, 'lstatSync').mockImplementation((...args) => {
       if (samePath(args[0], dotGit)) {
         const stack = new Error().stack ?? '';
-        if (stack.includes('detectSubmoduleGitlinkDriftPathsWithinScope')) sawDrift = true;
+        if (stack.includes('detectSubmoduleGitlinkDriftWithinScope')) sawDrift = true;
         else if (sawDrift && !changed && stack.includes('captureGitTwoLayerSnapshotWithinScope')) {
           changed = true;
           fs.writeFileSync(file, 'dirty\n');
@@ -1184,6 +1189,48 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       expect(snapshot.dirtyPaths).toEqual(['vendor/sub']);
       expect(snapshot.workingLayer['vendor/sub']).not.toEqual(baseline.workingLayer['vendor/sub']);
     } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+  });
+
+  it('rechecks nested index, checkout, and status after recursive capture completes', async () => {
+    const origin = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(origin, 'seed.txt'), 'seed\n');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: origin });
+    execFileSync('git', ['commit', '-m', 'submodule seed'], { cwd: origin });
+    const parent = makeInitializedRepo();
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub'], { cwd: parent });
+    fs.writeFileSync(resolveSafeWorktreePath(parent, 'z.txt'), 'parent\n');
+    execFileSync('git', ['add', 'z.txt'], { cwd: parent });
+    execFileSync('git', ['commit', '-m', 'register submodule'], { cwd: parent });
+    const sub = resolveSafeWorktreePath(parent, 'vendor/sub'), parentFile = resolveSafeWorktreePath(parent, 'z.txt');
+    execFileSync('git', ['branch', 'sibling'], { cwd: sub });
+    const mutations = [
+      {
+        apply: () => execFileSync('git', ['update-index', '--assume-unchanged', 'seed.txt'], { cwd: sub }),
+        restore: () => execFileSync('git', ['update-index', '--no-assume-unchanged', 'seed.txt'], { cwd: sub }),
+      },
+      {
+        apply: () => execFileSync('git', ['switch', 'sibling'], { cwd: sub }),
+        restore: () => execFileSync('git', ['switch', 'main'], { cwd: sub }),
+      },
+      {
+        apply: () => fs.writeFileSync(path.join(sub, 'new.txt'), 'new\n'),
+        restore: () => fs.unlinkSync(path.join(sub, 'new.txt')),
+      },
+    ];
+    for (const mutation of mutations) {
+      const real = fsDefault.openSync;
+      let changed = false;
+      const spy = vi.spyOn(fsDefault, 'openSync').mockImplementation((...args) => {
+        if (!changed && samePath(args[0], parentFile)) { changed = true; mutation.apply(); }
+        return Reflect.apply(real, fsDefault, args);
+      });
+      syncBuiltinESMExports();
+      try {
+        await expect(captureGitTwoLayerSnapshot(parent)).rejects.toThrow(/Git (checkout or index|working tree) changed during snapshot/);
+        expect(changed).toBe(true);
+      } finally { spy.mockRestore(); syncBuiltinESMExports(); mutation.restore(); }
+    }
+    expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual([]);
   });
 
   it('excludes nested MissionSpec metadata from submodule dirtiness and snapshots', async () => {

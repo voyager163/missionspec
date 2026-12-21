@@ -13,7 +13,8 @@ const execFileAsync = promisify(execFile);
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 const FATAL_PATH_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 interface ObjectStoreStamp { dev: bigint; ino: bigint; mode: bigint; mtimeNs: bigint; ctimeNs: bigint }
-interface CachedSubmoduleDrift { disallowed: Set<string>; pending: Promise<string[]>; root: string; started: number }
+export interface SubmoduleGitlinkDrift { stagedPaths: string[]; workingPaths: string[]; dirtyPaths: string[] }
+interface CachedSubmoduleDrift { disallowed: Set<string>; pending: Promise<SubmoduleGitlinkDrift>; root: string; started: number }
 interface GitObservationScope {
   objectStores: Map<string, Map<string, ObjectStoreStamp>>;
   submoduleDrift: Map<string, CachedSubmoduleDrift[]>;
@@ -1680,11 +1681,11 @@ async function streamNulGitlinkRecords(
   return gitlinks;
 }
 
-/** Returns root-relative dirty gitlinks; shares nested traversals. */
-export async function detectSubmoduleGitlinkDriftPaths(
+/** Returns root-relative staged and working gitlinks; shares nested traversals. */
+export async function detectSubmoduleGitlinkDrift(
   worktreeRoot: string,
   inheritedDisallowedRoots: readonly string[] = [],
-): Promise<string[]> {
+): Promise<SubmoduleGitlinkDrift> {
   return withGitObservationScope(() => {
     const state = inspectRepositoryGitConfigSync(worktreeRoot);
     const scope = observationScopes.getStore()!;
@@ -1698,9 +1699,10 @@ export async function detectSubmoduleGitlinkDriftPaths(
     // Reuse only traversals that excluded these Git executable roots.
     const cached = entries.find((entry) => [...roots].every((root) => entry.disallowed.has(root)) &&
       entry.root === operation.root && operation.started <= entry.started);
-    if (cached) return cached.pending.then((paths) => [...paths]);
-    const entry: CachedSubmoduleDrift = { disallowed: roots, root: operation.root, started: ++scope.sequence, pending: Promise.resolve([]) };
-    entry.pending = detectSubmoduleGitlinkDriftPathsWithinScope(state, disallowed).catch((err: unknown) => {
+    const copy = (drift: SubmoduleGitlinkDrift): SubmoduleGitlinkDrift => ({ stagedPaths: [...drift.stagedPaths], workingPaths: [...drift.workingPaths], dirtyPaths: [...drift.dirtyPaths] });
+    if (cached) return cached.pending.then(copy);
+    const entry: CachedSubmoduleDrift = { disallowed: roots, root: operation.root, started: ++scope.sequence, pending: Promise.resolve({ stagedPaths: [], workingPaths: [], dirtyPaths: [] }) };
+    entry.pending = detectSubmoduleGitlinkDriftWithinScope(state, disallowed).catch((err: unknown) => {
       const index = entries.indexOf(entry);
       if (index !== -1) entries.splice(index, 1);
       if (entries.length === 0) scope.submoduleDrift.delete(key);
@@ -1709,14 +1711,18 @@ export async function detectSubmoduleGitlinkDriftPaths(
     const pending = entry.pending;
     entries.push(entry);
     scope.submoduleDrift.set(key, entries);
-    return pending.then((paths) => [...paths]);
+    return pending.then(copy);
   }, worktreeRoot);
 }
 
-async function detectSubmoduleGitlinkDriftPathsWithinScope(
+export async function detectSubmoduleGitlinkDriftPaths(worktreeRoot: string, inheritedDisallowedRoots: readonly string[] = []): Promise<string[]> {
+  return (await detectSubmoduleGitlinkDrift(worktreeRoot, inheritedDisallowedRoots)).dirtyPaths;
+}
+
+async function detectSubmoduleGitlinkDriftWithinScope(
   state: InspectedRepoGitState,
   disallowed: readonly string[],
-): Promise<string[]> {
+): Promise<SubmoduleGitlinkDrift> {
   const headSha = await resolveHeadSha(state.worktreeRoot, disallowed);
   const [indexGitlinks, headGitlinks] = await Promise.all([
     streamNulGitlinkRecords(state, ['ls-files', '--stage', '-t', '-z'], disallowed),
@@ -1724,43 +1730,43 @@ async function detectSubmoduleGitlinkDriftPathsWithinScope(
       ? streamNulGitlinkRecords(state, ['ls-tree', '-r', '-z', 'HEAD'], disallowed)
       : Promise.resolve([]),
   ]);
-  if (indexGitlinks.length === 0 && headGitlinks.length === 0) return [];
+  if (indexGitlinks.length === 0 && headGitlinks.length === 0) return { stagedPaths: [], workingPaths: [], dirtyPaths: [] };
 
-  const dirtySet = new Set<string>();
+  const staged = new Set<string>(), working = new Set<string>();
   const headByPath = new Map<string, string>();
   for (const h of headGitlinks) headByPath.set(h.relPath, h.oid);
   const indexStage0ByPath = new Map<string, string>();
   const skipWorktreePaths = new Set<string>();
   for (const idx of indexGitlinks) {
-    if (idx.stage > 0) dirtySet.add(idx.relPath);
+    if (idx.stage > 0) staged.add(idx.relPath);
     else {
       indexStage0ByPath.set(idx.relPath, idx.oid);
       if (idx.skipWorktree) skipWorktreePaths.add(idx.relPath);
     }
   }
   for (const [relPath, headOid] of headByPath) {
-    if (indexStage0ByPath.get(relPath) !== headOid) dirtySet.add(relPath);
+    if (indexStage0ByPath.get(relPath) !== headOid) staged.add(relPath);
   }
   for (const [relPath] of indexStage0ByPath) {
-    if (!headByPath.has(relPath)) dirtySet.add(relPath);
+    if (!headByPath.has(relPath)) staged.add(relPath);
   }
 
   for (const [subRelPath, expectedOid] of indexStage0ByPath) {
     const subDir = resolveWorktreeObservationPath(state.worktreeRoot, subRelPath);
-    if (!subDir) { dirtySet.add(subRelPath); continue; }
+    if (!subDir) { working.add(subRelPath); continue; }
     let subPathStat: fs.Stats | null = null;
     try {
       subPathStat = fs.lstatSync(subDir);
     } catch (err: unknown) {
       const code = err && typeof err === 'object' && 'code' in err ? err.code : '';
       if (code === 'ENOENT') {
-        if (!skipWorktreePaths.has(subRelPath)) dirtySet.add(subRelPath);
+        if (!skipWorktreePaths.has(subRelPath)) working.add(subRelPath);
         continue;
       }
       throw new MissionSpecError('OPERATION_FAILED', `Unable to inspect submodule path "${subRelPath}".`);
     }
     if (!subPathStat.isDirectory() || subPathStat.isSymbolicLink()) {
-      dirtySet.add(subRelPath);
+      working.add(subRelPath);
       continue;
     }
 
@@ -1774,7 +1780,7 @@ async function detectSubmoduleGitlinkDriftPathsWithinScope(
       }
     }
     if (!subDotGitStat) {
-      if (fs.readdirSync(subDir).length > 0) dirtySet.add(subRelPath);
+      if (fs.readdirSync(subDir).length > 0) working.add(subRelPath);
       continue;
     }
     if (subDotGitStat.isSymbolicLink()) {
@@ -1796,7 +1802,7 @@ async function detectSubmoduleGitlinkDriftPathsWithinScope(
         ? headText.toLowerCase()
         : null;
     if (!actualOid || actualOid !== expectedOid) {
-      dirtySet.add(subRelPath);
+      working.add(subRelPath);
       continue;
     }
 
@@ -1817,10 +1823,10 @@ async function detectSubmoduleGitlinkDriftPathsWithinScope(
       records.some((record) => !cleanLfs.has(record.path)) ||
       (await detectSubmoduleGitlinkDriftPaths(subDir, subDisallowed)).some((p) => !metadata(p))
     ) {
-      dirtySet.add(subRelPath);
+      working.add(subRelPath);
     }
   }
-  return Array.from(dirtySet);
+  return { stagedPaths: [...staged], workingPaths: [...working], dirtyPaths: [...new Set([...staged, ...working])] };
 }
 
 export function runGit(

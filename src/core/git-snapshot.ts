@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { MissionSpecError } from '../cli/errors.js';
 import {
-  detectSubmoduleGitlinkDriftPaths,
+  detectSubmoduleGitlinkDrift,
   findCleanLfsWorkingPathObservations,
   isGitExecutableMode,
   readPinnedRegularFileInRootSync,
@@ -133,6 +133,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
   inheritedDisallowedRoots: readonly string[],
   stamps = new Map<string, string | null>(),
   verify = true,
+  verifications: Array<() => Promise<void>> = [],
 ): Promise<GitTwoLayerSnapshot> {
   const dirs = await resolveGitWorktreeDirs(worktreeRoot);
   const disallowedRoots = Array.from(
@@ -153,14 +154,14 @@ async function captureGitTwoLayerSnapshotWithinScope(
     }
   };
   const beforeIndex = indexStamp();
-  const [lsFilesRes, statusRes, submoduleDriftPaths] = await Promise.all([
+  const [lsFilesRes, statusRes, submoduleDrift] = await Promise.all([
     runGit(worktreeRoot, ['ls-files', '-z', '--stage'], { disallowedRoots }),
     runGit(
       worktreeRoot,
       ['status', '-z', '--porcelain=v2', '--untracked-files=all', '--ignore-submodules=all'],
       { disallowedRoots },
     ),
-    detectSubmoduleGitlinkDriftPaths(worktreeRoot, disallowedRoots),
+    detectSubmoduleGitlinkDrift(worktreeRoot, disallowedRoots),
   ]);
 
   const managedSkillHashes = loadManagedSkillHashes(worktreeRoot);
@@ -279,7 +280,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
 
   // All relevant paths = union of tracked files and dirty/untracked paths
   const allPaths = Array.from(
-    new Set<string>([...stageEntriesByPath.keys(), ...statusTouchedPaths, ...submoduleDriftPaths.filter((p) => !isExcludedMissionSpecPath(p))]),
+    new Set<string>([...stageEntriesByPath.keys(), ...statusTouchedPaths, ...submoduleDrift.dirtyPaths.filter((p) => !isExcludedMissionSpecPath(p))]),
   ).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
   const indexLayer: Record<string, IndexPathObservation> = {};
@@ -333,7 +334,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
           if (code !== 'ENOENT') throw err;
         }
         if (dotGitStat) {
-          const subSnap = await captureGitTwoLayerSnapshotWithinScope(subDir, disallowedRoots, stamps, false);
+          const subSnap = await captureGitTwoLayerSnapshotWithinScope(subDir, disallowedRoots, stamps, false, verifications);
           recursivelyObservedGitlinks.add(p);
           const gitlink = entries?.find((entry) => entry.stage === 0 && entry.mode === '160000');
           if (subSnap.dirtyPaths.length > 0 || (gitlink && gitlink.oid !== subSnap.headSha)) statusTouchedPaths.add(p);
@@ -401,17 +402,27 @@ async function captureGitTwoLayerSnapshotWithinScope(
     }
   }
 
-  for (const p of submoduleDriftPaths) {
+  for (const p of submoduleDrift.stagedPaths) {
+    if (!isExcludedMissionSpecPath(p)) statusTouchedPaths.add(p);
+  }
+  for (const p of submoduleDrift.workingPaths) {
     if (!isExcludedMissionSpecPath(p) && !recursivelyObservedGitlinks.has(p)) statusTouchedPaths.add(p);
   }
   const dirtyPaths = Array.from(statusTouchedPaths).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const finalStatus = await runGit(worktreeRoot, ['status', '-z', '--porcelain=v2', '--untracked-files=all', '--ignore-submodules=all'], { disallowedRoots });
-  if (relevantStatus(statusRes.stdout) !== relevantStatus(finalStatus.stdout)) throw new MissionSpecError('OPERATION_FAILED', 'Git working tree changed during snapshot.');
-  const [endHead, endCheckout] = await Promise.all([resolveHeadSha(worktreeRoot, disallowedRoots), resolveSourceCheckout(worktreeRoot, disallowedRoots)]);
-  if (endHead !== headSha || JSON.stringify(endCheckout) !== JSON.stringify(sourceCheckout) || indexStamp() !== beforeIndex) {
-    throw new MissionSpecError('OPERATION_FAILED', 'Git checkout or index changed during snapshot.');
+  const verifyRepository = async (): Promise<void> => {
+    const finalStatus = await runGit(worktreeRoot, ['status', '-z', '--porcelain=v2', '--untracked-files=all', '--ignore-submodules=all'], { disallowedRoots });
+    if (relevantStatus(statusRes.stdout) !== relevantStatus(finalStatus.stdout)) throw new MissionSpecError('OPERATION_FAILED', 'Git working tree changed during snapshot.');
+    const [endHead, endCheckout] = await Promise.all([resolveHeadSha(worktreeRoot, disallowedRoots), resolveSourceCheckout(worktreeRoot, disallowedRoots)]);
+    if (endHead !== headSha || JSON.stringify(endCheckout) !== JSON.stringify(sourceCheckout) || indexStamp() !== beforeIndex) {
+      throw new MissionSpecError('OPERATION_FAILED', 'Git checkout or index changed during snapshot.');
+    }
+  };
+  if (!verify) await verifyRepository();
+  verifications.push(verifyRepository);
+  if (verify) {
+    for (const check of verifications) await check();
+    for (const [abs, stamp] of stamps) if (workingPathStamp(abs) !== stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git working tree changed during snapshot.');
   }
-  if (verify) for (const [abs, stamp] of stamps) if (workingPathStamp(abs) !== stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git working tree changed during snapshot.');
 
   return {
     headSha,
