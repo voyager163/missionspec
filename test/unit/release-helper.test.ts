@@ -433,10 +433,10 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
     isGone(packed);
   });
 
-  const stageCheckout = async (h: any, r: Repo, mode: 'pack' | 'download', sd: S, ex: ExecFn) =>
+  const stageCheckout = async (h: any, r: Repo, mode: 'pack' | 'download', sd: S, ex: ExecFn, hooks?: Opts) =>
     mode === 'pack'
-      ? h.packAndStageReleaseArtifacts({ realRoot: r.root, env: r.tagEnv, stageDir: sd, packageVersion: VER, execFileImpl: ex })
-      : h.prepareDownloadedStageDirSync(downloadFixture(r), sd, r.root, r.tagEnv, {}, ex);
+      ? h.packAndStageReleaseArtifacts({ realRoot: r.root, env: r.tagEnv, stageDir: sd, packageVersion: VER, execFileImpl: ex, hooks })
+      : h.prepareDownloadedStageDirSync(downloadFixture(r), sd, r.root, r.tagEnv, hooks, ex);
   const checkoutMutation = (r: Repo, kind: 'checkout' | 'package') => {
     const pkg = wt(r.root, PJ),
       original = rFile(pkg),
@@ -446,6 +446,25 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
       change: () => kind === 'checkout' ? co(r.root, '-f', '--detach', tip) : wFile(pkg, bCat([original, bufOf('\n')])),
       restore: () => kind === 'checkout' ? co(r.root, '-f', branch) : wFile(pkg, original),
     };
+  };
+  const interruptedStage = async (r: Repo, mode: 'pack' | 'download', sd: S, hook: S) => {
+    mk7(sd);
+    let backup = '',
+      nextIno = '';
+    await rj(
+      stageCheckout(rh, r, mode, sd, r.mEx(), {
+        skipRollback: T,
+        [hook]: (event: Opts) => {
+          backup = pj(dn(sd), event[K_BL]);
+          nextIno = inoOf(hook === H_ABK ? pj(dn(sd), event[K_NL]) : sd);
+          die('interrupted stage');
+        },
+      }),
+      /interrupted stage/,
+    );
+    isHere(`${sd}${JSFX}`);
+    isHere(backup);
+    return { backup, nextIno };
   };
 
   it('rejects checkout and package drift during final staging child processes', async () => {
@@ -507,6 +526,78 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
       be(changed, T);
       be(restored, T);
       goneAll([sd, `${sd}.lock`]);
+    }
+  });
+
+  it('rejects checkout drift during recovered-stage ancestry and HEAD verification without disturbing recovered artifacts', async () => {
+    for (const mode of ['pack', 'download'] as const)
+      for (const hook of [H_ABK, H_ACM])
+        for (const child of ['merge-base', 'HEAD'] as const) {
+          const r = mkRepo(),
+            sd = aTmp(`${mode}-${hook}-${child}`),
+            mutation = checkoutMutation(r, 'checkout'),
+            ex = r.mEx(),
+            { backup, nextIno } = await interruptedStage(r, mode, sd, hook),
+            target = child === 'HEAD' || mode === 'pack' ? 2 : 1;
+          let calls = 0,
+            packs = 0,
+            changed = F;
+          const drift = asEx((b, a, o) => {
+            const out = ex(b, a, o);
+            if (isNpm(b, a) && npmArgs(b, a)[0] === 'pack') packs++;
+            if (isGitBin(b) && (child === 'merge-base' ? a[0] === child : a[0] === 'rev-parse' && a[1] === child) && ++calls === target) {
+              if (child === 'HEAD') be(String(out).trim(), r.head);
+              mutation.change();
+              changed = T;
+            }
+            return out;
+          });
+          await rj(stageCheckout(rh, r, mode, sd, drift), mode === 'pack' && child === 'merge-base' ? /headCommit!=HEAD/ : /Drifted/);
+          be(changed, T);
+          be(calls, target);
+          be(packs, 0);
+          be(inoOf(sd), nextIno);
+          eq(rdMan(sd, r.root).digests, r.digests);
+          be(sha(rFile(pj(sd, TGZ))), r.digests.sha256);
+          goneAll([backup, `${sd}${JSFX}`, `${sd}.lock`]);
+          mutation.restore();
+          be(rdMan(sd, r.vt(), r.root).headCommit, r.head);
+          be(prepDl(downloadFixture(r), sd, r.root, r.tagEnv, {}, ex), rp(sd));
+          be(inoOf(sd), nextIno);
+        }
+  });
+
+  it('rejects recovered-stage artifact drift even if the final HEAD subprocess restores it', async () => {
+    for (const mode of ['pack', 'download'] as const) {
+      const r = mkRepo(),
+        sd = aTmp(`${mode}-recovered-transient-package`),
+        mutation = checkoutMutation(r, 'package'),
+        ex = r.mEx(),
+        { backup, nextIno } = await interruptedStage(r, mode, sd, H_ACM);
+      let merges = 0,
+        heads = 0,
+        changed = F,
+        restored = F;
+      const drift = asEx((b, a, o) => {
+        const out = ex(b, a, o);
+        if (isGitBin(b) && a[0] === 'merge-base' && ++merges === (mode === 'pack' ? 2 : 1)) {
+          mutation.change();
+          changed = T;
+        }
+        if (isGitBin(b) && a[0] === 'rev-parse' && a[1] === 'HEAD' && ++heads === 2 && changed) {
+          mutation.restore();
+          restored = T;
+        }
+        return out;
+      });
+      await rj(stageCheckout(rh, r, mode, sd, drift), /Drifted/);
+      be(changed, T);
+      be(restored, T);
+      be(inoOf(sd), nextIno);
+      be(sha(rFile(pj(sd, TGZ))), r.digests.sha256);
+      goneAll([backup, `${sd}${JSFX}`, `${sd}.lock`]);
+      be(prepDl(downloadFixture(r), sd, r.root, r.tagEnv, {}, ex), rp(sd));
+      be(inoOf(sd), nextIno);
     }
   });
 
