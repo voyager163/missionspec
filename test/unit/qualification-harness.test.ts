@@ -189,6 +189,13 @@ function failFsync(match: (fd: number) => boolean) {
   return { failed: () => failed, restore: () => { sync.mockRestore(); syncBuiltinESMExports(); } };
 }
 
+function directoryFd(fd: number, directory: string): boolean {
+  const stat = fs.fstatSync(fd);
+  if (!stat.isDirectory() || !fs.existsSync(directory)) return false;
+  const expected = fs.statSync(directory);
+  return stat.dev === expected.dev && stat.ino === expected.ino;
+}
+
 function legacyBundle(f: Awaited<ReturnType<typeof fixture>>): string {
   const { executionMode: _mode, packageName: _name, reapprovalAndArchiveRecovery: _reapproval, qualificationAttestation: _attestation, ...legacy } = f.request;
   return pretty(legacy);
@@ -398,6 +405,102 @@ describe('qualification signature recovery', () => {
       expect(exists(f.root, bundleRel)).toBe(false);
       expect(fs.existsSync(staged.journalPath)).toBe(true);
     } finally { sync.mockRestore(); syncBuiltinESMExports(); }
+  });
+
+  it.each(['runtime', 'staging-root', 'transaction', 'authoritative-journals', 'mirror-journals', 'target'] as const)('strictly flushes the parent of a first-transaction %s directory', async (created) => {
+    const f = await fixture(), tx = crypto.randomUUID(), journal = path.join(f.gitDir, 'missionspec', 'journals', `${tx}.json`);
+    const staging = `.missionspec/.runtime/populate-staging/${tx}`;
+    const runtime = resolveSafeWorktreePath(f.root, '.missionspec/.runtime');
+    const stagingRoot = resolveSafeWorktreePath(f.root, '.missionspec/.runtime/populate-staging');
+    const mirrorDir = resolveSafeWorktreePath(f.root, '.missionspec/.runtime/journals');
+    const authoritativeDir = path.dirname(journal);
+    const targetDir = resolveSafeWorktreePath(f.root, 'docs/qualification');
+    if (created === 'authoritative-journals') fs.rmdirSync(authoritativeDir);
+    if (created === 'staging-root' || created === 'transaction' || created === 'mirror-journals') fs.mkdirSync(runtime, { recursive: true });
+    if (created === 'transaction' || created === 'mirror-journals') fs.mkdirSync(stagingRoot, { recursive: true });
+    const directory = created === 'runtime' ? runtime : created === 'staging-root' ? stagingRoot : created === 'transaction' ? resolveSafeWorktreePath(f.root, staging) : created === 'authoritative-journals' ? authoritativeDir : created === 'mirror-journals' ? mirrorDir : targetDir;
+    const parent = path.dirname(directory);
+    const fault = failFsync((fd) => fs.existsSync(directory) && directoryFd(fd, parent));
+    try {
+      await expect(journalWriteForTest(f.root, f.ws, tx, 'apply-signature', 'qual-bundle', [[bundleRel, 'new']])).rejects.toThrow(/EBADF/);
+      expect(fault.failed()).toBe(true);
+      expect(fs.existsSync(directory)).toBe(true);
+      expect(exists(f.root, bundleRel)).toBe(false);
+      expect(fs.existsSync(journal)).toBe(created === 'mirror-journals' || created === 'target');
+      expect(exists(f.root, `.missionspec/.runtime/journals/${tx}.json`)).toBe(created === 'target');
+      if (created === 'authoritative-journals' || created === 'mirror-journals' || created === 'target') {
+        expect(read(f.root, `${staging}/next-v1-qualification-bundle.json`)).toBe('new');
+      }
+    } finally { fault.restore(); }
+  });
+
+  it.each(['directory', 'identity'] as const)('strictly flushes the Git parent when bootstrapping the first authoritative journal %s', async (which) => {
+    const f = await fixture(), raw = pretty(f.request), mission = path.join(f.gitDir, 'missionspec');
+    const id = path.join(mission, 'worktree-id.json');
+    put(f.root, requestRel, raw);
+    if (which === 'directory') fs.rmdirSync(path.join(mission, 'journals'));
+    fs.unlinkSync(id);
+    if (which === 'directory') fs.rmdirSync(mission);
+    const fault = failFsync((fd) => which === 'directory' ? fs.existsSync(mission) && directoryFd(fd, f.gitDir) : fs.existsSync(id) && directoryFd(fd, mission));
+    try {
+      await expect(applyQualificationSignatureWithTestKey(f.key, f.root, f.sign(f.request), sha(raw))).rejects.toThrow(/EBADF/);
+      expect(fault.failed()).toBe(true);
+      expect(fs.existsSync(mission)).toBe(true);
+      expect(fs.existsSync(id)).toBe(which === 'identity');
+      expect(read(f.root, requestRel)).toBe(raw);
+      expect(exists(f.root, bundleRel)).toBe(false);
+    } finally { fault.restore(); }
+  });
+
+  it.each(['mirror', 'authoritative'] as const)('preserves recovery staging when retiring the %s journal cannot flush its parent', async (which) => {
+    const f = await fixture(), next = pretty(f.signed()), prior = pretty(f.signed(f.alternate));
+    const staged = stage(f, { next, prior, live: prior });
+    const removed = which === 'mirror' ? resolveSafeWorktreePath(f.root, staged.mirrorRel) : staged.journalPath;
+    const parent = path.dirname(removed);
+    const fault = failFsync((fd) => !fs.existsSync(removed) && directoryFd(fd, parent));
+    try {
+      await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/EBADF/);
+      expect(fault.failed()).toBe(true);
+      expect(fs.existsSync(removed)).toBe(false);
+      expect(read(f.root, bundleRel)).toBe(next);
+      expect(read(f.root, staged.stagedRel)).toBe(next);
+      expect(read(f.root, staged.journal.entries[0]!.backupRelPath!)).toBe(prior);
+      expect(fs.existsSync(staged.journalPath)).toBe(which === 'mirror');
+    } finally { fault.restore(); }
+    await recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws);
+    expect(fs.existsSync(staged.journalPath)).toBe(false);
+    expect(exists(f.root, staged.journal.stagingRelDir)).toBe(false);
+  });
+
+  it('flushes an already-absent authoritative journal parent before retiring recovery staging', async () => {
+    const f = await fixture(), tx = crypto.randomUUID(), journal = path.join(f.gitDir, 'missionspec', 'journals', `${tx}.json`);
+    const staging = `.missionspec/.runtime/populate-staging/${tx}`;
+    const parent = path.dirname(journal);
+    let removed = false;
+    const fault = failFsync((fd) => removed && !fs.existsSync(journal) && directoryFd(fd, parent));
+    try {
+      await expect(journalWriteForTest(f.root, f.ws, tx, 'apply-signature', 'qual-bundle', [[bundleRel, 'new']], undefined, {
+        onDone: () => { fs.unlinkSync(journal); removed = true; },
+      })).rejects.toThrow(/EBADF/);
+      expect(fault.failed()).toBe(true);
+      expect(read(f.root, bundleRel)).toBe('new');
+      expect(read(f.root, `${staging}/next-v1-qualification-bundle.json`)).toBe('new');
+    } finally { fault.restore(); }
+  });
+
+  it.each(['recover', 'cleanup'] as const)('flushes the absent authoritative journal parent before %s deletes orphan staging', async (operation) => {
+    const f = await fixture(), staged = stage(f), parent = path.dirname(staged.journalPath);
+    fs.unlinkSync(staged.journalPath);
+    remove(f.root, staged.mirrorRel);
+    const run = () => operation === 'recover' ? recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws) : qualificationHarness.cleanupStagingDir(f.root, staged.journal.stagingRelDir);
+    const fault = failFsync((fd) => directoryFd(fd, parent));
+    try {
+      await expect(run()).rejects.toThrow(/EBADF/);
+      expect(fault.failed()).toBe(true);
+      expect(read(f.root, staged.stagedRel)).toBe(staged.next);
+    } finally { fault.restore(); }
+    await run();
+    expect(exists(f.root, staged.journal.stagingRelDir)).toBe(false);
   });
 
   it.each(['absent', 'replacement', 'installed', 'installed-no-staging'] as const)('recovers a committing signing request with an %s target', async (state) => {
@@ -1055,6 +1158,52 @@ describe('qualification HEAD portability', () => {
     });
     fs.writeFileSync(path.join(refDir, 'middle'), 'ref: refs/heads/alias\n');
     expect(() => readLockedWorkspaceIdentitySync(f.root, ws)).toThrow(/indirection limit/);
+  });
+
+  it('preserves Unicode whitespace in HEAD and indirect branch refs without trimming ref bytes', async () => {
+    const f = await fixture(), alias = 'refs/heads/alias', leaf = 'refs/heads/\u00a0topic\u2003\ufeff';
+    git(f.root, ['check-ref-format', leaf]);
+    git(f.root, ['update-ref', leaf, f.ws.headOid]);
+    git(f.root, ['symbolic-ref', 'HEAD', alias]);
+    fs.writeFileSync(path.join(f.gitDir, 'refs', 'heads', 'alias'), `ref:\t  ${leaf}\r\n`);
+    const ws = { ...f.ws, sourceCheckout: { kind: 'branch', ref: leaf } };
+    expect(readLockedWorkspaceIdentitySync(f.root, ws)).toMatchObject({ headOid: f.ws.headOid, sourceCheckout: { kind: 'branch', ref: leaf } });
+    for (const head of [`ref:\t ${leaf}\n`, `ref:  ${leaf}\r\n`, `ref: ${leaf}`]) {
+      fs.writeFileSync(path.join(f.gitDir, 'HEAD'), head);
+      expect(readLockedWorkspaceIdentitySync(f.root, ws).sourceCheckout).toEqual({ kind: 'branch', ref: leaf });
+    }
+    fs.writeFileSync(path.join(f.gitDir, 'HEAD'), `${f.ws.headOid}\n`);
+    expect((await resolveQualificationWorkspace(f.root)).sourceCheckout).toEqual({ kind: 'detached', oid: f.ws.headOid });
+    for (const head of [`${f.ws.headOid}\u00a0\n`, `\u2003ref: ${leaf}\n`, `ref: ${leaf} \n`]) {
+      fs.writeFileSync(path.join(f.gitDir, 'HEAD'), head);
+      expect(() => readLockedWorkspaceIdentitySync(f.root, f.ws)).toThrow(/Bad HEAD|Invalid symbolic ref/);
+    }
+  });
+
+  it('preserves Unicode whitespace in packed refs and rejects invalid UTF-8 in Git records', async () => {
+    const f = await fixture(), ref = 'refs/heads/packed\u00a0\u2003', leaf = 'refs/heads/leaf\ufeff';
+    const packed = path.join(f.gitDir, 'packed-refs'), head = path.join(f.gitDir, 'HEAD'), loose = path.join(f.gitDir, 'refs', 'heads', 'alias');
+    const ws = { ...f.ws, sourceCheckout: { kind: 'branch', ref } };
+    fs.writeFileSync(head, `ref: ${ref}\n`);
+    fs.writeFileSync(packed, `# pack-refs with: peeled\n${f.ws.headOid} ${ref}\r\n`);
+    expect(readLockedWorkspaceIdentitySync(f.root, ws)).toMatchObject({ headOid: f.ws.headOid, sourceCheckout: { kind: 'branch', ref } });
+    fs.writeFileSync(packed, `# pack-refs with: peeled\n${'b'.repeat(40)} ${ref} \n${f.ws.headOid} ${ref}\n`);
+    expect(readLockedWorkspaceIdentitySync(f.root, ws).headOid).toBe(f.ws.headOid);
+    fs.writeFileSync(packed, `# pack-refs with: peeled\n${f.ws.headOid} ${ref} \n`);
+    expect(() => readLockedWorkspaceIdentitySync(f.root, ws)).toThrow();
+    fs.writeFileSync(packed, '');
+    const invalid = Buffer.from([0xc3, 0x28]);
+    for (const [target, bytes, expected] of [
+      [head, Buffer.concat([Buffer.from('ref: refs/heads/'), invalid, Buffer.from('\n')]), /encoded data|UTF-8/i],
+      [loose, Buffer.concat([Buffer.from('ref: '), Buffer.from(leaf), invalid, Buffer.from('\n')]), /encoded data|UTF-8/i],
+      [packed, Buffer.concat([Buffer.from(`${f.ws.headOid} ${leaf}`), invalid, Buffer.from('\n')]), /encoded data|UTF-8/i],
+    ] as const) {
+      fs.writeFileSync(head, `ref: refs/heads/alias\n`);
+      fs.writeFileSync(loose, `ref: ${leaf}\n`);
+      fs.writeFileSync(packed, '');
+      fs.writeFileSync(target, bytes);
+      expect(() => readLockedWorkspaceIdentitySync(f.root, f.ws)).toThrow(expected);
+    }
   });
 
   it('follows an admin ref into a common packed ref in a linked worktree', async () => {

@@ -310,19 +310,19 @@ const validateSignatureRequest = (root, live, journal, harnessSha, key) => {
   );
 };
 const resolveQualificationHead = (gitAdminDir, gitCommonDir, read) => {
-  const head = (read(gitAdminDir, 'HEAD') ?? fail('No HEAD.')).trim();
+  const record = (raw) => raw.replace(/\r?\n$/, ''),
+    symbolic = (value) => value.startsWith('ref:') ? value.slice(4).replace(/^[ \t]+/, '') : null,
+    head = record(read(gitAdminDir, 'HEAD') ?? fail('No HEAD.'));
   if (h4P(lo(head))) return { checkout: { kind: 'detached', oid: lo(head) }, headOid: lo(head) };
-  if (!head.startsWith('ref:')) fail('Bad HEAD.');
-  let ref = head.slice(4).trim();
+  let ref = symbolic(head) ?? fail('Bad HEAD.');
   const checkout = (oid) => (ref.startsWith('refs/heads/') ? { kind: 'branch', ref } : oid ? { kind: 'detached', oid } : fail('Bad HEAD.'));
   for (let depth = 0; depth < 5; depth++) {
-    must(ref.startsWith('refs/') && !/[\0\\]/.test(ref) && ref.split('/').every((s) => s && s !== '.' && s !== '..') && !ref.includes('..'), `Invalid symbolic ref "${ref}" in HEAD.`);
+    must(ref.startsWith('refs/') && !/[\0-\x20\x7f\\]/.test(ref) && ref.split('/').every((s) => s && s !== '.' && s !== '..') && !ref.includes('..'), `Invalid symbolic ref "${ref}" in HEAD.`);
     const privateRef = /^refs\/(?:bisect|worktree|rewritten)(?:\/|$)/.test(ref);
     const ordered = gitCommonDir === gitAdminDir ? [gitAdminDir] : privateRef ? [gitAdminDir] : [gitCommonDir];
     const packed = (privateRef ? '' : read(gitCommonDir, 'packed-refs') || '')
       .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find((line) => line && !/^[#^]/.test(line) && line.indexOf(' ') > 0 && line.slice(line.indexOf(' ') + 1).trim() === ref);
+      .find((line) => line && !/^[#^]/.test(line) && line.indexOf(' ') > 0 && line.slice(line.indexOf(' ') + 1) === ref);
     if (ordered[0] === gitCommonDir && !read(gitCommonDir, ref) && packed) {
       const oid = lo(packed.slice(0, packed.indexOf(' ')));
       must(
@@ -332,13 +332,13 @@ ormed Git ref content in "${ref}".`,
       );
       return { checkout: checkout(oid), headOid: oid };
     }
-    const value = ordered
+    const raw = ordered
       .map((dir) => read(dir, ref))
-      .find((item) => item !== null)
-      ?.trim();
-    if (value !== void 0) {
-      if (value.startsWith('ref:')) {
-        ref = value.slice(4).trim();
+      .find((item) => item !== null);
+    if (raw !== void 0) {
+      const value = record(raw), target = symbolic(value);
+      if (target !== null) {
+        ref = target;
         continue;
       }
       must(h4P(lo(value)), `Malformed Git ref content in "${ref}".`);
@@ -486,6 +486,7 @@ const { basename: bn, dirname: dn, join: pj_, posix: px, resolve: rs0 } = path,
   SLF = fileURLToPath(import.meta.url),
   NDB = process.execPath,
   u8d = new TextDecoder('utf-8', { fatal: true }),
+  gitUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }),
   pEnv = process.env,
   cwd0_ = () => process.cwd(),
   mGt = (w) => w.missionSpecGitDir,
@@ -948,7 +949,7 @@ const rlI = (b, c) => {
     try { fs.fsyncSync(fd); }
     catch (e) {
       if (!ISW || !sp0('EINVAL ENOTSUP EISDIR EPERM').includes(e?.code)) throw e;
-      const file = fs.openSync(leaf, O_RDWR | O_NOFOLLOW | (leaf === '.' ? O_DIRECTORY : 0));
+      const file = fs.openSync(leaf, O_RDWR | O_NOFOLLOW | (leaf === '.' || leaf === '..' ? O_DIRECTORY : 0));
       try { fs.fsyncSync(file); } finally { fs.closeSync(file); }
     }
   },
@@ -1013,7 +1014,7 @@ const rlI = (b, c) => {
     otD(rt0, t);
     return t;
   },
-  stD = (rp, rel, pfx, mode = 0, cb = null) => {
+  stD = (rp, rel, pfx, mode = 0, cb = null, durable = false) => {
     const rt0 = rlD(rp),
       clean = !rel || rel === '.' ? '' : rel,
       ss = clean ? clean.split('/').filter((s) => !!cBs(s)) : [],
@@ -1049,8 +1050,10 @@ const rlI = (b, c) => {
         else throw assign(new Error(`ENOENT:${s}`), { code: 'ENOENT' });
         enter(s, (cur = pj_(cur, s)));
         if (mode === 1) {
-          fsF(pin.at(-1).fd);
-          if (mk) fsF(p.fd);
+          if (durable) fsJ(pin.at(-1).fd, '.'); else fsF(pin.at(-1).fd);
+          if (mk) {
+            if (durable) fsJ(p.fd, '..'); else fsF(p.fd);
+          }
         }
       }
       cPn(pin);
@@ -1064,8 +1067,8 @@ const rlI = (b, c) => {
     }
   },
   pnD = (r, rel, pfx, cb, optDir = false) => stD(r, rel, pfx, optDir ? 2 : 0, cb),
-  mkR = (r, rel, pfx) => stD(r, rel, pfx, 1),
-  fsD = (d) => pnD(d, '', void 0, fsF),
+  mkR = (r, rel, pfx, durable = false) => stD(r, rel, pfx, 1, null, durable),
+  fsD = (d, durable = false) => pnD(d, '', void 0, durable ? (fd) => fsJ(fd, '.') : fsF),
   rDS = (d, exp) => (nSy(d), vDr(d, exp)),
   rwM = (baseDir, rawTarget, leafDir = true) => {
     must(strP(rawTarget));
@@ -1953,14 +1956,14 @@ ee=',
     must(!isSym(lstat(rt0)));
     return sWP(rt0, rel, pfx);
   },
-  wPP = (rPath, relFile, pfx, opts, cb) => {
+  wPP = (rPath, relFile, pfx, opts, cb, durable = false) => {
     const r = rlD(rPath),
       abs = wtP(r, relFile, pfx),
       pRel = px.dirname(relFile),
       cp = pfx ? pfx.replace(/\/+$/, '') : '';
-    return stD(r, pRel, cp && pRel && pRel !== '.' && (pRel === cp || pRel.startsWith(`${cp}/`)) ? cp : void 0, opts, (fd, _s, pin) => cb(fd, cBs(px.basename(relFile)), pin, abs));
+    return stD(r, pRel, cp && pRel && pRel !== '.' && (pRel === cp || pRel.startsWith(`${cp}/`)) ? cp : void 0, opts, (fd, _s, pin) => cb(fd, cBs(px.basename(relFile)), pin, abs), durable);
   },
-  gAT = (d, f) => (hRl(d, f) ? rRl(d, f) : null),
+  gAT = (d, f) => (hRl(d, f) ? gitUtf8.decode(rBy(d, f)) : null),
   rLW = (r, ws) => {
     rDS(r, null);
     must(r === real(ws.worktreeRoot) && ['dir', 'file'].includes(ws.dotGit?.kind) && !!(ws.gitAdminDir && mGt(ws)));
@@ -2048,7 +2051,7 @@ ee=',
         }
         throw e;
       }
-    });
+    }, durable);
   },
   rmR = (r, rel, pfx, durable = false) =>
     !!wPP(r, rel, pfx, 2, (fd, b) => {
@@ -2058,7 +2061,7 @@ ee=',
       unlink(b);
       if (durable) fsJ(fd, '.'); else fsF(fd);
       return true;
-    }),
+    }, durable),
   cGD = (wtR) => {
     const rt0 = rlD(wtR),
       gitAbs = wtP(rt0, '.git', '.git'),
@@ -2312,7 +2315,7 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
     }
     vDr(b, cSt);
     rmdir(b);
-    fsF(pFd);
+    fsJ(pFd, '.');
     return true;
   },
   rES = (r, pRel, b, pfx) => pnD(r, pRel, pfx, (pFd, pSt) => wPS(pFd, pSt, b, null, () => !lsD('.').length), true),
@@ -2334,13 +2337,14 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
     }
     must(!cliHit && !hGJ(mG0, txId) && rGJs(mG0).every((e) => e.txId !== txId && e.journal?.transactionId !== txId && e.journal?.stagingRelDir !== rwR), `Active transaction ${txId}.`);
   },
-  cleanStg = (r, sRel, lkW = null) => {
+  cleanStg = (r, sRel, lkW = null, flushJournal = false) => {
     const { raw, txId } = pST(sRel),
       rt0 = rlD(r),
       stgAbs = pj_(rt0, ...raw.split('/')),
       bound = STM.get(stgAbs);
     must(!!bound || lkW !== null, `Refusing unbound staging directory "${raw}".`);
     assertNoLiveJournalForTxSync(rt0, lkW, txId, raw);
+    if (flushJournal) pnD(mGt(lkW), 'journals', void 0, (fd) => fsJ(fd, '.'), true);
     pnD(
       rt0,
       STD,
@@ -2354,7 +2358,7 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
             vFl(n);
             unlink(n);
           }
-          fsF(dFd);
+          fsJ(dFd, '.');
           return true;
         });
         STM.delete(stgAbs);
@@ -2369,22 +2373,25 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
       ws = await rQW(r);
     return wWL(r, ws, cTL('staging-cleanup', txId, false), async (lw) => {
       cCp0(lw);
-      cleanStg(r, raw, lw);
+      cleanStg(r, raw, lw, true);
     });
   },
   flJ = (r, ws, rec) => {
     const stg = sDO(rec?.transactionId);
     must(rec.stagingRelDir === stg, 'stagingRelDir mismatch.');
-    mkR(r, stg);
-    mkR(mGt(ws), 'journals');
+    mkR(r, stg, RTD, true);
+    mkR(mGt(ws), 'journals', void 0, true);
     wGJ(mGt(ws), rec.transactionId, rec);
     if (hRl(r, MSD)) wJR(r, mJR(rec.transactionId), rec, void 0, true);
   },
+  rmJ = (r, rel, pfx) => {
+    if (!rmR(r, rel, pfx, true)) pnD(r, px.dirname(rel), pfx, (fd) => fsJ(fd, '.'), true);
+  },
   rtJ_ = (r, ws, txId, sg0, fault = null) => {
     must(sg0 === sDO(txId));
-    rmR(r, mJR(txId));
+    rmJ(r, mJR(txId), RTD);
     must(fault !== 'mir', 'F_RET_M');
-    rmR(mGt(ws), gJR(txId));
+    rmJ(mGt(ws), gJR(txId));
     must(fault !== 'auth', 'F_RET_A');
     cleanStg(r, sg0, ws);
   },
@@ -2454,19 +2461,19 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
           cur = pin.at(-1);
         STM.set(cur.absPath, { pExp: dIn(p.stat), dExp: dIn(dSt) });
         return cur.absPath;
-      }),
+      }, true),
       sgL = pairs.map(([rel, c]) => {
         const prior = hRl(r, rel, pfx) ? rBy(r, rel, pfx) : null,
           nb = tBf(c),
           sp = sPF(sg0, rel, !!prior);
-        wBf(r, sp.stagingRelPath, nb, sg0);
-        if (prior) wBf(r, sp.backupRelPath, prior, sg0);
+        wBf(r, sp.stagingRelPath, nb, sg0, 420, false, true);
+        if (prior) wBf(r, sp.backupRelPath, prior, sg0, 420, false, true);
         return {
           entry: { path: rel, priorSha256: prior ? sh2(prior) : null, nextSha256: sh2(nb), ...sp },
           nb,
         };
       });
-    fsD(stgAbs);
+    fsD(stgAbs, true);
     const entries = sgL.map((i) => i.entry);
     let extra;
     try {
@@ -2664,8 +2671,8 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
           m = hRl(r, mRel) ? rJR(r, mRel) : null;
         if (m && ((m.changeId !== void 0 && m.changeId !== id) || (m.operation !== void 0 && expOp && !(isA(expOp) ? expOp.includes(m.operation) : m.operation === expOp)))) return;
         if (!m && ownsOrphan && !ownsOrphan(tx)) return;
-        if (m) rmR(r, mRel);
-        cleanStg(r, sDO(tx), lw);
+        if (m) rmJ(r, mRel, RTD);
+        cleanStg(r, sDO(tx), lw, true);
       });
   },
   rJRc = async (r, ws, tid, scoped, pred, mErr, onEmpty, recFn) => {
@@ -2680,7 +2687,7 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
       cCp0(lw);
       const cand = pkR(mGt(lw), tid, pred, mErr);
       if (!cand.txId) nCH(cand.ents, txId, tid);
-      const j = hGJ(mGt(lw), txId) ? rJR(mGt(lw), gJR(txId)) : (rmR(r, mJR(txId)), null);
+      const j = hGJ(mGt(lw), txId) ? rJR(mGt(lw), gJR(txId)) : (rmJ(r, mJR(txId), RTD), null);
       if (!j) return;
       must(
         j.stagingRelDir === sg0 && j.schemaVersion === 1 && j.transactionFormatVersion === 1 && j.transactionId === txId && j.changeId === tid && sWC(j, lw) && sp0('committing prepared').includes(j.phase),
@@ -4880,12 +4887,12 @@ Updated R2.
       baseWs = await rWB(rt0),
       resWs = () => rQW(rt0);
     must(real(baseWs.gitAdminDir) === gitAdminDir);
-    const mG0 = mkR(gitAdminDir, 'missionspec'),
+    const mG0 = mkR(gitAdminDir, 'missionspec', void 0, true),
       noId = () => gAT(mG0, WIF) === null;
     if (noId())
       await wLk(mG0, [{ kind: 'bootstrap' }], async () => {
         cCp0(baseWs);
-        if (noId()) wJR(mG0, WIF, v1({ sourceWorktreeId: lo(uuid()) }));
+        if (noId()) wJR(mG0, WIF, v1({ sourceWorktreeId: lo(uuid()) }), void 0, true);
       });
     let recovered = null;
     await recoverQualificationSignature(kPm, rt0, await resWs(), (j) => {
