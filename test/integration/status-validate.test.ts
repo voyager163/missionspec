@@ -939,6 +939,30 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(await resolveSourceCheckout(repo)).toEqual({ kind: 'branch', ref: 'refs/heads/two' });
   });
 
+  it('preserves Unicode whitespace in symbolic refs and packed branch names', async () => {
+    const repo = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(repo, 'seed.txt'), 'one\n');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'first'], { cwd: repo });
+    const first = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
+    fs.writeFileSync(resolveSafeWorktreePath(repo, 'seed.txt'), 'two\n');
+    execFileSync('git', ['commit', '-am', 'second'], { cwd: repo });
+    const second = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
+    const branch = 'topic\u00a0';
+    execFileSync('git', ['branch', 'topic', first], { cwd: repo });
+    execFileSync('git', ['branch', branch, second], { cwd: repo });
+    execFileSync('git', ['symbolic-ref', 'HEAD', `refs/heads/${branch}`], { cwd: repo });
+    expect(await resolveSourceCheckout(repo)).toEqual({ kind: 'branch', ref: `refs/heads/${branch}` });
+    expect(await resolveHeadSha(repo)).toBe(second);
+    execFileSync('git', ['pack-refs', '--all', '--prune'], { cwd: repo });
+    expect(await resolveSourceCheckout(repo)).toEqual({ kind: 'branch', ref: `refs/heads/${branch}` });
+    expect(await resolveHeadSha(repo)).toBe(second);
+    fs.writeFileSync(resolveSafeWorktreePath(repo, '.git/refs/heads/alias', '.git'), `ref: refs/heads/${branch}\n`);
+    fs.writeFileSync(resolveSafeWorktreePath(repo, '.git/HEAD', '.git'), 'ref: refs/heads/alias\n');
+    expect(await resolveSourceCheckout(repo)).toEqual({ kind: 'branch', ref: `refs/heads/${branch}` });
+    expect(await resolveHeadSha(repo)).toBe(second);
+  });
+
   it('does not read a tracked child through a working-tree parent replaced by a symlink', async () => {
     const repo = makeInitializedRepo();
     const dir = resolveSafeWorktreePath(repo, 'dir');
@@ -1623,6 +1647,63 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       await expect(getDirtyApplicationPaths(repo)).rejects.toThrow(/index or working tree changed/);
       expect(staged).toBe(true);
     } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+  });
+
+  it('rejects a same-size LFS mutation after dirty-path classification', async () => {
+    const repo = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(repo, '.gitattributes'), '*.bin filter=lfs\n');
+    execFileSync('git', ['add', '.gitattributes'], { cwd: repo });
+    const asset = Buffer.from([1, 2, 3, 4]);
+    const hash = (await import('node:crypto')).createHash('sha256').update(asset).digest('hex');
+    const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${hash}\nsize ${asset.length}\n`;
+    const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: pointer, encoding: 'utf8' }).trim();
+    execFileSync('git', ['update-index', '--add', '--cacheinfo', `100644,${oid},asset.bin`], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'seed LFS pointer'], { cwd: repo });
+    const file = resolveSafeWorktreePath(repo, 'asset.bin'), index = resolveSafeWorktreePath(repo, '.git/index', '.git');
+    fs.writeFileSync(file, asset);
+    const real = fsDefault.lstatSync;
+    let indexStamps = 0, changed = false;
+    const spy = vi.spyOn(fsDefault, 'lstatSync').mockImplementation((...args) => {
+      if (samePath(args[0], index) && (new Error().stack ?? '').includes('gitIndexStampSync') && ++indexStamps === 2 && !changed) {
+        changed = true;
+        fs.writeFileSync(file, Buffer.from([9, 8, 7, 6]));
+        const future = new Date(Date.now() + 5000);
+        fs.utimesSync(file, future, future);
+      }
+      return Reflect.apply(real, fsDefault, args);
+    });
+    syncBuiltinESMExports();
+    try {
+      await expect(getDirtyApplicationPaths(repo)).rejects.toThrow(/LFS working tree changed/);
+      expect(changed).toBe(true);
+    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    expect(await getDirtyApplicationPaths(repo)).toEqual(['asset.bin']);
+  });
+
+  it('rejects a submodule change after the initial dirty-path traversal', async () => {
+    const origin = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(origin, 'seed.txt'), 'seed\n');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: origin });
+    execFileSync('git', ['commit', '-m', 'submodule seed'], { cwd: origin });
+    const parent = makeInitializedRepo();
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub'], { cwd: parent });
+    execFileSync('git', ['commit', '-m', 'register submodule'], { cwd: parent });
+    const sub = resolveSafeWorktreePath(parent, 'vendor/sub'), index = resolveSafeWorktreePath(parent, '.git/index', '.git');
+    const real = fsDefault.lstatSync;
+    let indexStamps = 0, changed = false;
+    const spy = vi.spyOn(fsDefault, 'lstatSync').mockImplementation((...args) => {
+      if (samePath(args[0], index) && (new Error().stack ?? '').includes('gitIndexStampSync') && ++indexStamps === 2 && !changed) {
+        changed = true;
+        fs.writeFileSync(path.join(sub, 'seed.txt'), 'dirty\n');
+      }
+      return Reflect.apply(real, fsDefault, args);
+    });
+    syncBuiltinESMExports();
+    try {
+      await expect(getDirtyApplicationPaths(parent)).rejects.toThrow(/submodule state changed/);
+      expect(changed).toBe(true);
+    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
   });
 
   it('bounds Windows Git path batches including executable and configuration arguments', () => {

@@ -7,8 +7,8 @@ import type { InteractivePromptPort } from '../cli/terminal.js';
 import { faultInjector } from './fault-injection.js';
 import {
   computeApplicationTreeDigest,
-  detectSubmoduleGitlinkDriftPaths,
-  findCleanLfsWorkingPaths,
+  detectSubmoduleGitlinkDrift,
+  findCleanLfsWorkingPathObservations,
   gitIndexStampSync,
   parseGitStatusV1,
   resolveGitWorktreeDirs,
@@ -17,6 +17,7 @@ import {
   resolveSourceCheckout,
   runGit,
   withGitObservationScope,
+  workingPathStamp,
 } from './git-observer.js';
 import { parseStrictJson } from './json-strict.js';
 import { listTransactionJournals } from './journal.js';
@@ -29,7 +30,7 @@ import {
   sha256Hex,
   writeJsonAtomicSync,
 } from './record-store.js';
-import { type ResolvedWorkspace, resolveWorkspace } from './root-resolver.js';
+import { type ResolvedWorkspace, resolveWorkspace, resolveWorktreeObservationPath } from './root-resolver.js';
 import { parseAndValidateJson } from './schemas.js';
 import type {
   ApprovalRecord,
@@ -72,7 +73,7 @@ function isCleanMissionSpecPath(
   relPath: string,
   managedHashes: Map<string, string>,
 ): boolean {
-  if (!relPath || relPath === '.missionspec' || relPath.startsWith('.missionspec/')) {
+  if (isMissionSpecMetadata(relPath)) {
     return true;
   }
   const expectedSha = managedHashes.get(relPath);
@@ -90,9 +91,13 @@ function isCleanMissionSpecPath(
   }
 }
 
+function isMissionSpecMetadata(relPath: string): boolean {
+  return !relPath || relPath === '.missionspec' || relPath.startsWith('.missionspec/');
+}
+
 function relevantDirtyStatus(stdout: string): string {
   return parseGitStatusV1(stdout)
-    .filter((record) => !isCleanMissionSpecPath('', record.path, new Map()) || !!record.original && !isCleanMissionSpecPath('', record.original, new Map()))
+    .filter((record) => !isMissionSpecMetadata(record.path) || !!record.original && !isMissionSpecMetadata(record.original))
     .map((record) => JSON.stringify([record.xy, record.path, record.original ?? null]))
     .sort()
     .join('\0');
@@ -119,14 +124,14 @@ async function getDirtyApplicationPathsWithinScope(worktreeRoot: string): Promis
       '--untracked-files=all',
       '--ignore-submodules=all',
     ]),
-    detectSubmoduleGitlinkDriftPaths(worktreeRoot),
+    detectSubmoduleGitlinkDrift(worktreeRoot),
   ]);
 
   const managedHashes = loadManagedSkillHashes(worktreeRoot);
-  const dirtyPaths = submoduleDrift.filter((p) => !isCleanMissionSpecPath(worktreeRoot, p, managedHashes));
+  const dirtyPaths = submoduleDrift.dirtyPaths.filter((p) => !isCleanMissionSpecPath(worktreeRoot, p, managedHashes));
   const records = parseGitStatusV1(res.stdout);
   const candidates = records.filter((r) => r.xy[0] === ' ' && r.xy[1] === 'M' && !isCleanMissionSpecPath(worktreeRoot, r.path, managedHashes)).map((r) => r.path);
-  const cleanLfs = await findCleanLfsWorkingPaths(worktreeRoot, candidates);
+  const cleanLfs = await findCleanLfsWorkingPathObservations(worktreeRoot, candidates);
   for (const record of records) {
     if (!cleanLfs.has(record.path) && !isCleanMissionSpecPath(worktreeRoot, record.path, managedHashes)) dirtyPaths.push(record.path);
     if (record.original && !isCleanMissionSpecPath(worktreeRoot, record.original, managedHashes)) dirtyPaths.push(record.original);
@@ -136,6 +141,27 @@ async function getDirtyApplicationPathsWithinScope(worktreeRoot: string): Promis
   const [endHead, endCheckout] = await Promise.all([resolveHeadSha(worktreeRoot), resolveSourceCheckout(worktreeRoot)]);
   if (relevantDirtyStatus(res.stdout) !== relevantDirtyStatus(finalStatus.stdout) || gitIndexStampSync(dirs.gitAdminDir) !== beforeIndex || endHead !== headSha || JSON.stringify(endCheckout) !== JSON.stringify(sourceCheckout)) {
     throw new MissionSpecError('OPERATION_FAILED', 'Git index or working tree changed during dirty-path observation.');
+  }
+  const finalSubmoduleDrift = await detectSubmoduleGitlinkDrift(worktreeRoot);
+  const relevantSubmodules = (paths: readonly string[]): string[] => paths.filter((p) => !isMissionSpecMetadata(p)).sort();
+  if (JSON.stringify({
+    staged: relevantSubmodules(submoduleDrift.stagedPaths),
+    working: relevantSubmodules(submoduleDrift.workingPaths),
+    dirty: relevantSubmodules(submoduleDrift.dirtyPaths),
+    git: relevantSubmodules(submoduleDrift.gitPaths),
+    skip: relevantSubmodules(submoduleDrift.skipWorktreePaths),
+  }) !== JSON.stringify({
+    staged: relevantSubmodules(finalSubmoduleDrift.stagedPaths),
+    working: relevantSubmodules(finalSubmoduleDrift.workingPaths),
+    dirty: relevantSubmodules(finalSubmoduleDrift.dirtyPaths),
+    git: relevantSubmodules(finalSubmoduleDrift.gitPaths),
+    skip: relevantSubmodules(finalSubmoduleDrift.skipWorktreePaths),
+  })) {
+    throw new MissionSpecError('OPERATION_FAILED', 'Git submodule state changed during dirty-path observation.');
+  }
+  for (const [p, observation] of cleanLfs) {
+    const abs = resolveWorktreeObservationPath(worktreeRoot, p);
+    if (!abs || workingPathStamp(abs) !== observation.stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git LFS working tree changed during dirty-path observation.');
   }
   return Array.from(new Set(dirtyPaths)).sort();
 }

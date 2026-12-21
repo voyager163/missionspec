@@ -156,6 +156,15 @@ export function decodeGitPathname(value: Buffer): string {
   try { return FATAL_PATH_DECODER.decode(value); } catch { throw new MissionSpecError('OPERATION_FAILED', 'Unsupported non-UTF-8 Git pathname.'); }
 }
 
+function gitRecordText(value: Buffer): string {
+  const text = decodeGitPathname(value);
+  return text.endsWith('\n') ? text.slice(0, -1).replace(/\r$/, '') : text;
+}
+
+function gitSymbolicRef(text: string): string | null {
+  return text.startsWith('ref:') ? text.slice(4).replace(/^[ \t]+/, '') : null;
+}
+
 function gitOutputText(value: unknown, fatal = false): string {
   if (Buffer.isBuffer(value)) {
     if (!fatal) return value.toString('utf8');
@@ -708,8 +717,9 @@ function readGitRemoteUrlsPureFsSync(gitDir: string, gitCommonDir = gitDir): str
   const roots = [...new Set([gitCommonDir, gitDir])].filter(Boolean);
   let worktreeConfig = false;
   const head = gitDir ? readPinnedRegularFileInRootSync(gitDir, 'HEAD', { required: false, label: 'HEAD' }) : null;
-  const headText = head?.bytes.toString('utf8').trim() ?? '';
-  const ref = headText.startsWith('ref:') ? resolvePinnedRefOidSync(gitDir, gitCommonDir, headText.slice(4).trim()).leafRef : '';
+  const headText = head ? gitRecordText(head.bytes) : '';
+  const target = gitSymbolicRef(headText);
+  const ref = target !== null ? resolvePinnedRefOidSync(gitDir, gitCommonDir, target).leafRef : '';
   const branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null;
   const read = (root: string, rel: string, depth: number, seen: Set<string>): void => {
     if (depth > 8) return;
@@ -1068,9 +1078,10 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
   const currentBranch = (): string | null => {
     if (headBranch !== undefined) return headBranch;
     const head = readPinnedRegularFileInRootSync(gitAdminDir, 'HEAD', { required: false, label: 'HEAD' });
-    const text = head?.bytes.toString('utf8').trim() ?? '';
-    if (!text.startsWith('ref:')) { headBranch = null; return headBranch; }
-    const ref = resolvePinnedRefOidSync(gitAdminDir, gitCommonDir, text.slice(4).trim()).leafRef;
+    const text = head ? gitRecordText(head.bytes) : '';
+    const target = gitSymbolicRef(text);
+    if (target === null) { headBranch = null; return headBranch; }
+    const ref = resolvePinnedRefOidSync(gitAdminDir, gitCommonDir, target).leafRef;
     headBranch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null;
     return headBranch;
   };
@@ -1404,11 +1415,11 @@ function verifyGitAdminSync(state: InspectedRepoGitState): {
       readPinnedRegularFileInRootSync(gitDir, name, { required: false, label: name });
     }
   }
-  const headText = headRead!.bytes.toString('utf8').trim();
+  const headText = gitRecordText(headRead!.bytes);
   let headRef = null as string | null;
   let headOid = null as string | null;
-  if (headText.startsWith('ref:')) {
-    const startRef = headText.slice(4).trim();
+  const startRef = gitSymbolicRef(headText);
+  if (startRef !== null) {
     const resolved = resolvePinnedRefOidSync(state.gitAdminDir, state.gitCommonDir, startRef);
     headRef = resolved.leafRef;
     headOid = resolved.oid;
@@ -1482,10 +1493,10 @@ function resolvePinnedRefOidSync(
   let curRef = startRef;
   const packedOid = (ref: string): string | null => {
     const packed = readPinnedRegularFileInRootSync(gitCommonDir, 'packed-refs', { required: false });
-    if (packed) for (const raw of packed.bytes.toString('utf8').split(/\r?\n/)) {
-      const line = raw.trim(), sep = line.indexOf(' ');
-      if (line && !line.startsWith('#') && !line.startsWith('^') && sep > 0 && line.slice(sep + 1).trim() === ref) {
-        const oid = line.slice(0, sep).trim().toLowerCase();
+    if (packed) for (const raw of decodeGitPathname(packed.bytes).split('\n')) {
+      const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw, sep = line.indexOf(' ');
+      if (line && !line.startsWith('#') && !line.startsWith('^') && sep > 0 && line.slice(sep + 1) === ref) {
+        const oid = line.slice(0, sep).toLowerCase();
         if (/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(oid)) return oid;
       }
     }
@@ -1501,8 +1512,8 @@ function resolvePinnedRefOidSync(
     if (!privateRef && !commonRef) { const oid = packedOid(curRef); if (oid) return { leafRef: curRef, oid }; }
     const selected = privateRef ? adminRef : commonRef;
     if (selected) {
-      const val = selected.bytes.toString('utf8').trim();
-      if (val.startsWith('ref:')) { curRef = val.slice(4).trim(); continue; }
+      const val = gitRecordText(selected.bytes), target = gitSymbolicRef(val);
+      if (target !== null) { curRef = target; continue; }
       if (/^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(val)) return { leafRef: curRef, oid: val.toLowerCase() };
       throw new MissionSpecError('OPERATION_FAILED', `Malformed Git ref content in "${curRef}".`);
     }
@@ -1555,9 +1566,10 @@ function readGlobalGitConfigValuePureFsSync(
   const branch = (): string | null => {
     if (!context.gitDir) return null;
     const head = readPinnedRegularFileInRootSync(context.gitDir, 'HEAD', { required: false, label: 'HEAD' });
-    const text = head?.bytes.toString('utf8').trim() ?? '';
-    if (!text.startsWith('ref:')) return null;
-    const ref = resolvePinnedRefOidSync(context.gitDir, context.gitCommonDir ?? context.gitDir, text.slice(4).trim()).leafRef;
+    const text = head ? gitRecordText(head.bytes) : '';
+    const target = gitSymbolicRef(text);
+    if (target === null) return null;
+    const ref = resolvePinnedRefOidSync(context.gitDir, context.gitCommonDir ?? context.gitDir, target).leafRef;
     return ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null;
   };
   const read = (cfgPath: string, depth: number, seen: Set<string>): void => {
@@ -1817,9 +1829,9 @@ async function detectSubmoduleGitlinkDriftWithinScope(
       required: true,
       label: `${subRelPath}/HEAD`,
     });
-    const headText = subHeadRead!.bytes.toString('utf8').trim();
-    const actualOid = headText.startsWith('ref:')
-      ? resolvePinnedRefOidSync(subState.gitAdminDir, subState.gitCommonDir, headText.slice(4).trim()).oid
+    const headText = gitRecordText(subHeadRead!.bytes), target = gitSymbolicRef(headText);
+    const actualOid = target !== null
+      ? resolvePinnedRefOidSync(subState.gitAdminDir, subState.gitCommonDir, target).oid
       : /^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(headText)
         ? headText.toLowerCase()
         : null;
