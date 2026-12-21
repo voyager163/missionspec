@@ -12,7 +12,7 @@ import {
   withGitObservationScope,
 } from './git-observer.js';
 import { readJsonSync, sha256Hex } from './record-store.js';
-import { resolveSafeWorktreePath } from './root-resolver.js';
+import { resolveSafeWorktreePath, resolveWorktreeObservationPath } from './root-resolver.js';
 import type {
   CheckoutIdentity,
   IndexPathObservation,
@@ -61,22 +61,8 @@ function loadManagedSkillHashes(worktreeRoot: string): Map<string, string> {
 }
 
 function inspectWorkingPath(worktreeRoot: string, relPosixPath: string): WorkingPathObservation {
-  const parts = relPosixPath.split('/');
-  const observe = { observeSymlink: true };
-  const absPath = resolveSafeWorktreePath(worktreeRoot, relPosixPath, undefined, observe);
-  for (let i = 1; i < parts.length; i++) {
-    const parent = resolveSafeWorktreePath(worktreeRoot, parts.slice(0, i).join('/'), undefined, observe);
-    let parentStat: fs.Stats;
-    try {
-      parentStat = fs.lstatSync(parent);
-    } catch (err: unknown) {
-      const code = (err as { code?: string }).code;
-      if (code === 'ENOENT' || code === 'ENOTDIR') return { kind: 'absent' };
-      throw err;
-    }
-    if (parentStat.isSymbolicLink()) return { kind: 'absent' };
-    if (!parentStat.isDirectory()) return { kind: 'absent' };
-  }
+  const absPath = resolveWorktreeObservationPath(worktreeRoot, relPosixPath);
+  if (!absPath) return { kind: 'absent' };
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(absPath);
@@ -294,7 +280,8 @@ async function captureGitTwoLayerSnapshotWithinScope(
     }
 
     if (entries?.some((e) => e.mode === '160000') || embeddedGitPaths.has(p)) {
-      const subDir = resolveSafeWorktreePath(worktreeRoot, p);
+      const subDir = resolveWorktreeObservationPath(worktreeRoot, p);
+      if (!subDir) { workingLayer[p] = { kind: 'absent' }; continue; }
       let subPathStat: fs.Stats | null = null;
       try {
         subPathStat = fs.lstatSync(subDir);

@@ -1536,11 +1536,12 @@ describe('release-helper', { timeout: 120000 }, () => {
             if (isNpm(b, a) && npmArgs(b, a)[0] === 'stage') {
               npmSt.pub = { args: npmArgs(b, a), ...o };
               capUrl = npmArgs(b, a)[2]!;
-              tamper(npmSd, [TGZ]);
+              rewrRo(pj(npmSd, TGZ), 'TAMPERED');
               chkWinLk(o.cwd);
               const [s0, ct0, b0] = getCap(capUrl),
                 got = bufOf(b0, 'base64');
               eq([s0, ct0, sha(got), got.equals(r.tgz), getCap(`${new URL(capUrl).origin}/x`)[0], getCap(capUrl, 'POST')[0]], [200, OCT, r.digests.sha256, T, 404, 404]);
+              rewrRo(pj(npmSd, TGZ), r.tgz);
               return '';
             }
             return r.mEx(npmSt)(b, a, o);
@@ -1900,6 +1901,11 @@ describe('release-helper', { timeout: 120000 }, () => {
     eq((await r.wf('pack', eEnv, { ex })).packed?.digests, r.digests);
     prepDl(dl, sd, r.root);
     be((await r.wf('stage-npm', sEnv, { ex, fetchImpl: f404 })).npmResult?.action, S_PB);
+    const driftStage = r.mStg(), driftEx = (bin: S, args: S[], opt?: Opts) => {
+      if (isNpm(bin, args) && args.includes('publish')) { const p = pj(driftStage, CS); rewrRo(p, 'x'.repeat(rFile(p).length)); }
+      return ex(bin, args, opt);
+    };
+    await rj(r.sNpm({ sd: driftStage, ex: driftEx, fetchImpl: f404 }), /Digest/);
     eq((await r.wf('publish-github', sEnv, { ex })).githubResult, ghRes('created'));
     be((await r.sNpm({ env: unp, sd, ex, fetchImpl: mFetch(body) })).action, V_EX);
     rewrRo(s1b, `${rText(s1b)}\n`);

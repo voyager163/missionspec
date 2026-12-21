@@ -1796,6 +1796,8 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
           runC(ex, npm.bin, [...npm.args, ...sp(`stage publish ${u} --provenance --access public --registry ${REG} --@msn-control:registry=${REG} --${KU}`), pub.uCfg, `--${KG}`, pub.gCfg], pub.cwd, pE),
         );
       });
+      revTag(rt, env, t0, ex, v.shas[2]);
+      verifyStageArtifactsSync(sCtx);
       return { action: 'staged-publish', registryUrl: url };
     }
     must(res.status === 200, `HTTP ${res.status}`);

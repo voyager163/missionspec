@@ -224,6 +224,18 @@ describe('qualification signature recovery', () => {
         expect(JSON.parse(fs.readFileSync(journal, 'utf8')).phase).toBe(phase);
       } finally { sync.mockRestore(); syncBuiltinESMExports(); }
     }
+    const f = await fixture(), staged = stage(f), real = fsDefault.fsyncSync;
+    let armed = false;
+    const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
+      if (armed || (fs.fstatSync(fd).isDirectory() && fs.existsSync(staged.journalPath))) { armed = true; throw Object.assign(Error('EINVAL'), { code: 'EINVAL' }); }
+      return real(fd);
+    });
+    syncBuiltinESMExports();
+    try {
+      await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/EINVAL/);
+      expect(exists(f.root, bundleRel)).toBe(false);
+      expect(fs.existsSync(staged.journalPath)).toBe(true);
+    } finally { sync.mockRestore(); syncBuiltinESMExports(); }
   });
 
   it('rejects a live request that does not match the staged signed payload and preserves the journal and bundle', async () => {

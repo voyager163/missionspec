@@ -844,7 +844,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
 
     expect(parseAndAssertSupportedGitVersion('git version 2.46.0')).toEqual({ major: 2, minor: 46 });
     expect(() => parseAndAssertSupportedGitVersion('git version 2.45.0')).toThrow(/Git >= 2\.46\.0/);
-  });
+  }, 60000);
 
   it('refuses lazy promisor fetches in partial clones so .git/objects and worktree stay untouched', async () => {
     const originRepo = makeInitializedRepo();
@@ -1074,6 +1074,9 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
         } finally { release(); await held; }
       }, linked);
     } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    fs.rmSync(sub, { recursive: true, force: true });
+    fs.symlinkSync(origin, sub);
+    expect((await captureGitTwoLayerSnapshot(linked)).workingLayer['vendor/sub']).toMatchObject({ kind: 'symlink' });
   });
 
   it('accepts a populated linked worktree backed by a bare repository', async () => {

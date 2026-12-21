@@ -35,7 +35,9 @@ type HeldLockMap = Map<string, HeldLockEntry[]>;
 const lockContextStorage = new AsyncLocalStorage<HeldLockMap>();
 
 function getActiveLocksMap(): HeldLockMap {
-  return lockContextStorage.getStore() ?? new Map();
+  const map = lockContextStorage.getStore();
+  if (!map) throw new MissionSpecError('OPERATION_FAILED', 'Standalone locks require an ordered lock context.');
+  return map;
 }
 
 function isPidAlive(pid: number): boolean {
@@ -227,7 +229,7 @@ export async function withOrderedLocks<T>(
     }
   }
 
-  const inherited = getActiveLocksMap();
+  const inherited = lockContextStorage.getStore() ?? new Map();
   const scopedMap: HeldLockMap = new Map();
   for (const [dir, entries] of inherited) {
     scopedMap.set(dir, [...entries]);

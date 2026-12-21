@@ -107,6 +107,19 @@ export function resolveSafeWorktreePath(
   return candidateAbs;
 }
 
+export function resolveWorktreeObservationPath(worktreeRoot: string, relPosixPath: string): string | null {
+  const parts = relPosixPath.split('/'), options = { observeSymlink: true };
+  const abs = resolveSafeWorktreePath(worktreeRoot, relPosixPath, undefined, options);
+  for (let i = 1; i < parts.length; i++) {
+    const parent = resolveSafeWorktreePath(worktreeRoot, parts.slice(0, i).join('/'), undefined, options);
+    let stat: fs.Stats;
+    try { stat = fs.lstatSync(parent); }
+    catch (err: unknown) { if (err && typeof err === 'object' && 'code' in err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null; throw err; }
+    if (stat.isSymbolicLink() || !stat.isDirectory()) return null;
+  }
+  return abs;
+}
+
 /**
  * Walks upward from `startCwd` toward `worktreeRoot` (never crossing `worktreeRoot`)
  * to locate the nearest `.missionspec/config.json`. Falls back to `<worktreeRoot>/.missionspec`.

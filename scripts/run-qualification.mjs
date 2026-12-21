@@ -2619,6 +2619,11 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
         j.stagingRelDir === sg0 && j.schemaVersion === 1 && j.transactionFormatVersion === 1 && j.transactionId === txId && j.changeId === tid && sWC(j, lw) && sp0('committing prepared').includes(j.phase),
         'Bad stagingRelDir or precondition.',
       );
+      pnD(mGt(lw), 'journals', void 0, (fd) => {
+        const leaf = `${txId}.json`, file = fs.openSync(leaf, O_RDWR | O_NOFOLLOW);
+        try { fs.fsyncSync(file); } finally { cl0(file); }
+        fsJ(fd, leaf);
+      });
       recFn({ r, lw, txId, stgDir: sg0, j });
       rtJ_(r, lw, txId, sg0);
     });

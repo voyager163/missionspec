@@ -72,11 +72,22 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
   });
 
   it('isolates standalone locks from unrelated ordered operations but enforces nested order', async () => {
-    const dir = makeTempDir(), held = await acquireSingleLock(dir, { kind: 'writer' });
-    try {
-      await expect(withOrderedLocks(dir, [{ kind: 'archive' }], async () => {})).resolves.toBeUndefined();
-      await expect(withOrderedLocks(dir, [{ kind: 'change', targetId: 'nested' }], () => acquireSingleLock(dir, { kind: 'archive' }))).rejects.toThrow(/hierarchy/);
-    } finally { held.release(); }
+    const dir = makeTempDir();
+    await expect(acquireSingleLock(dir, { kind: 'writer' })).rejects.toThrow(/ordered lock context/);
+    await withOrderedLocks(dir, [], async () => {
+      const held = await acquireSingleLock(dir, { kind: 'writer' });
+      await expect(acquireSingleLock(dir, { kind: 'archive' })).rejects.toThrow(/hierarchy/);
+      held.release();
+    });
+    await withOrderedLocks(dir, [{ kind: 'writer' }], async () => {
+      await expect(withOrderedLocks(dir, [{ kind: 'archive' }], async () => {})).rejects.toThrow(/hierarchy/);
+    });
+    let release!: () => void, started!: () => void;
+    const gate = new Promise<void>((r) => { release = r; }), ready = new Promise<void>((r) => { started = r; });
+    const held = withOrderedLocks(dir, [{ kind: 'writer' }], async () => { started(); await gate; });
+    await ready;
+    await expect(withOrderedLocks(dir, [{ kind: 'archive' }], async () => {})).resolves.toBeUndefined();
+    release(); await held;
   });
 
   it('supports fault injection crash points and async barriers', async () => {
@@ -124,22 +135,15 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
     writeTransactionJournal(msGitDir, msRoot, journal);
 
     // 1. Hold both writer and transaction lock -> live (A25)
-    const writerLock = await acquireSingleLock(msGitDir, { kind: 'writer' });
-    const txLock = await acquireSingleLock(msGitDir, { kind: 'transaction', targetId: txId });
-    const obsLive = await observePendingTransactions(msGitDir);
-    expect(obsLive.kind).toBe('live');
-    txLock.release();
-
-    // 2. Release txLock while keeping writerLock held (simulating unrelated holder in A29) -> STATUS_SNAPSHOT_BUSY (exit 4)
-    await expect(
-      observePendingTransactions(msGitDir, { maxRetries: 2, retryDelayMs: 5 }),
-    ).rejects.toMatchObject({
-      code: 'STATUS_SNAPSHOT_BUSY',
-      exitCode: 4,
+    await withOrderedLocks(msGitDir, [], async () => {
+      const writerLock = await acquireSingleLock(msGitDir, { kind: 'writer' });
+      const txLock = await acquireSingleLock(msGitDir, { kind: 'transaction', targetId: txId });
+      const obsLive = await observePendingTransactions(msGitDir);
+      expect(obsLive.kind).toBe('live');
+      txLock.release();
+      await expect(observePendingTransactions(msGitDir, { maxRetries: 2, retryDelayMs: 5 })).rejects.toMatchObject({ code: 'STATUS_SNAPSHOT_BUSY', exitCode: 4 });
+      writerLock.release();
     });
-
-    // 3. Release writerLock -> interrupted
-    writerLock.release();
     const obsInterrupted = await observePendingTransactions(msGitDir);
     expect(obsInterrupted.kind).toBe('interrupted');
 

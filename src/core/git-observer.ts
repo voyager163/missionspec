@@ -6,7 +6,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { TextDecoder, promisify } from 'node:util';
 import { MissionSpecError } from '../cli/errors.js';
-import { resolveSafeWorktreePath } from './root-resolver.js';
+import { resolveSafeWorktreePath, resolveWorktreeObservationPath } from './root-resolver.js';
 import type { CheckoutIdentity } from './types.js';
 
 const execFileAsync = promisify(execFile);
@@ -1749,7 +1749,8 @@ async function detectSubmoduleGitlinkDriftPathsWithinScope(
   }
 
   for (const [subRelPath, expectedOid] of indexStage0ByPath) {
-    const subDir = resolveSafeWorktreePath(state.worktreeRoot, subRelPath);
+    const subDir = resolveWorktreeObservationPath(state.worktreeRoot, subRelPath);
+    if (!subDir) { dirtySet.add(subRelPath); continue; }
     let subPathStat: fs.Stats | null = null;
     try {
       subPathStat = fs.lstatSync(subDir);
