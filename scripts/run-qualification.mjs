@@ -183,17 +183,22 @@ const completedRequestBytes = (root, sha) => {
   must(sh2(bytes) === sha, 'Completed qualification request SHA-256 mismatch.');
   return bytes;
 };
+const rememberQualificationRecord = (root, rel, bytes, validate) => {
+  if (!hRl(root, rel, RTD)) wBf(root, rel, bytes, RTD, 384, false, true);
+  else validate(rBy(root, rel, RTD));
+  flushQualificationTarget(root, rel, RTD);
+  /*! The record directory entry lives in the runtime parent. */
+  pnD(root, RTD, RTD, (fd) => fsJ(fd, '.'));
+};
 const rememberQualificationRequest = (root, sha, bytes) => {
   must(h6P(sha) && sh2(bytes) === sha);
-  if (!hRl(root, completedRequestRel(sha), RTD)) wBf(root, completedRequestRel(sha), bytes, RTD, 384);
-  else must(sRl(root, completedRequestRel(sha), RTD) === sha, 'Completed qualification request SHA-256 mismatch.');
+  rememberQualificationRecord(root, completedRequestRel(sha), bytes, (existing) => must(sh2(existing) === sha, 'Completed qualification request SHA-256 mismatch.'));
 };
 const rememberQualificationReceipt = (root, requestSha, canonicalSha, bundleSha) => {
   must(h6P(requestSha) && h6P(canonicalSha) && h6P(bundleSha));
   const rel = completedReceiptRel(requestSha),
     receipt = v1({ requestSha256: requestSha, requestCanonicalSha256: canonicalSha, bundleSha256: bundleSha });
-  if (!hRl(root, rel, RTD)) wBf(root, rel, tBf(jDc(receipt)), RTD, 384);
-  else must(jcs(pJs(utf8(rBy(root, rel, RTD)), rel)) === jcs(receipt), 'Completed qualification receipt mismatch.');
+  rememberQualificationRecord(root, rel, tBf(jDc(receipt)), (existing) => must(jcs(pJs(utf8(existing), rel)) === jcs(receipt), 'Completed qualification receipt mismatch.'));
 };
 const completedQualificationReceipt = (root, sha) => {
   if (!h6P(sha) || !hRl(root, completedReceiptRel(sha), RTD)) return null;
@@ -201,6 +206,13 @@ const completedQualificationReceipt = (root, sha) => {
     receipt = pJs(utf8(rBy(root, rel, RTD)), rel);
   must(isO(receipt) && receipt.schemaVersion === 1 && receipt.requestSha256 === sha && h6P(receipt.requestCanonicalSha256) && h6P(receipt.bundleSha256), 'Invalid completed qualification receipt.');
   return receipt;
+};
+const finalizeQualificationSignature = (root, requestSha, canonicalSha, bundleSha, liveRequest = null) => {
+  const completed = liveRequest ?? completedRequestBytes(root, requestSha);
+  if (completed !== null) rememberQualificationRequest(root, requestSha, completed);
+  rememberQualificationReceipt(root, requestSha, canonicalSha, bundleSha);
+  /*! An interrupted unlink may already be absent; its parent must still be flushed. */
+  if (!rmR(root, RQF, RTD, true)) flushQualificationTarget(root, RQF, RTD);
 };
 const signatureRequestRawMatches = (request, rawSha, harnessSha) => {
   const reconstructed = canonicalSignatureRequest(request, harnessSha),
@@ -5127,11 +5139,7 @@ tion package identity mismatch.',
         if (j.phase === 'committing' || hRl(r, QDR)) flushQualificationTarget(r, BDF, QDR);
         if (j.phase === 'committing') {
           validateSignatureRequest(r, lws(), j, hSha, kPm);
-          if (hRl(r, RQF, RTD)) {
-            rememberQualificationRequest(r, j.requestSha256, rBy(r, RQF, RTD));
-            rmR(r, RQF, RTD);
-          }
-          rememberQualificationReceipt(r, j.requestSha256, j.requestCanonicalSha256 ?? signatureRequestCanonicalSha(cSg(rBy(r, BDF, QDR), hSha, kPm), hSha), j.nextSha256);
+          finalizeQualificationSignature(r, j.requestSha256, j.requestCanonicalSha256 ?? signatureRequestCanonicalSha(cSg(rBy(r, BDF, QDR), hSha, kPm), hSha), j.nextSha256, hRl(r, RQF, RTD) ? rBy(r, RQF, RTD) : null);
           onRecovered?.(j);
         }
       },
@@ -5178,7 +5186,7 @@ ournal is still active.',
             priorBundleFormat: prior.fmt,
             priorHarnessScriptSha256: prior.hSha,
           },
-          () => (must(sRl(cr0, RQF, RTD) === lSha), rememberQualificationRequest(cr0, lSha, reqBytes), rememberQualificationReceipt(cr0, lSha, signatureRequestCanonicalSha(uReq, hSha), sRl(cr0, BDF, QDR)), rmR(cr0, RQF, RTD)),
+          () => (must(sRl(cr0, RQF, RTD) === lSha), finalizeQualificationSignature(cr0, lSha, signatureRequestCanonicalSha(uReq, hSha), sRl(cr0, BDF, QDR), reqBytes)),
         );
       lgQ(`Wrote signed bundle to ${wtP(cr0, BDF)}\
  (sha256: ${outSha})`);

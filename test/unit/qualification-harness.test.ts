@@ -32,6 +32,8 @@ const { canonicalizeJcs, createSyntheticQualificationBundle, createTestOnlyQuali
 
 const requestRel = '.missionspec/.runtime/unsigned-qualification-signing-request.json';
 const bundleRel = 'docs/qualification/v1-qualification-bundle.json';
+const completedRequestRel = (requestSha: string) => `.missionspec/.runtime/completed-qualification-signing-requests/${requestSha}.json`;
+const completedReceiptRel = (requestSha: string) => `.missionspec/.runtime/completed-qualification-signing-receipts/${requestSha}.json`;
 const harnessRel = 'scripts/run-qualification.mjs';
 const packageRel = 'package.json';
 const worktreeId = '11111111-1111-4111-8111-111111111111';
@@ -158,6 +160,33 @@ function stage(f: Awaited<ReturnType<typeof fixture>>, options: { raw?: string; 
   if (options.live !== undefined) put(f.root, rel, options.live);
   if (!isRequest) put(f.root, requestRel, raw);
   return { tx, journal, stagedRel, mirrorRel, journalPath, raw, next };
+}
+
+function qualificationReceipt(f: Awaited<ReturnType<typeof fixture>>, raw: string, next: string): string {
+  return pretty({ schemaVersion: 1, requestSha256: sha(raw), requestCanonicalSha256: sha(canonicalizeJcs(f.request)), bundleSha256: sha(next) });
+}
+
+function activeQualificationJournal(f: Awaited<ReturnType<typeof fixture>>) {
+  const dir = path.join(f.gitDir, 'missionspec', 'journals'),
+    names = fs.readdirSync(dir).filter((name) => name.endsWith('.json'));
+  expect(names).toHaveLength(1);
+  const name = names[0]!, journalPath = path.join(dir, name), journal = JSON.parse(fs.readFileSync(journalPath, 'utf8'));
+  expect(journal).toMatchObject({ operation: 'apply-signature', phase: 'committing' });
+  return { journalPath, mirrorRel: `.missionspec/.runtime/journals/${name}`, journal };
+}
+
+function failFsync(match: (fd: number) => boolean) {
+  const real = fsDefault.fsyncSync;
+  let failed = false;
+  const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
+    if (!failed && match(fd)) {
+      failed = true;
+      throw Object.assign(Error('EBADF'), { code: 'EBADF' });
+    }
+    return real(fd);
+  });
+  syncBuiltinESMExports();
+  return { failed: () => failed, restore: () => { sync.mockRestore(); syncBuiltinESMExports(); } };
 }
 
 function legacyBundle(f: Awaited<ReturnType<typeof fixture>>): string {
@@ -671,6 +700,151 @@ describe('qualification signature recovery', () => {
       await expect(applyQualificationSignatureWithTestKey(f.key, f.root, f.sign(f.request), sha(raw))).rejects.toThrow(/EINVAL/);
       expect(exists(f.root, requestRel)).toBe(true);
     } finally { sync.mockRestore(); syncBuiltinESMExports(); }
+  });
+
+  it.each([
+    ['install', 'request', 'file'],
+    ['install', 'request', 'published-file'],
+    ['install', 'request', 'directory'],
+    ['install', 'request', 'ancestor'],
+    ['install', 'receipt', 'file'],
+    ['install', 'receipt', 'published-file'],
+    ['install', 'receipt', 'directory'],
+    ['install', 'receipt', 'ancestor'],
+    ['recover', 'request', 'file'],
+    ['recover', 'request', 'published-file'],
+    ['recover', 'request', 'directory'],
+    ['recover', 'request', 'ancestor'],
+    ['recover', 'receipt', 'file'],
+    ['recover', 'receipt', 'published-file'],
+    ['recover', 'receipt', 'directory'],
+    ['recover', 'receipt', 'ancestor'],
+  ] as const)('preserves the journal when %s cannot flush the new completed %s %s', async (operation, record, failure) => {
+    const f = await fixture(), raw = `  ${JSON.stringify(f.request)}\t`, next = pretty(f.signed());
+    const rel = record === 'request' ? completedRequestRel(sha(raw)) : completedReceiptRel(sha(raw)),
+      target = resolveSafeWorktreePath(f.root, rel), parent = path.dirname(target), runtime = resolveSafeWorktreePath(f.root, '.missionspec/.runtime');
+    const staged = operation === 'recover' ? stage(f, { raw, next, canonical: true }) : (put(f.root, requestRel, raw), undefined);
+    const run = () => operation === 'recover' ? recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws) : applyQualificationSignatureWithTestKey(f.key, f.root, f.sign(f.request), sha(raw));
+    let journalPath = staged?.journalPath;
+    const fault = failFsync((fd) => {
+      const stat = fs.fstatSync(fd);
+      if (failure === 'ancestor') return process.cwd() === runtime && stat.isDirectory() && fs.existsSync(target);
+      if (process.cwd() !== parent) return false;
+      if (failure === 'file') return stat.isFile();
+      if (failure === 'published-file' && stat.isFile() && fs.existsSync(target)) {
+        const targetStat = fs.statSync(target);
+        return stat.dev === targetStat.dev && stat.ino === targetStat.ino;
+      }
+      return failure === 'directory' && stat.isDirectory() && fs.existsSync(target);
+    });
+    try {
+      await expect(run()).rejects.toThrow(/EBADF/);
+      expect(fault.failed()).toBe(true);
+      expect(read(f.root, requestRel)).toBe(raw);
+      expect(read(f.root, bundleRel)).toBe(next);
+      expect(exists(f.root, rel)).toBe(failure !== 'file');
+      if (record === 'receipt') expect(read(f.root, completedRequestRel(sha(raw)))).toBe(raw);
+      const active = staged ?? activeQualificationJournal(f);
+      journalPath = active.journalPath;
+      expect(fs.readFileSync(active.journalPath, 'utf8')).toBe(pretty(active.journal));
+      expect(read(f.root, active.mirrorRel)).toBe(pretty(active.journal));
+    } finally { fault.restore(); }
+    await run();
+    expect(exists(f.root, requestRel)).toBe(false);
+    expect(read(f.root, completedRequestRel(sha(raw)))).toBe(raw);
+    expect(read(f.root, completedReceiptRel(sha(raw)))).toBe(qualificationReceipt(f, raw, next));
+    expect(fs.existsSync(journalPath!)).toBe(false);
+  });
+
+  it.each([
+    ['install', 'request', 'file'],
+    ['install', 'request', 'directory'],
+    ['install', 'request', 'ancestor'],
+    ['install', 'receipt', 'file'],
+    ['install', 'receipt', 'directory'],
+    ['install', 'receipt', 'ancestor'],
+    ['recover', 'request', 'file'],
+    ['recover', 'request', 'directory'],
+    ['recover', 'request', 'ancestor'],
+    ['recover', 'receipt', 'file'],
+    ['recover', 'receipt', 'directory'],
+    ['recover', 'receipt', 'ancestor'],
+  ] as const)('preserves the journal when %s cannot flush an existing completed %s %s', async (operation, record, failure) => {
+    const f = await fixture(), raw = `  ${JSON.stringify(f.request)}\t`, next = pretty(f.signed());
+    put(f.root, completedRequestRel(sha(raw)), raw);
+    put(f.root, completedReceiptRel(sha(raw)), qualificationReceipt(f, raw, next));
+    const rel = record === 'request' ? completedRequestRel(sha(raw)) : completedReceiptRel(sha(raw)),
+      target = resolveSafeWorktreePath(f.root, rel), parent = path.dirname(target), runtime = resolveSafeWorktreePath(f.root, '.missionspec/.runtime');
+    const staged = operation === 'recover' ? stage(f, { raw, next, canonical: true }) : (put(f.root, requestRel, raw), undefined);
+    const run = () => operation === 'recover' ? recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws) : applyQualificationSignatureWithTestKey(f.key, f.root, f.sign(f.request), sha(raw));
+    let journalPath = staged?.journalPath;
+    let fileFlushed = false;
+    const fault = failFsync((fd) => {
+      const stat = fs.fstatSync(fd);
+      if (process.cwd() === parent && stat.isFile()) {
+        const targetStat = fs.statSync(target);
+        if (stat.dev === targetStat.dev && stat.ino === targetStat.ino) {
+          fileFlushed = true;
+          return failure === 'file';
+        }
+      }
+      if (failure === 'ancestor') return fileFlushed && process.cwd() === runtime && stat.isDirectory();
+      return failure === 'directory' && process.cwd() === parent && stat.isDirectory();
+    });
+    try {
+      await expect(run()).rejects.toThrow(/EBADF/);
+      expect(fault.failed()).toBe(true);
+      expect(read(f.root, requestRel)).toBe(raw);
+      expect(read(f.root, bundleRel)).toBe(next);
+      expect(read(f.root, completedRequestRel(sha(raw)))).toBe(raw);
+      expect(read(f.root, completedReceiptRel(sha(raw)))).toBe(qualificationReceipt(f, raw, next));
+      const active = staged ?? activeQualificationJournal(f);
+      journalPath = active.journalPath;
+      expect(fs.readFileSync(active.journalPath, 'utf8')).toBe(pretty(active.journal));
+      expect(read(f.root, active.mirrorRel)).toBe(pretty(active.journal));
+    } finally { fault.restore(); }
+    await run();
+    expect(exists(f.root, requestRel)).toBe(false);
+    expect(fs.existsSync(journalPath!)).toBe(false);
+  });
+
+  it.each(['install', 'recover-live', 'recover-absent'] as const)('preserves the journal when %s cannot strictly flush signing-request removal', async (operation) => {
+    const f = await fixture(), raw = `  ${JSON.stringify(f.request)}\t`, next = pretty(f.signed());
+    const request = resolveSafeWorktreePath(f.root, requestRel), runtime = path.dirname(request),
+      receipt = resolveSafeWorktreePath(f.root, completedReceiptRel(sha(raw))), receiptDir = path.dirname(receipt);
+    put(f.root, completedRequestRel(sha(raw)), raw);
+    put(f.root, completedReceiptRel(sha(raw)), qualificationReceipt(f, raw, next));
+    const staged = operation === 'install' ? (put(f.root, requestRel, raw), undefined) : stage(f, { raw, next, canonical: true, ...(operation === 'recover-absent' ? { live: next } : {}) });
+    if (operation === 'recover-absent') { remove(f.root, requestRel); remove(f.root, staged!.stagedRel); }
+    const run = () => operation === 'install' ? applyQualificationSignatureWithTestKey(f.key, f.root, f.sign(f.request), sha(raw)) : recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws);
+    let journalPath = staged?.journalPath;
+    let receiptFlushed = false;
+    const fault = failFsync((fd) => {
+      const stat = fs.fstatSync(fd);
+      if (operation === 'recover-absent') {
+        if (process.cwd() === receiptDir && stat.isFile()) {
+          const target = fs.statSync(receipt);
+          if (stat.dev === target.dev && stat.ino === target.ino) receiptFlushed = true;
+        }
+        return receiptFlushed && process.cwd() === runtime && stat.isDirectory();
+      }
+      return process.cwd() === runtime && stat.isDirectory() && !fs.existsSync(request);
+    });
+    try {
+      await expect(run()).rejects.toThrow(/EBADF/);
+      expect(fault.failed()).toBe(true);
+      expect(exists(f.root, requestRel)).toBe(false);
+      expect(read(f.root, bundleRel)).toBe(next);
+      expect(read(f.root, completedRequestRel(sha(raw)))).toBe(raw);
+      expect(read(f.root, completedReceiptRel(sha(raw)))).toBe(qualificationReceipt(f, raw, next));
+      const active = staged ?? activeQualificationJournal(f);
+      journalPath = active.journalPath;
+      expect(fs.readFileSync(active.journalPath, 'utf8')).toBe(pretty(active.journal));
+      expect(read(f.root, active.mirrorRel)).toBe(pretty(active.journal));
+    } finally { fault.restore(); }
+    await run();
+    expect(exists(f.root, requestRel)).toBe(false);
+    expect(fs.existsSync(journalPath!)).toBe(false);
   });
 
   it('rejects a live request that does not match the staged signed payload and preserves the journal and bundle', async () => {
