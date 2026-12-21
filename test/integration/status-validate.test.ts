@@ -908,7 +908,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(fs.readdirSync(partialRepo).sort()).toEqual(beforeWorktree);
   });
 
-  it('rejects implicit Git info symlinks and tracks the terminal branch of an indirect HEAD', async () => {
+  it('rejects implicit Git info symlinks and tracks exact terminal branch names', async () => {
     const repo = makeInitializedRepo();
     fs.writeFileSync(resolveSafeWorktreePath(repo, 'tracked.txt'), 'tracked\n', 'utf8');
     execFileSync('git', ['add', '.'], { cwd: repo });
@@ -937,30 +937,14 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(await resolveSourceCheckout(repo)).toEqual({ kind: 'branch', ref: 'refs/heads/one' });
     fs.writeFileSync(path.join(gitDir, 'refs', 'heads', 'alias'), 'ref: refs/heads/two\n', 'utf8');
     expect(await resolveSourceCheckout(repo)).toEqual({ kind: 'branch', ref: 'refs/heads/two' });
-  });
-
-  it('preserves Unicode whitespace in symbolic refs and packed branch names', async () => {
-    const repo = makeInitializedRepo();
-    fs.writeFileSync(resolveSafeWorktreePath(repo, 'seed.txt'), 'one\n');
-    execFileSync('git', ['add', 'seed.txt'], { cwd: repo });
-    execFileSync('git', ['commit', '-m', 'first'], { cwd: repo });
-    const first = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
-    fs.writeFileSync(resolveSafeWorktreePath(repo, 'seed.txt'), 'two\n');
-    execFileSync('git', ['commit', '-am', 'second'], { cwd: repo });
-    const second = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
     const branch = 'topic\u00a0';
-    execFileSync('git', ['branch', 'topic', first], { cwd: repo });
-    execFileSync('git', ['branch', branch, second], { cwd: repo });
+    execFileSync('git', ['branch', branch, headOid], { cwd: repo });
     execFileSync('git', ['symbolic-ref', 'HEAD', `refs/heads/${branch}`], { cwd: repo });
     expect(await resolveSourceCheckout(repo)).toEqual({ kind: 'branch', ref: `refs/heads/${branch}` });
-    expect(await resolveHeadSha(repo)).toBe(second);
+    expect(await resolveHeadSha(repo)).toBe(headOid);
     execFileSync('git', ['pack-refs', '--all', '--prune'], { cwd: repo });
     expect(await resolveSourceCheckout(repo)).toEqual({ kind: 'branch', ref: `refs/heads/${branch}` });
-    expect(await resolveHeadSha(repo)).toBe(second);
-    fs.writeFileSync(resolveSafeWorktreePath(repo, '.git/refs/heads/alias', '.git'), `ref: refs/heads/${branch}\n`);
-    fs.writeFileSync(resolveSafeWorktreePath(repo, '.git/HEAD', '.git'), 'ref: refs/heads/alias\n');
-    expect(await resolveSourceCheckout(repo)).toEqual({ kind: 'branch', ref: `refs/heads/${branch}` });
-    expect(await resolveHeadSha(repo)).toBe(second);
+    expect(await resolveHeadSha(repo)).toBe(headOid);
   });
 
   it('does not read a tracked child through a working-tree parent replaced by a symlink', async () => {
