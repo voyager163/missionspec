@@ -7,7 +7,6 @@ import { classifyPullRequestRisk, loadReviewPolicy } from './verify-ai-review-ga
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
-const independentDiffBudget = 120000;
 
 function splitSections(diff) {
   return diff.split(/(?<=\n)(?=diff --git )/).filter((text) => text.startsWith('diff --git '));
@@ -170,7 +169,7 @@ function unavailable(file) {
   };
 }
 
-function selectIndependentDiff(diff, finding, changedFiles, readFileDiff) {
+function selectIndependentDiff(diff, finding, changedFiles, readFileDiff, independentDiffBudget) {
   const sections = splitSections(diff);
   const file = findingPath(finding.file, changedFiles);
   if (!file) return unavailable(finding.file);
@@ -283,6 +282,7 @@ export async function runAiCodeReview({
 }) {
   const startedAt = Date.now();
   const risk = classifyPullRequestRisk(changedFiles, policy);
+  const { primaryPromptChars, independentVerificationChars } = policy.reviewBudgets;
   const promptPath = path.join(rootDir, '.github/review-policy/review-prompt.md');
   const systemPrompt = fs.readFileSync(promptPath, 'utf8');
 
@@ -300,7 +300,7 @@ export async function runAiCodeReview({
       riskTier: risk.tier,
       changedFiles,
       omittedDiffBodies,
-      diff: diffText.slice(0, 765000),
+      diff: diffText.slice(0, primaryPromptChars),
     },
     null,
     2,
@@ -352,7 +352,13 @@ export async function runAiCodeReview({
 
   for (const finding of rawFindings) {
     if (finding.severity === 'critical' || finding.severity === 'high') {
-      const selection = selectIndependentDiff(diffText, finding, changedFiles, readFileDiff);
+      const selection = selectIndependentDiff(
+        diffText,
+        finding,
+        changedFiles,
+        readFileDiff,
+        independentVerificationChars,
+      );
       if (!selection.available) {
         verifiedFindings.push({
           ...finding,
@@ -416,21 +422,26 @@ export async function runAiCodeReview({
   };
 }
 
-export function collectReviewDiff(prioritizedFiles, readFileDiff) {
+export function collectReviewDiff(prioritizedFiles, readFileDiff, policy = loadReviewPolicy()) {
   const diffChunks = [];
   const omittedDiffBodies = [];
   let totalChars = 0;
-  const maxBudget = 735000;
+  const maxBudget = policy.reviewBudgets.primaryCollectionChars;
 
   for (const file of prioritizedFiles) {
+    if (file === 'pnpm-lock.yaml') {
+      omittedDiffBodies.push(`${file} (generated lockfile)`);
+      continue;
+    }
     if (file.endsWith('.png') || file.endsWith('.ttf')) {
       omittedDiffBodies.push(`${file} (binary asset)`);
       continue;
     }
     const fileDiff = readFileDiff(file);
-    if (totalChars + fileDiff.length <= maxBudget) {
+    const separatorLength = diffChunks.length > 0 ? 1 : 0;
+    if (totalChars + separatorLength + fileDiff.length <= maxBudget) {
       diffChunks.push(fileDiff);
-      totalChars += fileDiff.length;
+      totalChars += separatorLength + fileDiff.length;
     } else {
       omittedDiffBodies.push(`${file} (${fileDiff.length} chars omitted after budget)`);
     }
@@ -482,14 +493,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   );
   const changedFiles = changedFilesOut.split('\0').filter(Boolean);
 
-  // Prioritize source, CLI, scripts, workflows, schemas, skills, and tests before large reference docs/lockfiles
+  // Prioritize source, CLI, scripts, workflows, schemas, skills, and tests before large reference docs
   const prioritizedFiles = [...changedFiles].sort((a, b) => {
     const score = (p) => {
       if (p.startsWith('src/') || p.startsWith('bin/') || p.startsWith('scripts/')) return 0;
       if (p.startsWith('.github/') || p.startsWith('schemas/') || p.startsWith('skills/')) return 1;
       if (p.startsWith('test/')) return 2;
-      if (p.startsWith('docs/design/') || p.startsWith('docs/plan/') || p === 'pnpm-lock.yaml')
-        return 4;
+      if (p.startsWith('docs/design/') || p.startsWith('docs/plan/')) return 4;
       return 3;
     };
     return score(a) - score(b);
