@@ -1,14 +1,14 @@
 {
-  "$comment": "AI Code Review Policy. CI loads this policy from the protected base branch. Changes to this policy or workflow permissions are high risk and require an accountable human reviewer.",
+  "$comment": "AI Code Review Policy. CI loads this policy from the protected base branch. Changes to this policy or workflow permissions are high risk and require an accountable human reviewer. The primary collection cap includes file separators and excludes generated lockfile diff bodies; independent finding verification has a separate cap.",
   "schemaVersion": 1,
-  "policyVersion": "2026-12-21.5",
+  "policyVersion": "2026-12-21.6",
   "repository": "voyager163/missionspec",
   "maxRounds": 3,
   "timeoutMinutes": 10,
   "blockingSeverities": ["critical", "high"],
   "reviewBudgets": {
-    "primaryCollectionChars": 825000,
-    "primaryPromptChars": 855000,
+    "primaryCollectionChars": 850000,
+    "primaryPromptChars": 880000,
     "independentVerificationChars": 120000
   },
   "riskClassification": {
