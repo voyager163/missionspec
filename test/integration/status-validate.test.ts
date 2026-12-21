@@ -1087,7 +1087,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const gate = new Promise<void>((r) => { release = r; }), ready = new Promise<void>((r) => { reached = r; });
     const delay = vi.spyOn(childProcessDefault, 'spawn').mockImplementation((...args) => {
       const child = Reflect.apply(original, childProcessDefault, args);
-      if (!delayed && samePath(args[2]?.cwd, sub) && Array.isArray(args[1]) && args[1].includes('ls-files')) {
+      if (!delayed && samePath(args[2]?.cwd, linked) && Array.isArray(args[1]) && args[1].includes('ls-files')) {
         delayed = true;
         child.on = new Proxy(child.on, { apply(target, self, values) {
           if (values[0] === 'close') { reached(); return Reflect.apply(target, self, ['close', (...event: unknown[]) => gate.then(() => values[1](...event))]); }
