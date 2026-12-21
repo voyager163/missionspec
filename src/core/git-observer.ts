@@ -13,7 +13,7 @@ const execFileAsync = promisify(execFile);
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 const FATAL_PATH_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 interface ObjectStoreStamp { dev: bigint; ino: bigint; mode: bigint; mtimeNs: bigint; ctimeNs: bigint }
-export interface SubmoduleGitlinkDrift { stagedPaths: string[]; workingPaths: string[]; dirtyPaths: string[] }
+export interface SubmoduleGitlinkDrift { stagedPaths: string[]; workingPaths: string[]; dirtyPaths: string[]; gitPaths: string[]; skipWorktreePaths: string[] }
 interface CachedSubmoduleDrift { disallowed: Set<string>; pending: Promise<SubmoduleGitlinkDrift>; root: string; started: number; owner: number; active: boolean }
 interface GitObservationScope {
   objectStores: Map<string, Map<string, ObjectStoreStamp>>;
@@ -26,6 +26,17 @@ const driftOperations = new AsyncLocalStorage<{ root: string; started: number }>
 function objectStoreStamp(absPath: string): ObjectStoreStamp {
   const stat = fs.lstatSync(absPath, { bigint: true });
   return { dev: stat.dev, ino: stat.ino, mode: stat.mode, mtimeNs: stat.mtimeNs, ctimeNs: stat.ctimeNs };
+}
+
+export function gitIndexStampSync(gitAdminDir: string): string | null {
+  try {
+    const stat = fs.lstatSync(path.join(gitAdminDir, 'index'), { bigint: true });
+    if (stat.isSymbolicLink()) throw new MissionSpecError('OPERATION_FAILED', 'Git index became a symlink during observation.');
+    return `${stat.dev}:${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.size}`;
+  } catch (err: unknown) {
+    if (err && typeof err === 'object' && 'code' in err && err.code === 'ENOENT') return null;
+    throw err;
+  }
 }
 
 function sameObjectStoreStamp(a: ObjectStoreStamp, b: ObjectStoreStamp): boolean {
@@ -141,10 +152,14 @@ function execFileWithInputAsync(
   });
 }
 
+export function decodeGitPathname(value: Buffer): string {
+  try { return FATAL_PATH_DECODER.decode(value); } catch { throw new MissionSpecError('OPERATION_FAILED', 'Unsupported non-UTF-8 Git pathname.'); }
+}
+
 function gitOutputText(value: unknown, fatal = false): string {
   if (Buffer.isBuffer(value)) {
     if (!fatal) return value.toString('utf8');
-    try { return FATAL_PATH_DECODER.decode(value); } catch { throw new MissionSpecError('OPERATION_FAILED', 'Unsupported non-UTF-8 Git pathname.'); }
+    return decodeGitPathname(value);
   }
   return typeof value === 'string' ? value : '';
 }
@@ -1701,9 +1716,9 @@ export async function detectSubmoduleGitlinkDrift(
     const cached = entries.find((entry) => [...roots].every((root) => entry.disallowed.has(root)) &&
       entry.root === operation.root && operation.started <= entry.started &&
       (entry.active || entry.owner !== operation.started || reuseCompleted));
-    const copy = (drift: SubmoduleGitlinkDrift): SubmoduleGitlinkDrift => ({ stagedPaths: [...drift.stagedPaths], workingPaths: [...drift.workingPaths], dirtyPaths: [...drift.dirtyPaths] });
+    const copy = (drift: SubmoduleGitlinkDrift): SubmoduleGitlinkDrift => ({ stagedPaths: [...drift.stagedPaths], workingPaths: [...drift.workingPaths], dirtyPaths: [...drift.dirtyPaths], gitPaths: [...drift.gitPaths], skipWorktreePaths: [...drift.skipWorktreePaths] });
     if (cached) return cached.pending.then(copy);
-    const entry: CachedSubmoduleDrift = { disallowed: roots, root: operation.root, started: ++scope.sequence, owner: operation.started, active: true, pending: Promise.resolve({ stagedPaths: [], workingPaths: [], dirtyPaths: [] }) };
+    const entry: CachedSubmoduleDrift = { disallowed: roots, root: operation.root, started: ++scope.sequence, owner: operation.started, active: true, pending: Promise.resolve({ stagedPaths: [], workingPaths: [], dirtyPaths: [], gitPaths: [], skipWorktreePaths: [] }) };
     entry.pending = detectSubmoduleGitlinkDriftWithinScope(state, disallowed).then((drift) => {
       entry.active = false;
       return drift;
@@ -1736,9 +1751,9 @@ async function detectSubmoduleGitlinkDriftWithinScope(
       ? streamNulGitlinkRecords(state, ['ls-tree', '-r', '-z', 'HEAD'], disallowed)
       : Promise.resolve([]),
   ]);
-  if (indexGitlinks.length === 0 && headGitlinks.length === 0) return { stagedPaths: [], workingPaths: [], dirtyPaths: [] };
+  if (indexGitlinks.length === 0 && headGitlinks.length === 0) return { stagedPaths: [], workingPaths: [], dirtyPaths: [], gitPaths: [], skipWorktreePaths: [] };
 
-  const staged = new Set<string>(), working = new Set<string>();
+  const staged = new Set<string>(), working = new Set<string>(), gitPaths = new Set<string>();
   const headByPath = new Map<string, string>();
   for (const h of headGitlinks) headByPath.set(h.relPath, h.oid);
   const indexStage0ByPath = new Map<string, string>();
@@ -1792,6 +1807,7 @@ async function detectSubmoduleGitlinkDriftWithinScope(
     if (subDotGitStat.isSymbolicLink()) {
       throw new MissionSpecError('OPERATION_FAILED', `Symbolic link .git in submodule "${subRelPath}" is not permitted.`);
     }
+    gitPaths.add(subRelPath);
 
     const subState = inspectRepositoryGitConfigSync(subDir);
     const subDisallowed = Array.from(
@@ -1832,7 +1848,7 @@ async function detectSubmoduleGitlinkDriftWithinScope(
       working.add(subRelPath);
     }
   }
-  return { stagedPaths: [...staged], workingPaths: [...working], dirtyPaths: [...new Set([...staged, ...working])] };
+  return { stagedPaths: [...staged], workingPaths: [...working], dirtyPaths: [...new Set([...staged, ...working])], gitPaths: [...gitPaths], skipWorktreePaths: [...skipWorktreePaths] };
 }
 
 export function runGit(

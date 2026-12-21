@@ -2,8 +2,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { MissionSpecError } from '../cli/errors.js';
 import {
+  decodeGitPathname,
   detectSubmoduleGitlinkDrift,
   findCleanLfsWorkingPathObservations,
+  gitIndexStampSync,
   isGitExecutableMode,
   readPinnedRegularFileInRootSync,
   resolveGitWorktreeDirs,
@@ -39,12 +41,15 @@ export interface GitTwoLayerDriftComparison {
 }
 
 interface DirectoryObservation { stamp: string | null; names: string[] }
+interface SnapshotDirectoryEntry { name: string; directory: boolean; symlink: boolean }
 
-function readSnapshotDirectory(abs: string): fs.Dirent[] {
+function readSnapshotDirectory(abs: string): SnapshotDirectoryEntry[] {
   try {
     const stat = fs.lstatSync(abs);
     if (stat.isSymbolicLink() || !stat.isDirectory()) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule directory changed during snapshot.');
-    return fs.readdirSync(abs, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    return fs.readdirSync(abs, { withFileTypes: true, encoding: 'buffer' })
+      .map((entry) => ({ name: decodeGitPathname(entry.name), directory: entry.isDirectory(), symlink: entry.isSymbolicLink() }))
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   } catch (err: unknown) {
     if (err && typeof err === 'object' && 'code' in err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) {
       throw new MissionSpecError('OPERATION_FAILED', 'Git submodule directory changed during snapshot.');
@@ -159,16 +164,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
     resolveHeadSha(worktreeRoot, disallowedRoots),
     resolveSourceCheckout(worktreeRoot, disallowedRoots),
   ]);
-  const indexStamp = () => {
-    try {
-      const s = fs.lstatSync(path.join(dirs.gitAdminDir, 'index'), { bigint: true });
-      if (s.isSymbolicLink()) throw new MissionSpecError('OPERATION_FAILED', 'Git index became a symlink during snapshot.');
-      return `${s.dev}:${s.ino}:${s.mtimeNs}:${s.ctimeNs}:${s.size}`;
-    } catch (err: unknown) {
-      if (err && typeof err === 'object' && 'code' in err && err.code === 'ENOENT') return null;
-      throw err;
-    }
-  };
+  const indexStamp = () => gitIndexStampSync(dirs.gitAdminDir);
   const beforeIndex = indexStamp();
   const [lsFilesRes, statusRes, submoduleDrift] = await Promise.all([
     runGit(worktreeRoot, ['ls-files', '-z', '--stage'], { disallowedRoots }),
@@ -299,9 +295,11 @@ async function captureGitTwoLayerSnapshotWithinScope(
     new Set<string>([...stageEntriesByPath.keys(), ...statusTouchedPaths, ...submoduleDrift.dirtyPaths.filter((p) => !isExcludedMissionSpecPath(p))]),
   ).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
-  const indexLayer: Record<string, IndexPathObservation> = {};
-  const workingLayer: Record<string, WorkingPathObservation> = {};
+  const indexLayer: Record<string, IndexPathObservation> = Object.create(null);
+  const workingLayer: Record<string, WorkingPathObservation> = Object.create(null);
   const recursivelyObservedGitlinks = new Set<string>();
+  const initiallyPopulatedGitlinks = new Set(submoduleDrift.gitPaths);
+  const skipWorktreePaths = new Set(submoduleDrift.skipWorktreePaths);
 
   for (const p of allPaths) {
     const entries = stageEntriesByPath.get(p);
@@ -329,7 +327,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
 
     if (entries?.some((e) => e.mode === '160000') || embeddedGitPaths.has(p)) {
       const subDir = resolveWorktreeObservationPath(worktreeRoot, p);
-      if (!subDir) { workingLayer[p] = { kind: 'absent' }; continue; }
+      if (!subDir) { statusTouchedPaths.add(p); workingLayer[p] = { kind: 'absent' }; continue; }
       let subPathStat: fs.Stats | null = null;
       try {
         subPathStat = fs.lstatSync(subDir);
@@ -339,8 +337,10 @@ async function captureGitTwoLayerSnapshotWithinScope(
       }
       if (!subPathStat) {
         directories.set(subDir, { stamp: null, names: [] });
+        if (!skipWorktreePaths.has(p) || initiallyPopulatedGitlinks.has(p)) statusTouchedPaths.add(p);
         workingLayer[p] = { kind: 'absent' };
       } else if (subPathStat.isSymbolicLink() || subPathStat.isFile()) {
+        statusTouchedPaths.add(p);
         workingLayer[p] = inspectWorkingPath(worktreeRoot, p, stamps);
       } else if (subPathStat.isDirectory()) {
         let dotGitStat: fs.Stats | null = null;
@@ -380,7 +380,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
             directories.set(absDir, { stamp, names: entriesInDir.map((entry) => entry.name) });
             for (const ent of entriesInDir) {
               const childRel = relDir ? `${relDir}/${ent.name}` : ent.name;
-              if (ent.isDirectory() && !ent.isSymbolicLink()) {
+              if (ent.directory && !ent.symlink) {
                 resolveSafeWorktreePath(subDir, childRel);
                 hashedTree.push({ rel: childRel, obs: { kind: 'dir' } });
                 walkNonGitSubdir(childRel);
@@ -390,6 +390,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
             }
           };
           walkNonGitSubdir('');
+          if (hashedTree.length > 0 || initiallyPopulatedGitlinks.has(p)) statusTouchedPaths.add(p);
           workingLayer[p] = {
             kind: 'regular',
             mode: '160000',
@@ -543,7 +544,7 @@ export function compareGitTwoLayerSnapshot(
 
   const indexDriftPaths: string[] = [];
   for (const p of indexPaths) {
-    if (!indexObservationEquals(baseline.indexLayer[p], current.indexLayer[p])) {
+    if (!indexObservationEquals(Object.hasOwn(baseline.indexLayer, p) ? baseline.indexLayer[p] : undefined, Object.hasOwn(current.indexLayer, p) ? current.indexLayer[p] : undefined)) {
       indexDriftPaths.push(p);
     }
   }
@@ -559,7 +560,7 @@ export function compareGitTwoLayerSnapshot(
 
   const workingDriftPaths: string[] = [];
   for (const p of workingPaths) {
-    if (!workingObservationEquals(baseline.workingLayer[p], current.workingLayer[p])) {
+    if (!workingObservationEquals(Object.hasOwn(baseline.workingLayer, p) ? baseline.workingLayer[p] : undefined, Object.hasOwn(current.workingLayer, p) ? current.workingLayer[p] : undefined)) {
       workingDriftPaths.push(p);
     }
   }

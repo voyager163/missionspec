@@ -9,9 +9,12 @@ import {
   computeApplicationTreeDigest,
   detectSubmoduleGitlinkDriftPaths,
   findCleanLfsWorkingPaths,
+  gitIndexStampSync,
   parseGitStatusV1,
+  resolveGitWorktreeDirs,
   resolveGitUserName,
   resolveHeadSha,
+  resolveSourceCheckout,
   runGit,
   withGitObservationScope,
 } from './git-observer.js';
@@ -87,6 +90,14 @@ function isCleanMissionSpecPath(
   }
 }
 
+function relevantDirtyStatus(stdout: string): string {
+  return parseGitStatusV1(stdout)
+    .filter((record) => !isCleanMissionSpecPath('', record.path, new Map()) || !!record.original && !isCleanMissionSpecPath('', record.original, new Map()))
+    .map((record) => JSON.stringify([record.xy, record.path, record.original ?? null]))
+    .sort()
+    .join('\0');
+}
+
 /**
  * Checks whether the Git working tree and index outside `.missionspec/` have any
  * uncommitted modifications, staged changes, deletions, or non-ignored untracked files.
@@ -97,6 +108,9 @@ export async function getDirtyApplicationPaths(worktreeRoot: string): Promise<st
 }
 
 async function getDirtyApplicationPathsWithinScope(worktreeRoot: string): Promise<string[]> {
+  const dirs = await resolveGitWorktreeDirs(worktreeRoot);
+  const [headSha, sourceCheckout] = await Promise.all([resolveHeadSha(worktreeRoot), resolveSourceCheckout(worktreeRoot)]);
+  const beforeIndex = gitIndexStampSync(dirs.gitAdminDir);
   const [res, submoduleDrift] = await Promise.all([
     runGit(worktreeRoot, [
       'status',
@@ -107,9 +121,6 @@ async function getDirtyApplicationPathsWithinScope(worktreeRoot: string): Promis
     ]),
     detectSubmoduleGitlinkDriftPaths(worktreeRoot),
   ]);
-  if (!res.stdout && submoduleDrift.length === 0) {
-    return [];
-  }
 
   const managedHashes = loadManagedSkillHashes(worktreeRoot);
   const dirtyPaths = submoduleDrift.filter((p) => !isCleanMissionSpecPath(worktreeRoot, p, managedHashes));
@@ -121,6 +132,11 @@ async function getDirtyApplicationPathsWithinScope(worktreeRoot: string): Promis
     if (record.original && !isCleanMissionSpecPath(worktreeRoot, record.original, managedHashes)) dirtyPaths.push(record.original);
   }
 
+  const finalStatus = await runGit(worktreeRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all']);
+  const [endHead, endCheckout] = await Promise.all([resolveHeadSha(worktreeRoot), resolveSourceCheckout(worktreeRoot)]);
+  if (relevantDirtyStatus(res.stdout) !== relevantDirtyStatus(finalStatus.stdout) || gitIndexStampSync(dirs.gitAdminDir) !== beforeIndex || endHead !== headSha || JSON.stringify(endCheckout) !== JSON.stringify(sourceCheckout)) {
+    throw new MissionSpecError('OPERATION_FAILED', 'Git index or working tree changed during dirty-path observation.');
+  }
   return Array.from(new Set(dirtyPaths)).sort();
 }
 
