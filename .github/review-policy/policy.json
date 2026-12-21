@@ -1,11 +1,16 @@
 {
   "$comment": "AI Code Review Policy. CI loads this policy from the protected base branch. Changes to this policy or workflow permissions are high risk and require an accountable human reviewer.",
   "schemaVersion": 1,
-  "policyVersion": "2026-12-19.1",
+  "policyVersion": "2026-12-21.1",
   "repository": "voyager163/missionspec",
   "maxRounds": 3,
   "timeoutMinutes": 10,
   "blockingSeverities": ["critical", "high"],
+  "reviewBudgets": {
+    "primaryCollectionChars": 760000,
+    "primaryPromptChars": 790000,
+    "independentVerificationChars": 120000
+  },
   "riskClassification": {
     "highRiskPaths": [
       ".github/workflows/**",

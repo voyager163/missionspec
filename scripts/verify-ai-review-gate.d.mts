@@ -5,6 +5,11 @@ export interface ReviewPolicy {
   maxRounds: number;
   timeoutMinutes: number;
   blockingSeverities: string[];
+  reviewBudgets: {
+    primaryCollectionChars: number;
+    primaryPromptChars: number;
+    independentVerificationChars: number;
+  };
   riskClassification: {
     highRiskPaths: string[];
     mediumRiskPaths: string[];
