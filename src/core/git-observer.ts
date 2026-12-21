@@ -1708,7 +1708,7 @@ async function streamNulGitlinkRecords(
   return gitlinks;
 }
 
-/** Returns root-relative staged and working gitlinks; shares nested traversals. */
+/** Returns root-relative staged and working gitlinks; shares only nested traversals. */
 export async function detectSubmoduleGitlinkDrift(
   worktreeRoot: string,
   inheritedDisallowedRoots: readonly string[] = [],
@@ -1745,7 +1745,7 @@ export async function detectSubmoduleGitlinkDrift(
     entries.push(entry);
     scope.submoduleDrift.set(key, entries);
     return pending.then(copy);
-  }, worktreeRoot);
+  }, worktreeRoot, !reuseCompleted);
 }
 
 export async function detectSubmoduleGitlinkDriftPaths(worktreeRoot: string, inheritedDisallowedRoots: readonly string[] = []): Promise<string[]> {

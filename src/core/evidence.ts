@@ -11,6 +11,7 @@ import {
   findCleanLfsWorkingPathObservations,
   gitIndexStampSync,
   parseGitStatusV1,
+  readPinnedRegularFileInRootSync,
   resolveGitWorktreeDirs,
   resolveGitUserName,
   resolveHeadSha,
@@ -26,11 +27,10 @@ import { validateChangeDirectory } from './planner.js';
 import {
   assertWriteCompatibility,
   readJsonSync,
-  sha256File,
   sha256Hex,
   writeJsonAtomicSync,
 } from './record-store.js';
-import { type ResolvedWorkspace, resolveWorkspace, resolveWorktreeObservationPath } from './root-resolver.js';
+import { type ResolvedWorkspace, resolveSafeWorktreePath, resolveWorkspace, resolveWorktreeObservationPath } from './root-resolver.js';
 import { parseAndValidateJson } from './schemas.js';
 import type {
   ApprovalRecord,
@@ -45,50 +45,58 @@ import type {
   WriterRecord,
 } from './types.js';
 
-function loadManagedSkillHashes(worktreeRoot: string): Map<string, string> {
-  const map = new Map<string, string>();
-  const manifestPath = path.join(worktreeRoot, '.missionspec', 'managed-skills.json');
-  if (!fs.existsSync(manifestPath)) {
-    return map;
-  }
+interface ManagedPathObservation { stamp: string; sha256: string }
+interface ManagedSkillState { hashes: Map<string, string>; stamp: string | null; sha256: string | null }
+
+function observeManagedSkills(worktreeRoot: string): ManagedSkillState {
+  const hashes = new Map<string, string>();
+  const rel = '.missionspec/managed-skills.json', abs = resolveSafeWorktreePath(worktreeRoot, rel);
+  const before = workingPathStamp(abs);
+  if (!before) return { hashes, stamp: null, sha256: null };
+  if (!fs.lstatSync(abs).isFile()) return { hashes, stamp: before, sha256: null };
+  const read = readPinnedRegularFileInRootSync(worktreeRoot, rel, { required: false, label: rel });
+  const stamp = workingPathStamp(abs);
+  if (stamp !== before || !read) throw new MissionSpecError('OPERATION_FAILED', 'Managed skill manifest changed during dirty-path observation.');
+  const sha256 = sha256Hex(read.bytes);
   try {
-    const raw = fs.readFileSync(manifestPath, 'utf8');
-    const parsed = parseStrictJson<{ files?: Array<{ path: string; sha256: string }> }>(
-      raw,
-      manifestPath,
-    );
-    for (const f of parsed.files ?? []) {
-      if (typeof f.path === 'string' && typeof f.sha256 === 'string') {
-        map.set(f.path, f.sha256);
-      }
+    const parsed = parseStrictJson<{ files?: Array<{ path: string; sha256: string }> }>(read.bytes.toString('utf8'), abs);
+    if (Array.isArray(parsed?.files)) for (const f of parsed.files) {
+      if (f && typeof f.path === 'string' && typeof f.sha256 === 'string') hashes.set(f.path, f.sha256);
     }
-  } catch {
-    // Ignore malformed manifest here; validation catches it elsewhere
+  } catch (err: unknown) {
+    if (!(err instanceof MissionSpecError) || (err.code !== 'SCHEMA_VALIDATION_FAILED' && err.code !== 'DUPLICATE_JSON_KEY')) throw err;
   }
-  return map;
+  return { hashes, stamp, sha256 };
+}
+
+function observeManagedPath(worktreeRoot: string, relPath: string): ManagedPathObservation | null {
+  const abs = resolveWorktreeObservationPath(worktreeRoot, relPath);
+  if (!abs) return null;
+  const before = workingPathStamp(abs);
+  if (!before) return null;
+  if (!fs.lstatSync(abs).isFile()) return null;
+  const read = readPinnedRegularFileInRootSync(worktreeRoot, relPath, { required: false, label: `managed:${relPath}`, hashOnly: true });
+  const stamp = workingPathStamp(abs);
+  if (stamp !== before || !read?.sha256) throw new MissionSpecError('OPERATION_FAILED', 'Managed working path changed during dirty-path observation.');
+  return { stamp, sha256: read.sha256 };
 }
 
 function isCleanMissionSpecPath(
   worktreeRoot: string,
   relPath: string,
   managedHashes: Map<string, string>,
+  observations: Map<string, ManagedPathObservation>,
 ): boolean {
   if (isMissionSpecMetadata(relPath)) {
     return true;
   }
+  if (observations.has(relPath)) return true;
   const expectedSha = managedHashes.get(relPath);
-  if (!expectedSha) {
-    return false;
-  }
-  const absPath = path.join(worktreeRoot, ...relPath.split('/'));
-  try {
-    if (!fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) {
-      return false;
-    }
-    return sha256File(absPath) === expectedSha;
-  } catch {
-    return false;
-  }
+  if (!expectedSha) return false;
+  const observation = observeManagedPath(worktreeRoot, relPath);
+  if (!observation || observation.sha256 !== expectedSha) return false;
+  observations.set(relPath, observation);
+  return true;
 }
 
 function isMissionSpecMetadata(relPath: string): boolean {
@@ -127,14 +135,15 @@ async function getDirtyApplicationPathsWithinScope(worktreeRoot: string): Promis
     detectSubmoduleGitlinkDrift(worktreeRoot),
   ]);
 
-  const managedHashes = loadManagedSkillHashes(worktreeRoot);
-  const dirtyPaths = submoduleDrift.dirtyPaths.filter((p) => !isCleanMissionSpecPath(worktreeRoot, p, managedHashes));
+  const managed = observeManagedSkills(worktreeRoot), managedObservations = new Map<string, ManagedPathObservation>();
+  const cleanManaged = (p: string): boolean => isCleanMissionSpecPath(worktreeRoot, p, managed.hashes, managedObservations);
+  const dirtyPaths = submoduleDrift.dirtyPaths.filter((p) => !cleanManaged(p));
   const records = parseGitStatusV1(res.stdout);
-  const candidates = records.filter((r) => r.xy[0] === ' ' && r.xy[1] === 'M' && !isCleanMissionSpecPath(worktreeRoot, r.path, managedHashes)).map((r) => r.path);
+  const candidates = records.filter((r) => r.xy[0] === ' ' && r.xy[1] === 'M' && !cleanManaged(r.path)).map((r) => r.path);
   const cleanLfs = await findCleanLfsWorkingPathObservations(worktreeRoot, candidates);
   for (const record of records) {
-    if (!cleanLfs.has(record.path) && !isCleanMissionSpecPath(worktreeRoot, record.path, managedHashes)) dirtyPaths.push(record.path);
-    if (record.original && !isCleanMissionSpecPath(worktreeRoot, record.original, managedHashes)) dirtyPaths.push(record.original);
+    if (!cleanLfs.has(record.path) && !cleanManaged(record.path)) dirtyPaths.push(record.path);
+    if (record.original && !cleanManaged(record.original)) dirtyPaths.push(record.original);
   }
 
   const finalStatus = await runGit(worktreeRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all']);
@@ -158,6 +167,12 @@ async function getDirtyApplicationPathsWithinScope(worktreeRoot: string): Promis
     skip: relevantSubmodules(finalSubmoduleDrift.skipWorktreePaths),
   })) {
     throw new MissionSpecError('OPERATION_FAILED', 'Git submodule state changed during dirty-path observation.');
+  }
+  const finalManaged = observeManagedSkills(worktreeRoot);
+  if (finalManaged.stamp !== managed.stamp || finalManaged.sha256 !== managed.sha256) throw new MissionSpecError('OPERATION_FAILED', 'Managed skill manifest changed during dirty-path observation.');
+  for (const [p, observation] of managedObservations) {
+    const current = observeManagedPath(worktreeRoot, p);
+    if (!current || current.stamp !== observation.stamp || current.sha256 !== observation.sha256) throw new MissionSpecError('OPERATION_FAILED', 'Managed working path changed during dirty-path observation.');
   }
   for (const [p, observation] of cleanLfs) {
     const abs = resolveWorktreeObservationPath(worktreeRoot, p);

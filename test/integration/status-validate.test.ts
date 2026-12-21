@@ -1664,21 +1664,27 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(await getDirtyApplicationPaths(repo)).toEqual(['asset.bin']);
   });
 
-  it('rejects a submodule change after the initial dirty-path traversal', async () => {
+  it('rejects a nested submodule change after the initial dirty-path traversal', async () => {
+    const deep = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(deep, 'seed.txt'), 'deep\n');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: deep });
+    execFileSync('git', ['commit', '-m', 'deep seed'], { cwd: deep });
     const origin = makeInitializedRepo();
     fs.writeFileSync(resolveSafeWorktreePath(origin, 'seed.txt'), 'seed\n');
-    execFileSync('git', ['add', 'seed.txt'], { cwd: origin });
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', deep, 'vendor/deep'], { cwd: origin });
+    execFileSync('git', ['add', '.'], { cwd: origin });
     execFileSync('git', ['commit', '-m', 'submodule seed'], { cwd: origin });
     const parent = makeInitializedRepo();
     execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub'], { cwd: parent });
     execFileSync('git', ['commit', '-m', 'register submodule'], { cwd: parent });
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '--recursive'], { cwd: parent });
     const sub = resolveSafeWorktreePath(parent, 'vendor/sub'), index = resolveSafeWorktreePath(parent, '.git/index', '.git');
     const real = fsDefault.lstatSync;
     let indexStamps = 0, changed = false;
     const spy = vi.spyOn(fsDefault, 'lstatSync').mockImplementation((...args) => {
       if (samePath(args[0], index) && (new Error().stack ?? '').includes('gitIndexStampSync') && ++indexStamps === 2 && !changed) {
         changed = true;
-        fs.writeFileSync(path.join(sub, 'seed.txt'), 'dirty\n');
+        fs.writeFileSync(path.join(sub, 'vendor/deep/seed.txt'), 'dirty\n');
       }
       return Reflect.apply(real, fsDefault, args);
     });
@@ -1688,6 +1694,39 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       expect(changed).toBe(true);
     } finally { spy.mockRestore(); syncBuiltinESMExports(); }
     expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
+  });
+
+  it('revalidates managed skill contents and their manifest after the final dirty-path status', async () => {
+    for (const target of ['skill', 'manifest']) {
+      const repo = makeInitializedRepo();
+      fs.writeFileSync(resolveSafeWorktreePath(repo, 'seed.txt'), 'seed\n');
+      execFileSync('git', ['add', 'seed.txt'], { cwd: repo });
+      execFileSync('git', ['commit', '-m', 'seed'], { cwd: repo });
+      const skill = '.github/skills/missionspec/SKILL.md';
+      fs.mkdirSync(path.dirname(resolveSafeWorktreePath(repo, skill)), { recursive: true });
+      fs.writeFileSync(resolveSafeWorktreePath(repo, skill), 'one\n');
+      const hash = (await import('node:crypto')).createHash('sha256').update('one\n').digest('hex');
+      const manifest = resolveSafeWorktreePath(repo, '.missionspec/managed-skills.json');
+      const writeManifest = (files: Array<{ path: string; sha256: string }>) => writeJsonAtomicSync('managed-skills', manifest, { schemaVersion: 1, packageVersion: '1.0.0', files });
+      writeManifest([{ path: skill, sha256: hash }]);
+      expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+      const index = resolveSafeWorktreePath(repo, '.git/index', '.git'), real = fsDefault.lstatSync;
+      let indexStamps = 0, changed = false;
+      const spy = vi.spyOn(fsDefault, 'lstatSync').mockImplementation((...args) => {
+        if (samePath(args[0], index) && (new Error().stack ?? '').includes('gitIndexStampSync') && ++indexStamps === 2 && !changed) {
+          changed = true;
+          if (target === 'skill') fs.writeFileSync(resolveSafeWorktreePath(repo, skill), 'two\n');
+          else writeManifest([]);
+        }
+        return Reflect.apply(real, fsDefault, args);
+      });
+      syncBuiltinESMExports();
+      try {
+        await expect(getDirtyApplicationPaths(repo)).rejects.toThrow(/managed.*changed/i);
+        expect(changed).toBe(true);
+      } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+      expect(await getDirtyApplicationPaths(repo)).toEqual([skill]);
+    }
   });
 
   it('bounds Windows Git path batches including executable and configuration arguments', () => {
