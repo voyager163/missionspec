@@ -365,15 +365,21 @@ export async function runAiCodeReview({
         continue;
       }
       const verifySystemPrompt = `${systemPrompt}\n\nYou are the independent verifier. Verify whether the reported ${finding.severity} finding is real and supported by the diff. Return unavailable when evidence is missing. Return JSON: {"outcome": "confirmed" | "refuted" | "unavailable", "rationale": "..."}`;
-      const verifyResult = await callModel({
-        baseUrl: usedEndpoint.baseUrl,
-        apiPath: usedEndpoint.apiPath,
-        bearerToken,
-        deployment: risk.verifyDeployment,
-        effort: 'high',
-        systemPrompt: verifySystemPrompt,
-        userContent: JSON.stringify({ finding, diff: selection.diff }),
-      });
+      let verifyResult = null, verifyError = null;
+      for (const endpoint of [usedEndpoint, ...endpoints.filter((ep) => ep.baseUrl !== usedEndpoint.baseUrl)]) {
+        try {
+          verifyResult = await callModel({
+            baseUrl: endpoint.baseUrl,
+            apiPath: endpoint.apiPath,
+            bearerToken,
+            deployment: risk.verifyDeployment,
+            effort: 'high',
+            systemPrompt: verifySystemPrompt,
+            userContent: JSON.stringify({ finding, diff: selection.diff }),
+          });
+          break;
+        } catch (err) { verifyError = err; }
+      }
       verifiedFindings.push({
         ...finding,
         verification: {
@@ -381,7 +387,7 @@ export async function runAiCodeReview({
           outcome: ['confirmed', 'refuted', 'unavailable'].includes(verifyResult?.outcome)
             ? verifyResult.outcome
             : 'unavailable',
-          rationale: verifyResult?.rationale ?? 'Independent verifier returned no rationale.',
+          rationale: verifyResult?.rationale ?? (verifyError ? `Independent verification unavailable: ${verifyError instanceof Error ? verifyError.message : String(verifyError)}` : 'Independent verifier returned no rationale.'),
         },
       });
     } else {
