@@ -3,7 +3,7 @@ import * as path from 'node:path';
 import { MissionSpecError } from '../cli/errors.js';
 import {
   detectSubmoduleGitlinkDriftPaths,
-  findCleanLfsWorkingPaths,
+  findCleanLfsWorkingPathObservations,
   isGitExecutableMode,
   readPinnedRegularFileInRootSync,
   resolveGitWorktreeDirs,
@@ -11,6 +11,7 @@ import {
   resolveSourceCheckout,
   runGit,
   withGitObservationScope,
+  workingPathStamp,
 } from './git-observer.js';
 import { readJsonSync, sha256Hex } from './record-store.js';
 import { resolveSafeWorktreePath, resolveWorktreeObservationPath } from './root-resolver.js';
@@ -61,16 +62,6 @@ function loadManagedSkillHashes(worktreeRoot: string): Map<string, string> {
   return map;
 }
 
-function workingStamp(abs: string): string | null {
-  try {
-    const s = fs.lstatSync(abs, { bigint: true });
-    return `${s.dev}:${s.ino}:${s.mode}:${s.mtimeNs}:${s.ctimeNs}:${s.size}${s.isSymbolicLink() ? `:${fs.readlinkSync(abs)}` : ''}`;
-  } catch (err: unknown) {
-    if (err && typeof err === 'object' && 'code' in err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
-    throw err;
-  }
-}
-
 function relevantStatus(stdout: string): string {
   const tokens = stdout.split('\0'), kept: string[] = [];
   for (let i = 0; i < tokens.length; i++) {
@@ -86,7 +77,7 @@ function relevantStatus(stdout: string): string {
 function inspectWorkingPath(worktreeRoot: string, relPosixPath: string, stamps?: Map<string, string | null>): WorkingPathObservation {
   const absPath = resolveWorktreeObservationPath(worktreeRoot, relPosixPath);
   if (!absPath) return { kind: 'absent' };
-  if (stamps) stamps.set(absPath, workingStamp(absPath));
+  if (stamps) stamps.set(absPath, workingPathStamp(absPath));
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(absPath);
@@ -278,21 +269,22 @@ async function captureGitTwoLayerSnapshotWithinScope(
     statusTouchedPaths.add(p);
   }
 
-  for (const subPath of submoduleDriftPaths) {
-    if (!isExcludedMissionSpecPath(subPath)) {
-      statusTouchedPaths.add(subPath);
-    }
+  const cleanLfs = await findCleanLfsWorkingPathObservations(worktreeRoot, [...workingModifiedPaths]);
+  for (const [p, observation] of cleanLfs) {
+    statusTouchedPaths.delete(p);
+    const abs = resolveWorktreeObservationPath(worktreeRoot, p);
+    if (!abs || workingPathStamp(abs) !== observation.stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git LFS working tree changed during snapshot.');
+    stamps.set(abs, observation.stamp);
   }
-
-  for (const p of await findCleanLfsWorkingPaths(worktreeRoot, [...workingModifiedPaths])) statusTouchedPaths.delete(p);
 
   // All relevant paths = union of tracked files and dirty/untracked paths
   const allPaths = Array.from(
-    new Set<string>([...stageEntriesByPath.keys(), ...statusTouchedPaths]),
+    new Set<string>([...stageEntriesByPath.keys(), ...statusTouchedPaths, ...submoduleDriftPaths.filter((p) => !isExcludedMissionSpecPath(p))]),
   ).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
   const indexLayer: Record<string, IndexPathObservation> = {};
   const workingLayer: Record<string, WorkingPathObservation> = {};
+  const recursivelyObservedGitlinks = new Set<string>();
 
   for (const p of allPaths) {
     const entries = stageEntriesByPath.get(p);
@@ -342,6 +334,9 @@ async function captureGitTwoLayerSnapshotWithinScope(
         }
         if (dotGitStat) {
           const subSnap = await captureGitTwoLayerSnapshotWithinScope(subDir, disallowedRoots, stamps, false);
+          recursivelyObservedGitlinks.add(p);
+          const gitlink = entries?.find((entry) => entry.stage === 0 && entry.mode === '160000');
+          if (subSnap.dirtyPaths.length > 0 || (gitlink && gitlink.oid !== subSnap.headSha)) statusTouchedPaths.add(p);
           workingLayer[p] = {
             kind: 'regular',
             mode: '160000',
@@ -393,10 +388,22 @@ async function captureGitTwoLayerSnapshotWithinScope(
         workingLayer[p] = { kind: 'absent' };
       }
     } else {
-      workingLayer[p] = inspectWorkingPath(worktreeRoot, p, stamps);
+      const lfs = cleanLfs.get(p);
+      if (lfs) {
+        const abs = resolveWorktreeObservationPath(worktreeRoot, p);
+        if (!abs || workingPathStamp(abs) !== lfs.stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git LFS working tree changed during snapshot.');
+      }
+      const observation = inspectWorkingPath(worktreeRoot, p, stamps);
+      if (lfs && (observation.kind !== 'regular' || observation.mode !== lfs.mode || observation.sha256 !== lfs.sha256)) {
+        throw new MissionSpecError('OPERATION_FAILED', 'Git LFS working tree changed during snapshot.');
+      }
+      workingLayer[p] = observation;
     }
   }
 
+  for (const p of submoduleDriftPaths) {
+    if (!isExcludedMissionSpecPath(p) && !recursivelyObservedGitlinks.has(p)) statusTouchedPaths.add(p);
+  }
   const dirtyPaths = Array.from(statusTouchedPaths).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const finalStatus = await runGit(worktreeRoot, ['status', '-z', '--porcelain=v2', '--untracked-files=all', '--ignore-submodules=all'], { disallowedRoots });
   if (relevantStatus(statusRes.stdout) !== relevantStatus(finalStatus.stdout)) throw new MissionSpecError('OPERATION_FAILED', 'Git working tree changed during snapshot.');
@@ -404,7 +411,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
   if (endHead !== headSha || JSON.stringify(endCheckout) !== JSON.stringify(sourceCheckout) || indexStamp() !== beforeIndex) {
     throw new MissionSpecError('OPERATION_FAILED', 'Git checkout or index changed during snapshot.');
   }
-  if (verify) for (const [abs, stamp] of stamps) if (workingStamp(abs) !== stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git working tree changed during snapshot.');
+  if (verify) for (const [abs, stamp] of stamps) if (workingPathStamp(abs) !== stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git working tree changed during snapshot.');
 
   return {
     headSha,

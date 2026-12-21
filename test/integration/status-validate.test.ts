@@ -765,6 +765,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       );
       fs.utimesSync(subTracked, new Date(Date.now() + 20000), new Date(Date.now() + 20000));
       expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
+      expect((await captureGitTwoLayerSnapshot(parentRepo)).dirtyPaths).toContain('vendor/sub');
       execFileSync('git', ['add', 'vendor/sub'], {
         cwd: parentRepo,
         env: { ...process.env, PATH: prevPath },
@@ -1150,6 +1151,41 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     } finally { spy.mockRestore(); syncBuiltinESMExports(); }
   });
 
+  it('derives submodule dirtiness from the recursive snapshot when a file changes after drift detection', async () => {
+    const origin = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(origin, 'seed.txt'), 'seed\n');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: origin });
+    execFileSync('git', ['commit', '-m', 'submodule seed'], { cwd: origin });
+    const parent = makeInitializedRepo();
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub'], { cwd: parent });
+    execFileSync('git', ['commit', '-m', 'register submodule'], { cwd: parent });
+    const sub = resolveSafeWorktreePath(parent, 'vendor/sub');
+    const dotGit = path.join(sub, '.git'), file = path.join(sub, 'seed.txt');
+    const baseline = await captureGitTwoLayerSnapshot(parent);
+    expect(baseline.dirtyPaths).toEqual([]);
+    const real = fsDefault.lstatSync;
+    let sawDrift = false, changed = false;
+    const spy = vi.spyOn(fsDefault, 'lstatSync').mockImplementation((...args) => {
+      if (samePath(args[0], dotGit)) {
+        const stack = new Error().stack ?? '';
+        if (stack.includes('detectSubmoduleGitlinkDriftPathsWithinScope')) sawDrift = true;
+        else if (sawDrift && !changed && stack.includes('captureGitTwoLayerSnapshotWithinScope')) {
+          changed = true;
+          fs.writeFileSync(file, 'dirty\n');
+        }
+      }
+      return Reflect.apply(real, fsDefault, args);
+    });
+    syncBuiltinESMExports();
+    try {
+      const snapshot = await captureGitTwoLayerSnapshot(parent);
+      expect(sawDrift).toBe(true);
+      expect(changed).toBe(true);
+      expect(snapshot.dirtyPaths).toEqual(['vendor/sub']);
+      expect(snapshot.workingLayer['vendor/sub']).not.toEqual(baseline.workingLayer['vendor/sub']);
+    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+  });
+
   it('excludes nested MissionSpec metadata from submodule dirtiness and snapshots', async () => {
     const origin = makeInitializedRepo();
     const deep = makeInitializedRepo();
@@ -1372,6 +1408,35 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     execFileSync('git', ['update-index', '--add', '--cacheinfo', `100644,${oid},${bom}`], { cwd: repo });
     fs.writeFileSync(path.join(repo, bom), asset);
     expect(await findCleanLfsWorkingPaths(repo, [bom])).toEqual(new Set([bom]));
+  });
+
+  it('rejects a same-size LFS change between classification and working-layer capture', async () => {
+    const repo = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(repo, '.gitattributes'), '*.bin filter=lfs\n');
+    execFileSync('git', ['add', '.gitattributes'], { cwd: repo });
+    const asset = Buffer.from([1, 2, 3, 4]);
+    const hash = (await import('node:crypto')).createHash('sha256').update(asset).digest('hex');
+    const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${hash}\nsize ${asset.length}\n`;
+    const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: pointer, encoding: 'utf8' }).trim();
+    execFileSync('git', ['update-index', '--add', '--cacheinfo', `100644,${oid},asset.bin`], { cwd: repo });
+    execFileSync('git', ['commit', '-m', 'seed LFS pointer'], { cwd: repo });
+    const file = resolveSafeWorktreePath(repo, 'asset.bin');
+    fs.writeFileSync(file, asset);
+    const real = fsDefault.openSync;
+    let opens = 0, changed = false;
+    const spy = vi.spyOn(fsDefault, 'openSync').mockImplementation((...args) => {
+      if (samePath(args[0], file) && ++opens === 2 && !changed) {
+        changed = true;
+        fs.writeFileSync(file, Buffer.from([9, 8, 7, 6]));
+      }
+      return Reflect.apply(real, fsDefault, args);
+    });
+    syncBuiltinESMExports();
+    try {
+      await expect(captureGitTwoLayerSnapshot(repo)).rejects.toThrow(/LFS working tree changed/);
+      expect(changed).toBe(true);
+    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    expect(await getDirtyApplicationPaths(repo)).toEqual(['asset.bin']);
   });
 
   it('bounds Windows Git path batches including executable and configuration arguments', () => {

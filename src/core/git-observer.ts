@@ -1915,6 +1915,16 @@ export function isGitExecutableMode(mode: number): boolean {
   return (mode & 0o100) !== 0;
 }
 
+export function workingPathStamp(absPath: string): string | null {
+  try {
+    const stat = fs.lstatSync(absPath, { bigint: true });
+    return `${stat.dev}:${stat.ino}:${stat.mode}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.size}${stat.isSymbolicLink() ? `:${fs.readlinkSync(absPath)}` : ''}`;
+  } catch (err: unknown) {
+    if (err && typeof err === 'object' && 'code' in err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
+    throw err;
+  }
+}
+
 function parseGitBatchObjects(output: Buffer): Map<string, Buffer> {
   const objects = new Map<string, Buffer>(); let offset = 0;
   while (offset < output.length) {
@@ -1932,22 +1942,27 @@ function parseGitBatchObjects(output: Buffer): Map<string, Buffer> {
   return objects;
 }
 
-function isCleanKnownLfsWorkingPath(worktreeRoot: string, relPath: string, record: string, pointer: string, fileMode: boolean): boolean {
+export interface CleanLfsWorkingPathObservation { stamp: string; mode: '100644' | '100755'; size: number; sha256: string }
+
+function cleanKnownLfsWorkingPath(worktreeRoot: string, relPath: string, record: string, pointer: string, fileMode: boolean): CleanLfsWorkingPathObservation | null {
   const meta = record.slice(0, record.indexOf('\t')).split(/\s+/);
-  if (meta[2] !== '0' || !/^(100644|100755)$/.test(meta[0] ?? '') || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(meta[1] ?? '')) return false;
+  if (meta[2] !== '0' || !/^(100644|100755)$/.test(meta[0] ?? '') || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(meta[1] ?? '')) return null;
   const match = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\noid sha256:([0-9a-f]{64})\nsize (0|[1-9]\d*)\n$/.exec(pointer);
   const hash = match?.[1], expectedSize = match?.[2];
-  if (!hash || !expectedSize || !Number.isSafeInteger(Number(expectedSize))) return false;
+  if (!hash || !expectedSize || !Number.isSafeInteger(Number(expectedSize))) return null;
   const abs = resolveSafeWorktreePath(worktreeRoot, relPath);
   let stat: fs.Stats;
   try { stat = fs.lstatSync(abs); } catch (err: unknown) {
-    if (err && typeof err === 'object' && 'code' in err && err.code === 'ENOENT') return false;
+    if (err && typeof err === 'object' && 'code' in err && err.code === 'ENOENT') return null;
     throw err;
   }
-  if (stat.isSymbolicLink() || !stat.isFile() || stat.size !== Number(expectedSize)) return false;
-  if (fileMode && isGitExecutableMode(stat.mode) !== (meta[0] === '100755')) return false;
+  if (stat.isSymbolicLink() || !stat.isFile() || stat.size !== Number(expectedSize)) return null;
+  if (fileMode && isGitExecutableMode(stat.mode) !== (meta[0] === '100755')) return null;
+  const stamp = workingPathStamp(abs);
+  if (!stamp) return null;
   const read = readPinnedRegularFileInRootSync(worktreeRoot, relPath, { required: true, label: `lfs:${relPath}`, hashOnly: true });
-  return read?.sha256 === hash && read.stat.dev === stat.dev && read.stat.ino === stat.ino && read.stat.size === Number(expectedSize);
+  if (!read?.sha256 || read.sha256 !== hash || read.stat.dev !== stat.dev || read.stat.ino !== stat.ino || read.stat.size !== Number(expectedSize) || workingPathStamp(abs) !== stamp) return null;
+  return { stamp, mode: isGitExecutableMode(read.stat.mode) ? '100755' : '100644', size: read.stat.size, sha256: read.sha256 };
 }
 
 export function partitionGitPathArgs(paths: readonly string[], baseArgs: readonly string[], executable: string, windows = process.platform === 'win32'): string[][] {
@@ -1972,8 +1987,8 @@ export function partitionGitStdinPaths(paths: readonly string[]): string[][] {
   return groups;
 }
 
-export async function findCleanLfsWorkingPaths(worktreeRoot: string, relPaths: readonly string[]): Promise<Set<string>> {
-  const clean = new Set<string>(), paths = [...new Set(relPaths)].sort();
+export async function findCleanLfsWorkingPathObservations(worktreeRoot: string, relPaths: readonly string[]): Promise<Map<string, CleanLfsWorkingPathObservation>> {
+  const clean = new Map<string, CleanLfsWorkingPathObservation>(), paths = [...new Set(relPaths)].sort();
   if (paths.length === 0) return clean;
   const records = new Map<string, string>();
   const lfs: string[] = [];
@@ -2026,9 +2041,16 @@ export async function findCleanLfsWorkingPaths(worktreeRoot: string, relPaths: r
   for (const [relPath, record] of records) {
     const oid = record.slice(0, record.indexOf('\t')).split(/\s+/)[1]?.toLowerCase();
     const pointer = oid ? objects.get(oid) : undefined;
-    if (pointer && isCleanKnownLfsWorkingPath(worktreeRoot, relPath, record, pointer.toString('utf8'), fileMode)) clean.add(relPath);
+    if (pointer) {
+      const observation = cleanKnownLfsWorkingPath(worktreeRoot, relPath, record, pointer.toString('utf8'), fileMode);
+      if (observation) clean.set(relPath, observation);
+    }
   }
   return clean;
+}
+
+export async function findCleanLfsWorkingPaths(worktreeRoot: string, relPaths: readonly string[]): Promise<Set<string>> {
+  return new Set((await findCleanLfsWorkingPathObservations(worktreeRoot, relPaths)).keys());
 }
 
 export async function resolveGitWorktreeDirs(
