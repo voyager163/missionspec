@@ -1002,6 +1002,14 @@ ithub.com repository',
     const refPath = ref ? `.git/${ref}` : null, packed = '.git/packed-refs';
     return jcs([head.sha256, ref, refPath && lOpt(safeWt(rt, refPath, '.git')) ? rdFile(rt, refPath, '.git').sha256 : null, lOpt(safeWt(rt, packed, '.git')) ? rdFile(rt, packed, '.git').sha256 : null, rdFile(rt, KPJ).sha256, rdFile(rt, BREL, QD).sha256]);
   },
+  checkoutDrifted = (rt, stamp) => {
+    try {
+      return checkoutStamp(rt) !== stamp;
+    } catch (e) {
+      if (eCode(e) !== 'ENOENT') throw e;
+      return true;
+    }
+  },
   chkBun = (b, n, v, ps) => {
     must(b[K_PN] === n && b[K_PV] === v, E_QB);
     must(b[K_PJ] === ps, `Bad ${K_PJ}`);
@@ -1708,6 +1716,7 @@ ithub.com repository',
         sizes = new Map(files.map(([n, c]) => [n, { sz: isBuf(c) ? c.byteLength : Buffer.byteLength(c, 'utf8') }]));
       chkStageSizes((n) => sizes.get(n), { [K_CF]: csF, [K_FN]: fn });
       for (const [n, c] of files) wrStage(tmp, n, c);
+      const stamp = checkoutStamp(rt);
       must(
         verifyStageArtifactsSync({
           ...post,
@@ -1721,9 +1730,10 @@ ithub.com repository',
         }).shas[2] === post[QUALIFICATION_BUNDLE_SHA_KEY],
         'Drifted',
       );
+      const artifactDrift = checkoutDrifted(rt, stamp);
       must(post[HEAD_COMMIT_KEY] === hdSha(ex ?? exSync, rt, gitCtx(rt, env)), `${HEAD_COMMIT_KEY}!=HEAD`);
-      const stamp = checkoutStamp(rt);
-      const sd = commitStageSync(tmp, loc, rt, () => must(checkoutStamp(rt) === stamp, 'Drifted'), hk),
+      must(!checkoutDrifted(rt, stamp) && !artifactDrift, 'Drifted');
+      const sd = commitStageSync(tmp, loc, rt, () => must(!checkoutDrifted(rt, stamp), 'Drifted'), hk),
         at = (n) => pj(sd, n);
       tmp = null;
       return {
@@ -1850,10 +1860,12 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
     let tmp = mkSib(loc.pR, PF_D, rt, loc.pSt);
     try {
       for (const [n, b] of fs0) wrStage(tmp, n, b);
-      verifyStageArtifactsSync({ ...m, [K_RR]: rt, [K_SD]: tmp, env, [K_EX]: ex });
-      must(m[HEAD_COMMIT_KEY] === hdSha(ex, rt, gitCtx(rt, env)), `${HEAD_COMMIT_KEY}!=HEAD`);
       const stamp = checkoutStamp(rt);
-      const c = commitStageSync(tmp, loc, rt, () => must(checkoutStamp(rt) === stamp, 'Drifted'), hk);
+      verifyStageArtifactsSync({ ...m, [K_RR]: rt, [K_SD]: tmp, env, [K_EX]: ex });
+      const artifactDrift = checkoutDrifted(rt, stamp);
+      must(m[HEAD_COMMIT_KEY] === hdSha(ex, rt, gitCtx(rt, env)), `${HEAD_COMMIT_KEY}!=HEAD`);
+      must(!checkoutDrifted(rt, stamp) && !artifactDrift, 'Drifted');
+      const c = commitStageSync(tmp, loc, rt, () => must(!checkoutDrifted(rt, stamp), 'Drifted'), hk);
       tmp = null;
       return c;
     } finally {
