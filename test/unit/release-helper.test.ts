@@ -484,6 +484,14 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
       (h) => rj(packStage(h, r, before, { onAfterJournalTmpWrite: () => (armed = T) }), /EINVAL/),
     );
     be(inoOf(before), old);
+    if (!IS_POSIX) {
+      const windows = aTmp('windows-journal-flush');
+      mk7(windows);
+      await isolatedRelease(
+        { fsyncSync: (fd: number) => { if (fs.fstatSync(fd).isDirectory()) throw fsError('EPERM'); return fs.fsyncSync(fd); } },
+        async (h) => be((await packStage(h, r, windows)).stageDir, rp(windows)),
+      );
+    }
     if (!IS_POSIX) return;
     const second = aTmp('journal-fsync'),
       j2 = `${second}${JSFX}`,

@@ -32,11 +32,10 @@ export interface LockFilePayload {
 type HeldLockEntry = { kind: LockKind; rank: number; key: string; active: boolean };
 type HeldLockMap = Map<string, HeldLockEntry[]>;
 
-const defaultActiveLocksPerDir: HeldLockMap = new Map();
 const lockContextStorage = new AsyncLocalStorage<HeldLockMap>();
 
 function getActiveLocksMap(): HeldLockMap {
-  return lockContextStorage.getStore() ?? defaultActiveLocksPerDir;
+  return lockContextStorage.getStore() ?? new Map();
 }
 
 function isPidAlive(pid: number): boolean {

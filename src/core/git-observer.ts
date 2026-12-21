@@ -11,6 +11,7 @@ import type { CheckoutIdentity } from './types.js';
 
 const execFileAsync = promisify(execFile);
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+const FATAL_PATH_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 interface ObjectStoreStamp { dev: bigint; ino: bigint; mode: bigint; mtimeNs: bigint; ctimeNs: bigint }
 interface CachedSubmoduleDrift { disallowed: Set<string>; pending: Promise<string[]>; root: string; completed?: number }
 interface GitObservationScope {
@@ -142,7 +143,7 @@ function execFileWithInputAsync(
 function gitOutputText(value: unknown, fatal = false): string {
   if (Buffer.isBuffer(value)) {
     if (!fatal) return value.toString('utf8');
-    try { return FATAL_UTF8_DECODER.decode(value); } catch { throw new MissionSpecError('OPERATION_FAILED', 'Unsupported non-UTF-8 Git pathname.'); }
+    try { return FATAL_PATH_DECODER.decode(value); } catch { throw new MissionSpecError('OPERATION_FAILED', 'Unsupported non-UTF-8 Git pathname.'); }
   }
   return typeof value === 'string' ? value : '';
 }
@@ -1119,6 +1120,7 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
     depth: number,
     activeStack: Set<string>,
     allowEffectiveValues: boolean,
+    commonBare = false,
   ): void => {
     if (depth > 8) {
       throw new MissionSpecError('OPERATION_FAILED', 'Git config include nesting exceeds limit.');
@@ -1211,7 +1213,7 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
         if (fs.realpathSync.native(wtTarget) !== worktreeRoot) {
           throw new MissionSpecError('OPERATION_FAILED', 'Conflicting core.worktree configuration escapes verified worktree root.');
         }
-      } else if (allowEffectiveValues && qualifiedKey === 'core.bare' && rawVal.trim().toLowerCase() === 'true') {
+      } else if (allowEffectiveValues && !commonBare && qualifiedKey === 'core.bare' && /^(true|yes|on|1)$/i.test(rawVal.trim())) {
         throw new MissionSpecError('OPERATION_FAILED', 'Bare Git repositories are not supported.');
       } else if (allowEffectiveValues && qualifiedKey === 'extensions.refstorage' && rawVal.trim().toLowerCase() !== 'files') {
         throw new MissionSpecError('OPERATION_FAILED', `Unsupported Git extensions.refStorage "${rawVal.trim()}"; MissionSpec v1 requires files ref storage.`);
@@ -1256,12 +1258,13 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
           depth + 1,
           nextStack,
           allowEffectiveValues && (isUnconditionalInclude || includeIsActive(condition, configDirAbs)),
+          commonBare,
         );
       }
     }
   };
 
-  inspectConfigAt(gitCommonDir, 'config', true, 0, new Set(), true);
+  inspectConfigAt(gitCommonDir, 'config', true, 0, new Set(), true, gitAdminDir !== gitCommonDir);
   if (gitAdminDir !== gitCommonDir) inspectConfigAt(gitAdminDir, 'config', false, 0, new Set(), false);
   inspectConfigAt(gitAdminDir, 'config.worktree', false, 0, new Set(), worktreeConfigEnabled);
 

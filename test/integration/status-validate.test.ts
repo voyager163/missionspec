@@ -17,6 +17,7 @@ import {
 } from '../../src/index.js';
 import {
   computeApplicationTreeDigest,
+  findCleanLfsWorkingPaths,
   indexHasSplitLinkExtension,
   parseAndAssertSupportedGitVersion,
   parseSystemAutoCrlfFromConfigText,
@@ -1055,6 +1056,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       if (Array.isArray(args[1]) && args[1].some((arg) => arg === 'ls-files' || arg === 'ls-tree')) launches++;
       return Reflect.apply(original, childProcessDefault, args);
     });
+
     syncBuiltinESMExports();
     try {
       await withGitObservationScope(async () => {
@@ -1072,6 +1074,19 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
         } finally { release(); await held; }
       }, linked);
     } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+  });
+
+  it('accepts a populated linked worktree backed by a bare repository', async () => {
+    const origin = makeInitializedRepo(), holder = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-bare-linked-')));
+    tempDirs.push(holder);
+    fs.writeFileSync(path.join(origin, 'seed.txt'), 'seed\n');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: origin });
+    execFileSync('git', ['commit', '-m', 'seed'], { cwd: origin });
+    const bare = path.join(holder, 'bare.git'), linked = path.join(holder, 'linked');
+    execFileSync('git', ['clone', '--bare', origin, bare], { cwd: holder });
+    execFileSync('git', ['--git-dir', bare, 'worktree', 'add', linked, 'main'], { cwd: holder });
+    expect(await getDirtyApplicationPaths(linked)).toEqual([]);
+    expect((await captureGitTwoLayerSnapshot(linked)).headSha).toBe(await resolveHeadSha(linked));
   });
 
   it('excludes nested MissionSpec metadata from submodule dirtiness and snapshots', async () => {
@@ -1292,6 +1307,10 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const binaryOid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: binary, encoding: 'utf8' }).trim();
     expect((await runGit(repo, ['cat-file', 'blob', binaryOid], { binary: true })).stdout).toEqual(binary);
     expect((await runGit(repo, ['cat-file', '--batch'], { input: '' })).stdout).toBe('');
+    const bom = '\uFEFFasset.bin';
+    execFileSync('git', ['update-index', '--add', '--cacheinfo', `100644,${oid},${bom}`], { cwd: repo });
+    fs.writeFileSync(path.join(repo, bom), asset);
+    expect(await findCleanLfsWorkingPaths(repo, [bom])).toEqual(new Set([bom]));
   });
 
   it('bounds Windows Git path batches including executable and configuration arguments', () => {
