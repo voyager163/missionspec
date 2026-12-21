@@ -2458,7 +2458,7 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
     jr0.retire(fault);
     return lastSha;
   },
-  recEntries = (r, sg0, j, txId, expP, pfx, chkN = null, chkP = null, chkAll = null) => {
+  recEntries = (r, sg0, j, txId, expP, pfx, chkN = null, chkP = null, chkAll = null, durable = false) => {
     const tgts = j.entries,
       isPrep = j.phase === 'prepared';
     must(
@@ -2517,9 +2517,17 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
     for (const o of ops)
       if (o.rm) rmR(r, o.p, pfx);
       else {
-        wBf(r, o.p, o.b, pfx);
+        wBf(r, o.p, o.b, pfx, 420, false, durable);
         must(shF(o.abs) === o.h);
       }
+  },
+  journalWriteForTest = (r, ws, txId, op, tid, pairs, pfx, options) => {
+    cCI(tid);
+    return wWL(r, ws, cTL(tid, txId, ![OP_POP, OP_SEED].includes(op)), async (lw) => {
+      cCp0(lw);
+      nJC(lw, tid, txId);
+      return journalWrite(r, lw, txId, op, tid, pairs, pfx, options);
+    });
   },
   iQO = (op) => op === OP_REQ || op === OP_SIG,
   rGJs = (mG0) =>
@@ -4989,8 +4997,8 @@ tion package identity mismatch.',
     must(res.valid, res.errors.join('; '));
     return parsed;
   },
-  flushQualificationBundle = (r) => pnD(r, QDR, void 0, (fd) => {
-    const leaf = bn(BDF), file = fs.openSync(leaf, O_RDWR | O_NOFOLLOW);
+  flushQualificationTarget = (r, rel, pfx) => wPP(r, rel, pfx, 0, (fd, leaf) => {
+    const file = fs.openSync(leaf, O_RDWR | O_NOFOLLOW);
     try { fs.fsyncSync(file); } finally { cl0(file); }
     fsJ(fd, leaf);
   }),
@@ -4999,7 +5007,7 @@ tion package identity mismatch.',
       extra: ([e]) => ({ priorSha256: e.priorSha256, nextSha256: e.nextSha256, ...ex0 }),
       onDone: (_stg, [s], wSha) => {
         must(wSha === s.entry.nextSha256 && sRl(r, rel) === s.entry.nextSha256);
-        if (rel === BDF) flushQualificationBundle(r);
+        if (rel === BDF) flushQualificationTarget(r, BDF, QDR);
         onDone?.();
       },
     }),
@@ -5010,7 +5018,7 @@ tion package identity mismatch.',
     must(isO(e) && e.priorSha256 === j.priorSha256 && e.nextSha256 === j.nextSha256);
     return { txId, entry: e };
   },
-  rQT = (r, sg0, j, rel, pfx, chkN = null, chkP = null) => recEntries(r, sg0, j, qJE(j).txId, [rel], pfx, chkN, chkP),
+  rQT = (r, sg0, j, rel, pfx, chkN = null, chkP = null, durable = false) => recEntries(r, sg0, j, qJE(j).txId, [rel], pfx, chkN, chkP, null, durable),
   iPr = (bytes, kPm) => {
     const obj = pJs(utf8(bytes), BDF);
     must(isO(obj));
@@ -5046,13 +5054,15 @@ tion package identity mismatch.',
         const lws = () => rLW(r, lw);
         if (j.operation === OP_REQ) {
           must(ok6(j.packageJsonSha256) && ok6(j.harnessScriptSha256) && strP(j.sourceWorktreeId) && !!j.sourceWorktreeId && isO(j.sourceCheckout) && h4P(j.headOid) && !/^([0-9a-f])\1{39}$/.test(j.headOid));
-          return rQT(r, sg0, j, RQF, RTD, (bytes) => {
+          rQT(r, sg0, j, RQF, RTD, (bytes) => {
             const hSha2 = rHS(r),
               req = pJs(utf8(bytes), RQF),
               att = qAt(req);
             cLP(r, lws(), req, j);
             must(sSC(req, j, j.packageJsonSha256) && ok6(hSha2) && att?.harnessScriptSha256 === j.harnessScriptSha256 && att.harnessScriptSha256 === hSha2 && jcs(att) === jcs(qAt(mSR(req, { harnessScriptSha256: hSha2 }))));
-          });
+          }, null, true);
+          if (hRl(r, RQF, RTD)) flushQualificationTarget(r, RQF, RTD);
+          return;
         }
         const fmt = j.priorBundleFormat ?? (j.priorSha256 === null ? 'none' : 'signed'),
           pSha = j.priorSha256,
@@ -5062,7 +5072,7 @@ tion package identity mismatch.',
         validateSignatureRequest(r, lws(), j, hSha, kPm);
         rQT(r, sg0, j, BDF, QDR, (b) => cLP(r, lws(), cSg(b, hSha, kPm), j), pSha === null ? null : fmt === FLG ? (b) => must(sh2(b) === pSha && iPr(b, kPm).fmt === FLG) : (b) => cSg(b, pH, kPm));
         if (j.phase === 'committing') {
-          flushQualificationBundle(r);
+          flushQualificationTarget(r, BDF, QDR);
           validateSignatureRequest(r, lws(), j, hSha, kPm);
           if (hRl(r, RQF, RTD)) {
             rememberQualificationRequest(r, j.requestSha256, rBy(r, RQF, RTD));
@@ -5158,7 +5168,7 @@ export {
   exT as extractAndVerifyTarballFromBuffer,
   handoffWorkingBytes,
   isAnonymousQualificationFd3,
-  journalWrite as journalWriteForTest,
+  journalWriteForTest,
   oGr as isAllowedReadOnlyGitBookkeepingArgs,
   oGL as isAllowedReadOnlyGitLaunch,
   mTD0 as mkOutsideTempDir,
