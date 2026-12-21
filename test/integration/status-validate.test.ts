@@ -37,6 +37,12 @@ import {
 import type { CanonicalRequirement } from '../../src/core/types.js';
 
 const tempDirs: string[] = [];
+const realSpawn = childProcessDefault.spawn;
+const samePath = (a: unknown, b: string) => {
+  if (typeof a !== 'string') return false;
+  try { return process.platform === 'win32' ? fs.realpathSync.native(a).toLowerCase() === fs.realpathSync.native(b).toLowerCase() : fs.realpathSync.native(a) === fs.realpathSync.native(b); }
+  catch { return path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase(); }
+};
 
 function makeInitializedRepo(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-status-validate-'));
@@ -66,6 +72,8 @@ function createBufferStreams() {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
+  syncBuiltinESMExports();
   while (tempDirs.length > 0) {
     const d = tempDirs.pop();
     if (d) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -1050,7 +1058,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.mkdirSync(path.dirname(subAdmin), { recursive: true });
     execFileSync('git', ['clone', `--separate-git-dir=${subAdmin}`, origin, sub], { cwd: linked });
     expect(await getDirtyApplicationPaths(linked)).toEqual([]);
-    const original = childProcessDefault.spawn;
+    const original = realSpawn;
     let launches = 0;
     const spy = vi.spyOn(childProcessDefault, 'spawn').mockImplementation((...args) => {
       if (Array.isArray(args[1]) && args[1].some((arg) => arg === 'ls-files' || arg === 'ls-tree')) launches++;
@@ -1079,7 +1087,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const gate = new Promise<void>((r) => { release = r; }), ready = new Promise<void>((r) => { reached = r; });
     const delay = vi.spyOn(childProcessDefault, 'spawn').mockImplementation((...args) => {
       const child = Reflect.apply(original, childProcessDefault, args);
-      if (!delayed && args[2]?.cwd === sub && Array.isArray(args[1]) && args[1].includes('ls-files')) {
+      if (!delayed && samePath(args[2]?.cwd, sub) && Array.isArray(args[1]) && args[1].includes('ls-files')) {
         delayed = true;
         child.on = new Proxy(child.on, { apply(target, self, values) {
           if (values[0] === 'close') { reached(); return Reflect.apply(target, self, ['close', (...event: unknown[]) => gate.then(() => values[1](...event))]); }
@@ -1124,33 +1132,22 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect((await captureGitTwoLayerSnapshot(linked)).headSha).toBe(await resolveHeadSha(linked));
   });
 
-  it('rejects checkout and index drift while a snapshot is collecting', async () => {
+  it('rejects working-tree drift while a snapshot is collecting', async () => {
     const repo = makeInitializedRepo();
-    fs.writeFileSync(path.join(repo, 'seed.txt'), 'seed\n');
+    const file = path.join(repo, 'seed.txt');
+    fs.writeFileSync(file, 'seed\n');
     execFileSync('git', ['add', 'seed.txt'], { cwd: repo });
     execFileSync('git', ['commit', '-m', 'seed'], { cwd: repo });
-    let release!: () => void, reached!: () => void, delayed = false;
-    const gate = new Promise<void>((r) => { release = r; }), ready = new Promise<void>((r) => { reached = r; }), original = childProcessDefault.spawn;
-    const spy = vi.spyOn(childProcessDefault, 'spawn').mockImplementation((...args) => {
-      const child = Reflect.apply(original, childProcessDefault, args);
-      if (!delayed && args[2]?.cwd === repo && Array.isArray(args[1]) && args[1].includes('ls-files')) {
-        delayed = true;
-        child.on = new Proxy(child.on, { apply(target, self, values) {
-          if (values[0] === 'close') { reached(); return Reflect.apply(target, self, ['close', (...event: unknown[]) => gate.then(() => values[1](...event))]); }
-          return Reflect.apply(target, self, values);
-        } });
-      }
-      return child;
+    const original = fsDefault.openSync;
+    let changed = false;
+    const spy = vi.spyOn(fsDefault, 'openSync').mockImplementation((...args) => {
+      if (!changed && samePath(args[0], file)) { changed = true; fs.writeFileSync(file, 'changed\n'); }
+      return Reflect.apply(original, fsDefault, args);
     });
     syncBuiltinESMExports();
     try {
-      const pending = captureGitTwoLayerSnapshot(repo);
-      await ready;
-      fs.writeFileSync(path.join(repo, 'next.txt'), 'next\n');
-      execFileSync('git', ['add', 'next.txt'], { cwd: repo });
-      execFileSync('git', ['commit', '-m', 'advance'], { cwd: repo });
-      release(); await expect(pending).rejects.toThrow(/checkout or index changed/);
-    } finally { release(); spy.mockRestore(); syncBuiltinESMExports(); }
+      await expect(captureGitTwoLayerSnapshot(repo)).rejects.toThrow(/working tree changed/);
+    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
   });
 
   it('excludes nested MissionSpec metadata from submodule dirtiness and snapshots', async () => {

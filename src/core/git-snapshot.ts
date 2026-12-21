@@ -61,9 +61,32 @@ function loadManagedSkillHashes(worktreeRoot: string): Map<string, string> {
   return map;
 }
 
-function inspectWorkingPath(worktreeRoot: string, relPosixPath: string): WorkingPathObservation {
+function workingStamp(abs: string): string | null {
+  try {
+    const s = fs.lstatSync(abs, { bigint: true });
+    return `${s.dev}:${s.ino}:${s.mode}:${s.mtimeNs}:${s.ctimeNs}:${s.size}${s.isSymbolicLink() ? `:${fs.readlinkSync(abs)}` : ''}`;
+  } catch (err: unknown) {
+    if (err && typeof err === 'object' && 'code' in err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
+    throw err;
+  }
+}
+
+function relevantStatus(stdout: string): string {
+  const tokens = stdout.split('\0'), kept: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    if (!token) continue;
+    const fields = token.split(' '), p = token.startsWith('? ') ? token.slice(2) : token.startsWith('1 ') ? fields.slice(8).join(' ') : token.startsWith('2 ') ? fields.slice(9).join(' ') : token.startsWith('u ') ? fields.slice(10).join(' ') : '';
+    const original = token.startsWith('2 ') ? tokens[++i] ?? '' : '';
+    if (!isExcludedMissionSpecPath(p) && !isExcludedMissionSpecPath(original)) { kept.push(token); if (original) kept.push(original); }
+  }
+  return kept.join('\0');
+}
+
+function inspectWorkingPath(worktreeRoot: string, relPosixPath: string, stamps?: Map<string, string | null>): WorkingPathObservation {
   const absPath = resolveWorktreeObservationPath(worktreeRoot, relPosixPath);
   if (!absPath) return { kind: 'absent' };
+  if (stamps) stamps.set(absPath, workingStamp(absPath));
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(absPath);
@@ -117,6 +140,8 @@ export async function captureGitTwoLayerSnapshot(
 async function captureGitTwoLayerSnapshotWithinScope(
   worktreeRoot: string,
   inheritedDisallowedRoots: readonly string[],
+  stamps = new Map<string, string | null>(),
+  verify = true,
 ): Promise<GitTwoLayerSnapshot> {
   const dirs = await resolveGitWorktreeDirs(worktreeRoot);
   const disallowedRoots = Array.from(
@@ -244,7 +269,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
   const untrackedPaths = new Set<string>();
   for (const p of untrackedCandidatePaths) {
     if (!stageEntriesByPath.has(p) && managedSkillHashes.has(p)) {
-      const obs = inspectWorkingPath(worktreeRoot, p);
+      const obs = inspectWorkingPath(worktreeRoot, p, stamps);
       if (obs.kind === 'regular' && obs.sha256 === managedSkillHashes.get(p)) {
         continue;
       }
@@ -306,7 +331,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
       if (!subPathStat) {
         workingLayer[p] = { kind: 'absent' };
       } else if (subPathStat.isSymbolicLink() || subPathStat.isFile()) {
-        workingLayer[p] = inspectWorkingPath(worktreeRoot, p);
+        workingLayer[p] = inspectWorkingPath(worktreeRoot, p, stamps);
       } else if (subPathStat.isDirectory()) {
         let dotGitStat: fs.Stats | null = null;
         try {
@@ -316,7 +341,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
           if (code !== 'ENOENT') throw err;
         }
         if (dotGitStat) {
-          const subSnap = await captureGitTwoLayerSnapshotWithinScope(subDir, disallowedRoots);
+          const subSnap = await captureGitTwoLayerSnapshotWithinScope(subDir, disallowedRoots, stamps, false);
           workingLayer[p] = {
             kind: 'regular',
             mode: '160000',
@@ -346,7 +371,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
                 hashedTree.push({ rel: childRel, obs: { kind: 'dir' } });
                 walkNonGitSubdir(childRel);
               } else {
-                hashedTree.push({ rel: childRel, obs: inspectWorkingPath(subDir, childRel) });
+                hashedTree.push({ rel: childRel, obs: inspectWorkingPath(subDir, childRel, stamps) });
               }
             }
           };
@@ -368,15 +393,18 @@ async function captureGitTwoLayerSnapshotWithinScope(
         workingLayer[p] = { kind: 'absent' };
       }
     } else {
-      workingLayer[p] = inspectWorkingPath(worktreeRoot, p);
+      workingLayer[p] = inspectWorkingPath(worktreeRoot, p, stamps);
     }
   }
 
   const dirtyPaths = Array.from(statusTouchedPaths).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const finalStatus = await runGit(worktreeRoot, ['status', '-z', '--porcelain=v2', '--untracked-files=all', '--ignore-submodules=all'], { disallowedRoots });
+  if (relevantStatus(statusRes.stdout) !== relevantStatus(finalStatus.stdout)) throw new MissionSpecError('OPERATION_FAILED', 'Git working tree changed during snapshot.');
   const [endHead, endCheckout] = await Promise.all([resolveHeadSha(worktreeRoot, disallowedRoots), resolveSourceCheckout(worktreeRoot, disallowedRoots)]);
   if (endHead !== headSha || JSON.stringify(endCheckout) !== JSON.stringify(sourceCheckout) || indexStamp() !== beforeIndex) {
     throw new MissionSpecError('OPERATION_FAILED', 'Git checkout or index changed during snapshot.');
   }
+  if (verify) for (const [abs, stamp] of stamps) if (workingStamp(abs) !== stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git working tree changed during snapshot.');
 
   return {
     headSha,

@@ -1977,16 +1977,23 @@ export async function findCleanLfsWorkingPaths(worktreeRoot: string, relPaths: r
   if (paths.length === 0) return clean;
   const records = new Map<string, string>();
   const lfs: string[] = [];
-  const attr = await runGit(worktreeRoot, ['--literal-pathspecs', 'check-attr', '-z', '--stdin', 'filter'], { input: `${paths.join('\0')}\0` });
-  const fields = attr.stdout.split('\0');
-  for (let i = 0; i + 2 < fields.length; i += 3) {
-    if (fields[i + 1] === 'filter' && fields[i + 2] === 'lfs') lfs.push(fields[i]!);
+  for (const group of partitionGitStdinPaths(paths)) {
+    const attr = await runGit(worktreeRoot, ['--literal-pathspecs', 'check-attr', '-z', '--stdin', 'filter'], { input: `${group.join('\0')}\0` });
+    const fields = attr.stdout.split('\0');
+    for (let i = 0; i + 2 < fields.length; i += 3) {
+      if (fields[i + 1] === 'filter' && fields[i + 2] === 'lfs') lfs.push(fields[i]!);
+    }
   }
   if (lfs.length === 0) return clean;
-  const wanted = new Set(lfs), index = await runGit(worktreeRoot, ['--literal-pathspecs', 'ls-files', '--stage', '-z']);
-  for (const record of index.stdout.split('\0').filter(Boolean)) {
-    const tab = record.indexOf('\t'), rel = record.slice(tab + 1);
-    if (tab > 0 && wanted.has(rel)) records.set(rel, record);
+  const state = inspectRepositoryGitConfigSync(worktreeRoot);
+  const trusted = resolveTrustedGitExecutableSync([state.worktreeRoot, state.gitAdminDir, state.gitCommonDir]);
+  const baseArgs = [...OBSERVATIONAL_GIT_CONFIG_ARGS, ...state.neutralizationArgs, `--git-dir=${state.gitAdminDir}`, `--work-tree=${state.worktreeRoot}`, '--literal-pathspecs', 'ls-files', '--stage', '-z', '--'];
+  for (const group of partitionGitPathArgs(lfs, baseArgs, trusted.gitExecutablePath)) {
+    const index = await runGit(worktreeRoot, ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', ...group]);
+    for (const record of index.stdout.split('\0').filter(Boolean)) {
+      const tab = record.indexOf('\t');
+      if (tab > 0) records.set(record.slice(tab + 1), record);
+    }
   }
   if (records.size === 0) return clean;
   const oids = new Set<string>();
@@ -1996,13 +2003,15 @@ export async function findCleanLfsWorkingPaths(worktreeRoot: string, relPaths: r
   }
   if (oids.size === 0) return clean;
   const small = new Set<string>();
-  const sizes = (await runGit(worktreeRoot, ['cat-file', '--batch-check'], { input: `${[...oids].join('\n')}\n` })).stdout;
-  for (const line of sizes.split('\n').filter(Boolean)) {
-    const [oid, type, sizeText] = line.trim().split(/\s+/);
-    if (!oid || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(oid)) throw new MissionSpecError('OPERATION_FAILED', 'Malformed Git batch object ID.');
-    if (type === 'missing') throw new MissionSpecError('OPERATION_FAILED', `Missing Git object "${oid}" for LFS observation.`);
-    const size = Number(sizeText);
-    if (type === 'blob' && Number.isSafeInteger(size) && size <= 1024) small.add(oid.toLowerCase());
+  for (const group of partitionGitStdinPaths([...oids])) {
+    const sizes = (await runGit(worktreeRoot, ['cat-file', '--batch-check'], { input: `${group.join('\n')}\n` })).stdout;
+    for (const line of sizes.split('\n').filter(Boolean)) {
+      const [oid, type, sizeText] = line.trim().split(/\s+/);
+      if (!oid || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(oid)) throw new MissionSpecError('OPERATION_FAILED', 'Malformed Git batch object ID.');
+      if (type === 'missing') throw new MissionSpecError('OPERATION_FAILED', `Missing Git object "${oid}" for LFS observation.`);
+      const size = Number(sizeText);
+      if (type === 'blob' && Number.isSafeInteger(size) && size <= 1024) small.add(oid.toLowerCase());
+    }
   }
   if (small.size === 0) return clean;
   const objects = new Map<string, Buffer>();

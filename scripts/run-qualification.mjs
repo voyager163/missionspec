@@ -2451,7 +2451,7 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
     onCom?.(sg0, sgL);
     let lastSha = null;
     for (let i = 0; i < sgL.length; i++) {
-      lastSha = wBf(r, sgL[i].entry.path, sgL[i].nb, pfx);
+      lastSha = wBf(r, sgL[i].entry.path, sgL[i].nb, pfx, 420, false, true);
       if (i === 0) onFirst?.(sg0, sgL);
     }
     onDone?.(sg0, sgL, lastSha);
@@ -2947,7 +2947,7 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
         !p ||
         !n ||
         p.kind !== n.kind ||
-        (compareMode && p.mode !== n.mode) ||
+        (compareMode && (compareMode === 'executable' ? p.kind === 'file' && !!(p.mode & 64) !== !!(n.mode & 64) : p.mode !== n.mode)) ||
         p.sz !== n.sz ||
         p.sha256 !== n.sha256 ||
         (compareMtime && !(allowLockDirMtime && p.kind === 'dir' && (k === `${MS_GIT}/locks` || k.startsWith(`${MS_GIT}/locks/`))) && (p.m !== n.m || p.c !== n.c))
@@ -4920,7 +4920,7 @@ tion package identity mismatch.',
           return d;
         });
         exT(tgB, exDir);
-        must(sameSnap(wtP(exDir, 'package/dist', 'package'), wtP(WTR, 'dist')));
+        must(sameSnap(wtP(exDir, 'package/dist', 'package'), wtP(WTR, 'dist'), 'executable'));
         const snapTgz = sWP(sn0, tgz);
         wBf(sn0, tgz, tgB, void 0, 292);
         runQualificationNpm([...sp0('install --ignore-scripts --no-save --no-package-lock --no-audit --no-fund --silent --prefix'), pf0, snapTgz], { cwd: pf0, ...U8 }, npmTool);
@@ -4989,11 +4989,17 @@ tion package identity mismatch.',
     must(res.valid, res.errors.join('; '));
     return parsed;
   },
+  flushQualificationBundle = (r) => pnD(r, QDR, void 0, (fd) => {
+    const leaf = bn(BDF), file = fs.openSync(leaf, O_RDWR | O_NOFOLLOW);
+    try { fs.fsyncSync(file); } finally { cl0(file); }
+    fsJ(fd, leaf);
+  }),
   cQS = (r, ws, txId, op, rel, pfx, next, ex0 = {}, onDone = null) =>
     journalWrite(r, ws, txId, op, QID, [[rel, next]], pfx, {
       extra: ([e]) => ({ priorSha256: e.priorSha256, nextSha256: e.nextSha256, ...ex0 }),
       onDone: (_stg, [s], wSha) => {
         must(wSha === s.entry.nextSha256 && sRl(r, rel) === s.entry.nextSha256);
+        if (rel === BDF) flushQualificationBundle(r);
         onDone?.();
       },
     }),
@@ -5056,7 +5062,7 @@ tion package identity mismatch.',
         validateSignatureRequest(r, lws(), j, hSha, kPm);
         rQT(r, sg0, j, BDF, QDR, (b) => cLP(r, lws(), cSg(b, hSha, kPm), j), pSha === null ? null : fmt === FLG ? (b) => must(sh2(b) === pSha && iPr(b, kPm).fmt === FLG) : (b) => cSg(b, pH, kPm));
         if (j.phase === 'committing') {
-          pnD(r, QDR, void 0, (fd) => { const leaf = bn(BDF), file = fs.openSync(leaf, O_RDWR | O_NOFOLLOW); try { fs.fsyncSync(file); } finally { cl0(file); } fsJ(fd, leaf); });
+          flushQualificationBundle(r);
           validateSignatureRequest(r, lws(), j, hSha, kPm);
           if (hRl(r, RQF, RTD)) {
             rememberQualificationRequest(r, j.requestSha256, rBy(r, RQF, RTD));
@@ -5146,6 +5152,7 @@ export {
   cleanSnap as cleanupPrivateSnapshotDirSync,
   cleanSnap as cleanupSnapshotDir,
   cleanupStagingDir,
+  sDf as compareQualificationSnapshotsForTest,
   cleanDirs as cleanupTempDirsSync,
   mDR as createDisposableDamagedFixtureRepo,
   exT as extractAndVerifyTarballFromBuffer,

@@ -19,6 +19,7 @@ const {
   isAllowedReadOnlyGitBookkeepingArgs,
   isAnonymousQualificationFd3,
   journalWriteForTest,
+  compareQualificationSnapshotsForTest,
   readLockedWorkspaceIdentitySync,
   recoverQualificationSignatureWithTestKey,
   resolveQualificationNpm,
@@ -206,6 +207,12 @@ afterEach(() => {
 });
 
 describe('qualification signature recovery', () => {
+  it('normalizes restrictive file modes while preserving executable differences', () => {
+    const entry = (mode: number) => new Map([['x', { kind: 'file', mode, sz: 1, sha256: 'x' }]]);
+    expect(compareQualificationSnapshotsForTest(entry(0o600), entry(0o644), { compareMtime: false, compareMode: 'executable' })).toBe(0);
+    expect(compareQualificationSnapshotsForTest(entry(0o600), entry(0o755), { compareMtime: false, compareMode: 'executable' })).toBe(1);
+  });
+
   it('fails prepared and committing WAL directory flushes before replacing targets', async () => {
     for (const phase of ['prepared', 'committing']) {
       const f = await fixture(), tx = crypto.randomUUID(), dir = path.join(f.gitDir, 'missionspec', 'journals');
@@ -251,6 +258,22 @@ describe('qualification signature recovery', () => {
       await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/EINVAL/);
       expect(read(f.root, bundleRel)).toBe(next);
       expect(fs.existsSync(staged.journalPath)).toBe(true);
+    } finally { sync.mockRestore(); syncBuiltinESMExports(); }
+  });
+
+  it('requires target-directory durability during normal signature installation', async () => {
+    const f = await fixture(), raw = pretty(f.request), target = path.join(f.root, 'docs', 'qualification');
+    put(f.root, requestRel, raw);
+    const real = fsDefault.fsyncSync;
+    let armed = false;
+    const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
+      if (armed || (process.cwd() === target && fs.fstatSync(fd).isDirectory())) { armed = true; throw Object.assign(Error('EINVAL'), { code: 'EINVAL' }); }
+      return real(fd);
+    });
+    syncBuiltinESMExports();
+    try {
+      await expect(applyQualificationSignatureWithTestKey(f.key, f.root, f.sign(f.request), sha(raw))).rejects.toThrow(/EINVAL/);
+      expect(exists(f.root, requestRel)).toBe(true);
     } finally { sync.mockRestore(); syncBuiltinESMExports(); }
   });
 
