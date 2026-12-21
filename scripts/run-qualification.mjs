@@ -931,7 +931,7 @@ const rlI = (b, c) => {
     try { fs.fsyncSync(fd); }
     catch (e) {
       if (!ISW || !sp0('EINVAL ENOTSUP EISDIR EPERM').includes(e?.code)) throw e;
-      const file = fs.openSync(leaf, O_RDWR | O_NOFOLLOW);
+      const file = fs.openSync(leaf, O_RDWR | O_NOFOLLOW | (leaf === '.' ? O_DIRECTORY : 0));
       try { fs.fsyncSync(file); } finally { fs.closeSync(file); }
     }
   },
@@ -2033,13 +2033,13 @@ ee=',
       }
     });
   },
-  rmR = (r, rel, pfx) =>
+  rmR = (r, rel, pfx, durable = false) =>
     !!wPP(r, rel, pfx, 2, (fd, b) => {
       const s = ls0(b);
       if (!s) return false;
       fIo(s, null);
       unlink(b);
-      fsF(fd);
+      if (durable) fsJ(fd, '.'); else fsF(fd);
       return true;
     }),
   cGD = (wtR) => {
@@ -2458,7 +2458,7 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
     jr0.retire(fault);
     return lastSha;
   },
-  recEntries = (r, sg0, j, txId, expP, pfx, chkN = null, chkP = null, chkAll = null, durable = false) => {
+  recEntries = (r, sg0, j, txId, expP, pfx, chkN = null, chkP = null, chkAll = null, durable = false, durableRemoval = false) => {
     const tgts = j.entries,
       isPrep = j.phase === 'prepared';
     must(
@@ -2515,7 +2515,7 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
     }
     chkAll?.(fMap, j.phase);
     for (const o of ops)
-      if (o.rm) rmR(r, o.p, pfx);
+      if (o.rm) rmR(r, o.p, pfx, durableRemoval);
       else {
         wBf(r, o.p, o.b, pfx, 420, false, durable);
         must(shF(o.abs) === o.h);
@@ -4998,9 +4998,13 @@ tion package identity mismatch.',
     return parsed;
   },
   flushQualificationTarget = (r, rel, pfx) => wPP(r, rel, pfx, 0, (fd, leaf) => {
-    const file = fs.openSync(leaf, O_RDWR | O_NOFOLLOW);
-    try { fs.fsyncSync(file); } finally { cl0(file); }
-    fsJ(fd, leaf);
+    const st = ls0(leaf);
+    if (st) {
+      fIo(st, null);
+      const file = fs.openSync(leaf, O_RDWR | O_NOFOLLOW);
+      try { fs.fsyncSync(file); } finally { cl0(file); }
+    }
+    fsJ(fd, st ? leaf : '.');
   }),
   cQS = (r, ws, txId, op, rel, pfx, next, ex0 = {}, onDone = null) =>
     journalWrite(r, ws, txId, op, QID, [[rel, next]], pfx, {
@@ -5018,7 +5022,7 @@ tion package identity mismatch.',
     must(isO(e) && e.priorSha256 === j.priorSha256 && e.nextSha256 === j.nextSha256);
     return { txId, entry: e };
   },
-  rQT = (r, sg0, j, rel, pfx, chkN = null, chkP = null, durable = false) => recEntries(r, sg0, j, qJE(j).txId, [rel], pfx, chkN, chkP, null, durable),
+  rQT = (r, sg0, j, rel, pfx, chkN = null, chkP = null, durable = false) => recEntries(r, sg0, j, qJE(j).txId, [rel], pfx, chkN, chkP, null, durable, durable && j.operation === OP_SIG),
   iPr = (bytes, kPm) => {
     const obj = pJs(utf8(bytes), BDF);
     must(isO(obj));
@@ -5070,9 +5074,9 @@ tion package identity mismatch.',
           hSha = rHS(r);
         must(sp0(`none ${FLG} signed`).includes(fmt) && (pSha === null ? fmt === 'none' && pH === null : h6P(pSha) && (fmt === FLG ? pH === null : fmt === 'signed' && ok6(pH))));
         validateSignatureRequest(r, lws(), j, hSha, kPm);
-        rQT(r, sg0, j, BDF, QDR, (b) => cLP(r, lws(), cSg(b, hSha, kPm), j), pSha === null ? null : fmt === FLG ? (b) => must(sh2(b) === pSha && iPr(b, kPm).fmt === FLG) : (b) => cSg(b, pH, kPm));
+        rQT(r, sg0, j, BDF, QDR, (b) => cLP(r, lws(), cSg(b, hSha, kPm), j), pSha === null ? null : fmt === FLG ? (b) => must(sh2(b) === pSha && iPr(b, kPm).fmt === FLG) : (b) => cSg(b, pH, kPm), true);
+        if (j.phase === 'committing' || hRl(r, QDR)) flushQualificationTarget(r, BDF, QDR);
         if (j.phase === 'committing') {
-          flushQualificationTarget(r, BDF, QDR);
           validateSignatureRequest(r, lws(), j, hSha, kPm);
           if (hRl(r, RQF, RTD)) {
             rememberQualificationRequest(r, j.requestSha256, rBy(r, RQF, RTD));
