@@ -504,7 +504,7 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
           } catch {
             badJrn();
           }
-          fsyFd(fd0);
+          fsyCleanup(fd0);
         },
         r = fn({ pFd, pSt, cwd0, opD, cFd, inD, cD, mS, rmE: rmdirEmptyPin });
       cd(cwd0);
@@ -523,12 +523,15 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
     return d;
   },
   fsyFd = (fd) => {
-    if (!WIN)
-      try {
-        fsyS(fd);
-      } catch (e) {
-        if (!sp('EINVAL EBADF ENOTSUP').includes(eCode(e))) throw e;
-      }
+    // Windows cannot fsync directory descriptors; opening and closing them still propagates failures.
+    if (!WIN) fsyS(fd);
+  },
+  fsyCleanup = (fd) => {
+    try {
+      fsyFd(fd);
+    } catch (e) {
+      if (!sp('EINVAL EBADF ENOTSUP').includes(eCode(e))) throw e;
+    }
   },
   fsyJrn = (fd, leaf) => {
     try { fsyS(fd); }
@@ -539,15 +542,14 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
     }
   },
   fsyDir = (p) => {
-    if (!WIN) {
-      let fd = null;
-      try {
-        fd = opS(p, DIR_F);
-        fsyFd(fd);
-      } finally {
-        cl0(fd);
-      }
+    const fd = opS(p, DIR_F);
+    try {
+      fsyFd(fd);
+    } catch (e) {
+      cl0(fd);
+      throw e;
     }
+    clS(fd);
   },
   isOut = (r, p) => {
     const x = pRel(r, p);
@@ -1019,10 +1021,65 @@ ithub.com repository',
     return isSha(s) ? s : fail(`Invalid ${n}`);
   },
   hdSha = (ex, rt, g) => reqSha(gitTxt(ex, rt, ['rev-parse', 'HEAD'], g), 'HEAD'),
+  // Git trims ASCII whitespace, not Unicode whitespace valid in ref names.
+  gitRecord = (b) => utf8(b).replace(/[\t\n\v\f\r ]+$/, ''),
+  gitRef = (s) => {
+    const ref = s.replace(/^[\t\n\v\f\r ]+/, ''),
+      invalid = !ref || ref === '@' || ref.endsWith('.') || ref.includes('..') || ref.includes('@{') || /[~^:?*]/.test(ref) || ref.includes('[') || ref.includes('\\') ||
+        [...ref].some((c) => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127) ||
+        ref.split('/').some((seg) => !seg || seg.startsWith('.') || seg.endsWith('.lock'));
+    must(!invalid, `Invalid Git symbolic ref "${ref}"`);
+    return ref;
+  },
+  gitOid = (s) => (isSha(s) || isH64(s) ? lc(s) : null),
+  packedRefOid = (b, ref) => {
+    let oid = null;
+    for (const raw of utf8(b).split('\n')) {
+      const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw,
+        sep = line.search(/[ \t]/);
+      if (sep < 0) continue;
+      const next = gitOid(line.slice(0, sep)),
+        name = line.slice(sep).replace(/^[ \t]+/, '');
+      if (next && name === ref) {
+        must(!oid || oid === next, `Conflicting packed Git ref "${ref}"`);
+        oid = next;
+      }
+    }
+    return oid;
+  },
   checkoutStamp = (rt) => {
-    const head = rdFile(rt, '.git/HEAD', '.git'), text = utf8(head.bytes).trim(), ref = text.startsWith('ref: ') ? text.slice(5) : null;
-    const refPath = ref ? `.git/${ref}` : null, packed = '.git/packed-refs';
-    return jcs([head.sha256, ref, refPath && lOpt(safeWt(rt, refPath, '.git')) ? rdFile(rt, refPath, '.git').sha256 : null, lOpt(safeWt(rt, packed, '.git')) ? rdFile(rt, packed, '.git').sha256 : null, rdFile(rt, KPJ).sha256, rdFile(rt, BREL, QD).sha256]);
+    const gitFile = (rel) => (lOpt(safeWt(rt, rel, '.git')) ? rdFile(rt, rel, '.git') : null),
+      head = rdFile(rt, '.git/HEAD', '.git'),
+      packed = gitFile('.git/packed-refs'),
+      chain = [],
+      seen = new Set(),
+      cycle = (ref) => fail(`Cyclic Git symbolic ref "${ref}"`);
+    let ref = 'HEAD',
+      file = head,
+      oid = null;
+    for (;;) {
+      if (seen.has(ref)) cycle(ref);
+      seen.add(ref);
+      if (!file) {
+        oid = packed ? packedRefOid(packed.bytes, ref) : null;
+        chain.push([ref, null, null]);
+        break;
+      }
+      const text = gitRecord(file.bytes);
+      if (text.startsWith('ref:')) {
+        const target = gitRef(text.slice(4));
+        chain.push([ref, file.sha256, target]);
+        if (seen.has(target)) cycle(target);
+        ref = target;
+        file = gitFile(`.git/${ref}`);
+      } else {
+        oid = gitOid(text);
+        must(oid, `Invalid Git ref "${ref}"`);
+        chain.push([ref, file.sha256, null]);
+        break;
+      }
+    }
+    return jcs([chain, packed?.sha256 ?? null, oid, rdFile(rt, KPJ).sha256, rdFile(rt, BREL, QD).sha256]);
   },
   checkoutDrifted = (rt, stamp) => {
     try {
@@ -1372,7 +1429,7 @@ ithub.com repository',
           });
           x.mS(lOpt(l), exp);
           rmdS(l);
-          fsyFd(x.pFd);
+          fsyCleanup(x.pFd);
         },
         recS = () => {
           x.cD(x.pSt);
@@ -1417,7 +1474,12 @@ ithub.com repository',
       for (let a = 0; a < 2; a++) {
         try {
           const held = wrAtom(lL, pLn(), 384);
-          fsyFd(x.pFd);
+          try {
+            fsyFd(x.pFd);
+          } catch (e) {
+            if (optF(lL, held)) rmQ(lL);
+            throw e;
+          }
           return () =>
             tryQ(() =>
               withP(() => {
@@ -1518,7 +1580,7 @@ ithub.com repository',
         const s = lOpt(chkB(n));
         if (okF(s)) {
           rmPin(n, s, rF, x.cD, x.pSt);
-          fsyFd(x.pFd);
+          fsyCleanup(x.pFd);
         }
       }
     const j0 = lOpt(jL),
@@ -1643,7 +1705,6 @@ ithub.com repository',
     reqIno(pinD(pR, loc.pSt), tb.pd, tb.pi, () => badPar(rF));
     const mR = rdFile(rT, MF, undefined, DL_M),
       m = pMan(utf8(mR.bytes));
-    fsyDir(rT);
     const un = lockStage(rF, wt);
     try {
       chkBound(rF, wt);
@@ -1678,6 +1739,7 @@ ithub.com repository',
             hk?.onAfterStageBackupRename?.(ev);
             chkT(true);
             if (lOpt(fL) || !dIno(lOpt(bk), f0.dev, f0.ino)) badJrn();
+            fsyDir(rT);
             rnS(tL, fL);
             st = 2;
             unT();
@@ -1711,6 +1773,7 @@ ithub.com repository',
         } else {
           chkT(true);
           if (lOpt(fL)) bd();
+          fsyDir(rT);
           rnS(tL, fL);
           fsyFd(pFd);
         }
@@ -2119,6 +2182,7 @@ export {
   rdFile as readRegularFileBytesNoFollowSync,
   wrStage as writeStageFileSync,
   cleanStage as cleanStageDirSync,
+  checkoutStamp,
   verifyReleaseTagAndCommit,
   lockStage as acquireShortStageCommitLockSync,
 };
