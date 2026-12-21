@@ -105,17 +105,16 @@ export async function acquireSingleLock(
 
   // Enforce lock acquisition order within the current async execution context
   const activeLocksPerDir = getActiveLocksMap();
-  const held = activeLocksPerDir.get(missionSpecGitDir) ?? [];
   const reqRank = LOCK_RANK[req.kind];
   const reqKey = `${req.kind}:${req.targetId ?? ''}`;
-  for (const h of held) {
-    if (h.active && (h.rank > reqRank || (h.rank === reqRank && h.key >= reqKey))) {
-      throw new MissionSpecError(
-        'OPERATION_FAILED',
-        `Lock hierarchy violation: cannot acquire ${reqKey} (rank ${reqRank}) while holding ${h.key} (rank ${h.rank}). Required order: archive -> writer -> change -> transaction.`,
-      );
+  const assertOrder = () => {
+    for (const h of activeLocksPerDir.get(missionSpecGitDir) ?? []) {
+      if (h.active && (h.rank > reqRank || (h.rank === reqRank && h.key >= reqKey))) {
+        throw new MissionSpecError('OPERATION_FAILED', `Lock hierarchy violation: cannot acquire ${reqKey} (rank ${reqRank}) while holding ${h.key} (rank ${h.rank}). Required order: archive -> writer -> change -> transaction.`);
+      }
     }
-  }
+  };
+  assertOrder();
 
   const lockPath = resolveLockFilePath(missionSpecGitDir, req);
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
@@ -132,6 +131,7 @@ export async function acquireSingleLock(
   const deadline = Date.now() + timeoutMs;
 
   while (true) {
+    assertOrder();
     try {
       const fd = fs.openSync(lockPath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o600);
       try {

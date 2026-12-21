@@ -90,6 +90,21 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
     release(); await held;
   });
 
+  it('rechecks hierarchy after a contended acquisition resumes', async () => {
+    const dir = makeTempDir();
+    await withOrderedLocks(dir, [], async () => {
+      const archive = path.join(dir, 'locks', 'archive.lock');
+      fs.mkdirSync(path.dirname(archive), { recursive: true });
+      fs.writeFileSync(archive, JSON.stringify({ pid: process.pid }));
+      const pending = acquireSingleLock(dir, { kind: 'archive' }, { timeoutMs: 1000, pollIntervalMs: 5 });
+      await new Promise((r) => setTimeout(r, 20));
+      const writer = await acquireSingleLock(dir, { kind: 'writer' });
+      fs.unlinkSync(archive);
+      await expect(pending).rejects.toThrow(/hierarchy/);
+      writer.release();
+    });
+  });
+
   it('supports fault injection crash points and async barriers', async () => {
     faultInjector.armCrash('test_point', 1);
     await expect(faultInjector.hit('test_point')).rejects.toThrowError(SimulatedCrashError);

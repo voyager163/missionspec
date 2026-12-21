@@ -114,7 +114,7 @@ export function resolveWorktreeObservationPath(worktreeRoot: string, relPosixPat
     const parent = resolveSafeWorktreePath(worktreeRoot, parts.slice(0, i).join('/'), undefined, options);
     let stat: fs.Stats;
     try { stat = fs.lstatSync(parent); }
-    catch (err: unknown) { if (err && typeof err === 'object' && 'code' in err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null; throw err; }
+    catch (err: unknown) { if (err && typeof err === 'object' && 'code' in err && err.code === 'ENOENT') return abs; if (err && typeof err === 'object' && 'code' in err && err.code === 'ENOTDIR') return null; throw err; }
     if (stat.isSymbolicLink() || !stat.isDirectory()) return null;
   }
   return abs;

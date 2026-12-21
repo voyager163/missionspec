@@ -1074,9 +1074,41 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
         } finally { release(); await held; }
       }, linked);
     } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    fs.writeFileSync(path.join(sub, 'seed.txt'), 'seed\n');
+    let release!: () => void, reached!: () => void, delayed = false;
+    const gate = new Promise<void>((r) => { release = r; }), ready = new Promise<void>((r) => { reached = r; });
+    const delay = vi.spyOn(childProcessDefault, 'spawn').mockImplementation((...args) => {
+      const child = Reflect.apply(original, childProcessDefault, args);
+      if (!delayed && args[2]?.cwd === sub && Array.isArray(args[1]) && args[1].includes('ls-files')) {
+        delayed = true;
+        child.on = new Proxy(child.on, { apply(target, self, values) {
+          if (values[0] === 'close') { reached(); return Reflect.apply(target, self, ['close', (...event: unknown[]) => gate.then(() => values[1](...event))]); }
+          return Reflect.apply(target, self, values);
+        } });
+      }
+      return child;
+    });
+    syncBuiltinESMExports();
+    try {
+      await withGitObservationScope(async () => {
+        const older = getDirtyApplicationPaths(linked);
+        await ready;
+        fs.writeFileSync(path.join(sub, 'seed.txt'), 'dirty\n');
+        expect(await getDirtyApplicationPaths(linked)).toEqual(['vendor/sub']);
+        release(); await older;
+      });
+    } finally { release(); delay.mockRestore(); syncBuiltinESMExports(); }
     fs.rmSync(sub, { recursive: true, force: true });
     fs.symlinkSync(origin, sub);
     expect((await captureGitTwoLayerSnapshot(linked)).workingLayer['vendor/sub']).toMatchObject({ kind: 'symlink' });
+    fs.unlinkSync(sub);
+    fs.mkdirSync(sub);
+    fs.symlinkSync(origin, path.join(sub, 'leaf'));
+    expect((await captureGitTwoLayerSnapshot(linked)).workingLayer['vendor/sub']).toMatchObject({ mode: '160000' });
+    fs.rmSync(path.dirname(sub), { recursive: true, force: true });
+    execFileSync('git', ['update-index', '--skip-worktree', '--', 'vendor/sub'], { cwd: linked });
+    expect(await getDirtyApplicationPaths(linked)).toEqual([]);
+    expect((await captureGitTwoLayerSnapshot(linked)).dirtyPaths).toEqual([]);
   });
 
   it('accepts a populated linked worktree backed by a bare repository', async () => {

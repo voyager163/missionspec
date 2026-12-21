@@ -997,6 +997,11 @@ ithub.com repository',
     return isSha(s) ? s : fail(`Invalid ${n}`);
   },
   hdSha = (ex, rt, g) => reqSha(gitTxt(ex, rt, ['rev-parse', 'HEAD'], g), 'HEAD'),
+  checkoutStamp = (rt) => {
+    const head = rdFile(rt, '.git/HEAD', '.git'), text = utf8(head.bytes).trim(), ref = text.startsWith('ref: ') ? text.slice(5) : null;
+    const refPath = ref ? `.git/${ref}` : null, packed = '.git/packed-refs';
+    return jcs([head.sha256, ref, refPath && lOpt(safeWt(rt, refPath, '.git')) ? rdFile(rt, refPath, '.git').sha256 : null, lOpt(safeWt(rt, packed, '.git')) ? rdFile(rt, packed, '.git').sha256 : null, rdFile(rt, KPJ).sha256, rdFile(rt, BREL, QD).sha256]);
+  },
   chkBun = (b, n, v, ps) => {
     must(b[K_PN] === n && b[K_PV] === v, E_QB);
     must(b[K_PJ] === ps, `Bad ${K_PJ}`);
@@ -1523,6 +1528,7 @@ ithub.com repository',
         const st = pinL(nx, nD, nI);
         chkNx(nx, st);
         setBind(np, pR, x.pSt, nx, st, wt);
+        rmJrn(jL, x.pFd);
         cleanStage(np);
         x.cD(x.pSt);
       }
@@ -1841,7 +1847,9 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
     try {
       for (const [n, b] of fs0) wrStage(tmp, n, b);
       verifyStageArtifactsSync({ ...m, [K_RR]: rt, [K_SD]: tmp, env, [K_EX]: ex });
-      const c = commitStageSync(tmp, loc, rt, undefined, hk);
+      must(m[HEAD_COMMIT_KEY] === hdSha(ex, rt, gitCtx(rt, env)), `${HEAD_COMMIT_KEY}!=HEAD`);
+      const stamp = checkoutStamp(rt);
+      const c = commitStageSync(tmp, loc, rt, () => must(checkoutStamp(rt) === stamp, 'Drifted'), hk);
       tmp = null;
       return c;
     } finally {

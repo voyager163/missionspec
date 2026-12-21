@@ -327,8 +327,8 @@ async function captureGitTwoLayerSnapshotWithinScope(
               .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
             for (const ent of entriesInDir) {
               const childRel = relDir ? `${relDir}/${ent.name}` : ent.name;
-              resolveSafeWorktreePath(subDir, childRel);
               if (ent.isDirectory() && !ent.isSymbolicLink()) {
+                resolveSafeWorktreePath(subDir, childRel);
                 hashedTree.push({ rel: childRel, obs: { kind: 'dir' } });
                 walkNonGitSubdir(childRel);
               } else {

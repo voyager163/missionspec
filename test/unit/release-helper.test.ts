@@ -317,7 +317,7 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
     th(() => prepDl(missing, aTmp(), r.root), /Unexpected stage files/);
   });
 
-  it('retries downloaded stage replacement after journal recovery and rejects mismatched or orphan stages', () => {
+  it('retries downloaded stage replacement after journal recovery and rejects mismatched or orphan stages', async () => {
     const repo = getRepo(),
       source = downloadFixture(repo),
       parent = mkTmp('download-recovery');
@@ -368,6 +368,14 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
     rewrRo(pj(nextPre, CS), 'x'.repeat(rFile(pj(nextPre, CS)).length));
     th(() => prepDl(source, pre, repo.root, repo.tagEnv, {}, repo.mEx()), /Unrecognized/);
     isHere(`${pre}${JSFX}`);
+    rewrRo(pj(nextPre, CS), rFile(pj(source, CS)));
+    let removed = F;
+    await isolatedRelease(
+      { unlinkSync: (p: S) => { fs.unlinkSync(p); if (path.resolve(p).startsWith(`${nextPre}${path.sep}`) && !removed) { removed = T; die('cleanup interrupted'); } } },
+      (h) => th(() => h.prepareDownloadedStageDirSync(source, pre, repo.root, repo.tagEnv, {}, repo.mEx()), /cleanup interrupted/),
+    );
+    isGone(`${pre}${JSFX}`);
+    be(prepDl(source, pre, repo.root, repo.tagEnv, {}, repo.mEx()), rp(pre));
     const stage = pj(parent, 'mismatch');
     mk7(stage);
     th(
@@ -399,6 +407,17 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
     th(() => prepDl(source, orphan, repo.root, repo.tagEnv, {}, repo.mEx()), EMP_RE);
     expect(rText(pj(orphan, 'keep'))).toBe('keep');
     expect(exists(`${orphan}${JSFX}.tmp-${DP2}`)).toBe(false);
+  });
+
+  it('rejects checkout drift during downloaded-stage ancestry verification', () => {
+    const r = mkRepo(), source = downloadFixture(r), sd = aTmp('checkout-drift'), base = gitIn(r.root, 'rev-parse', 'HEAD~1'), ex = r.mEx();
+    const drift = asEx((b: S, a: S[], o?: Opts) => {
+      const out = ex(b, a, o);
+      if (isGitBin(b) && a[0] === 'merge-base') co(r.root, '-f', '--detach', base);
+      return out;
+    });
+    th(() => prepDl(source, sd, r.root, r.tagEnv, {}, drift), /HEAD/);
+    isGone(sd);
   });
 
   const packStage = (h: any, r: Repo, sd: S, hooks?: Opts) => h.packAndStageReleaseArtifacts({ realRoot: r.root, env: r.tagEnv, stageDir: sd, packageVersion: VER, execFileImpl: r.mEx(), hooks });

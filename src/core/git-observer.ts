@@ -13,7 +13,7 @@ const execFileAsync = promisify(execFile);
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 const FATAL_PATH_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 interface ObjectStoreStamp { dev: bigint; ino: bigint; mode: bigint; mtimeNs: bigint; ctimeNs: bigint }
-interface CachedSubmoduleDrift { disallowed: Set<string>; pending: Promise<string[]>; root: string; completed?: number }
+interface CachedSubmoduleDrift { disallowed: Set<string>; pending: Promise<string[]>; root: string; started: number }
 interface GitObservationScope {
   objectStores: Map<string, Map<string, ObjectStoreStamp>>;
   submoduleDrift: Map<string, CachedSubmoduleDrift[]>;
@@ -1697,13 +1697,10 @@ export async function detectSubmoduleGitlinkDriftPaths(
     const operation = driftOperations.getStore()!;
     // Reuse only traversals that excluded these Git executable roots.
     const cached = entries.find((entry) => [...roots].every((root) => entry.disallowed.has(root)) &&
-      (entry.completed === undefined || (entry.root === operation.root && operation.started < entry.completed)));
+      entry.root === operation.root && operation.started <= entry.started);
     if (cached) return cached.pending.then((paths) => [...paths]);
-    const entry: CachedSubmoduleDrift = { disallowed: roots, root: operation.root, pending: Promise.resolve([]) };
-    entry.pending = detectSubmoduleGitlinkDriftPathsWithinScope(state, disallowed).then((paths) => {
-      entry.completed = ++scope.sequence;
-      return paths;
-    }, (err: unknown) => {
+    const entry: CachedSubmoduleDrift = { disallowed: roots, root: operation.root, started: ++scope.sequence, pending: Promise.resolve([]) };
+    entry.pending = detectSubmoduleGitlinkDriftPathsWithinScope(state, disallowed).catch((err: unknown) => {
       const index = entries.indexOf(entry);
       if (index !== -1) entries.splice(index, 1);
       if (entries.length === 0) scope.submoduleDrift.delete(key);
