@@ -7,8 +7,8 @@
   "timeoutMinutes": 10,
   "blockingSeverities": ["critical", "high"],
   "reviewBudgets": {
-    "primaryCollectionChars": 770000,
-    "primaryPromptChars": 800000,
+    "primaryCollectionChars": 780000,
+    "primaryPromptChars": 810000,
     "independentVerificationChars": 120000
   },
   "riskClassification": {
