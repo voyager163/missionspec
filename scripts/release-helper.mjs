@@ -1126,6 +1126,15 @@ ithub.com repository',
     must(tP.name === pN && tP.version === pV && !tP.private && !wP.private && sp('publishConfig repository bin').every((k) => jcs(tP[k] ?? null) === jcs(wP[k] ?? null)), 'Tarball package/package.json mismatch');
     return { raw: [tgz, csB, bB], shas: [act.sha256, cS, bS] };
   },
+  verifyStagedCheckoutSync = (o, headError = `${HEAD_COMMIT_KEY}!=HEAD`) => {
+    const rt = o[K_RR],
+      stamp = checkoutStamp(rt),
+      v = verifyStageArtifactsSync(o),
+      artifactDrift = checkoutDrifted(rt, stamp);
+    must(o[HEAD_COMMIT_KEY] === hdSha(exOf(o), rt, gitCtx(rt, o.env)), headError);
+    must(!checkoutDrifted(rt, stamp) && !artifactDrift, 'Drifted');
+    return { ...v, stamp };
+  },
   tmpParOf = (o) => o.snapshotParentDir ?? (hasTxt(o.env?.TMPDIR) ? o.env.TMPDIR : undefined),
   withSnap = (o, cb) => {
     const rt = rp(o[K_RR]),
@@ -1682,7 +1691,7 @@ ithub.com repository',
       pre = chkT();
     if (loc.recovered) {
       const m = readStageManifestSync(loc.rF, pre, rt);
-      verifyStageArtifactsSync({ ...m, [K_RR]: rt, [K_SD]: loc.rF, env, [K_EX]: ex, checkOpts: 1 });
+      verifyStagedCheckoutSync({ ...m, [K_RR]: rt, [K_SD]: loc.rF, env, [K_EX]: ex, checkOpts: 1 });
       return {
         [K_SD]: loc.rF,
         [K_FN]: m[K_FN],
@@ -1716,23 +1725,17 @@ ithub.com repository',
         sizes = new Map(files.map(([n, c]) => [n, { sz: isBuf(c) ? c.byteLength : Buffer.byteLength(c, 'utf8') }]));
       chkStageSizes((n) => sizes.get(n), { [K_CF]: csF, [K_FN]: fn });
       for (const [n, c] of files) wrStage(tmp, n, c);
-      const stamp = checkoutStamp(rt);
-      must(
-        verifyStageArtifactsSync({
-          ...post,
-          [K_RR]: rt,
-          [K_SD]: tmp,
-          [K_FN]: fn,
-          [K_CF]: csF,
-          [K_DG]: dg,
-          env,
-          [K_EX]: ex,
-        }).shas[2] === post[QUALIFICATION_BUNDLE_SHA_KEY],
-        'Drifted',
-      );
-      const artifactDrift = checkoutDrifted(rt, stamp);
-      must(post[HEAD_COMMIT_KEY] === hdSha(ex ?? exSync, rt, gitCtx(rt, env)), `${HEAD_COMMIT_KEY}!=HEAD`);
-      must(!checkoutDrifted(rt, stamp) && !artifactDrift, 'Drifted');
+      const { shas, stamp } = verifyStagedCheckoutSync({
+        ...post,
+        [K_RR]: rt,
+        [K_SD]: tmp,
+        [K_FN]: fn,
+        [K_CF]: csF,
+        [K_DG]: dg,
+        env,
+        [K_EX]: ex,
+      });
+      must(shas[2] === post[QUALIFICATION_BUNDLE_SHA_KEY], 'Drifted');
       const sd = commitStageSync(tmp, loc, rt, () => must(!checkoutDrifted(rt, stamp), 'Drifted'), hk),
         at = (n) => pj(sd, n);
       tmp = null;
@@ -1852,19 +1855,13 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
       }
       const recoveredManifest = readStageManifestSync(loc.rF, m, rt);
       must(jcs(recoveredManifest) === jcs(m), 'Recovered release stage mismatch');
-      const stamp = checkoutStamp(rt);
-      verifyStageArtifactsSync({ ...m, [K_RR]: rt, [K_SD]: loc.rF, env, [K_EX]: ex });
-      must(m[HEAD_COMMIT_KEY] === hdSha(ex, rt, gitCtx(rt, env)) && checkoutStamp(rt) === stamp, 'Drifted');
+      verifyStagedCheckoutSync({ ...m, [K_RR]: rt, [K_SD]: loc.rF, env, [K_EX]: ex }, 'Drifted');
       return loc.rF;
     }
     let tmp = mkSib(loc.pR, PF_D, rt, loc.pSt);
     try {
       for (const [n, b] of fs0) wrStage(tmp, n, b);
-      const stamp = checkoutStamp(rt);
-      verifyStageArtifactsSync({ ...m, [K_RR]: rt, [K_SD]: tmp, env, [K_EX]: ex });
-      const artifactDrift = checkoutDrifted(rt, stamp);
-      must(m[HEAD_COMMIT_KEY] === hdSha(ex, rt, gitCtx(rt, env)), `${HEAD_COMMIT_KEY}!=HEAD`);
-      must(!checkoutDrifted(rt, stamp) && !artifactDrift, 'Drifted');
+      const { stamp } = verifyStagedCheckoutSync({ ...m, [K_RR]: rt, [K_SD]: tmp, env, [K_EX]: ex });
       const c = commitStageSync(tmp, loc, rt, () => must(!checkoutDrifted(rt, stamp), 'Drifted'), hk);
       tmp = null;
       return c;
