@@ -542,6 +542,11 @@ writer.json`,
     'w\
 rite-signing-request',
   OP_SIG = 'apply-signature',
+  qualificationTarget = (op) => {
+    if (op === OP_REQ) return { rel: RQF, pfx: RTD };
+    if (op === OP_SIG) return { rel: BDF, pfx: QDR };
+    fail(`Unsupported qualification journal operation "${op}"; plan mutations require their revision-aware helpers.`);
+  },
   OFL = sp0('--no-optional-locks --no-lazy-fetch'),
   OEK = sp0('GIT_OPTIONAL_LOCKS GIT_NO_LAZY_FETCH GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL GIT_ATTR_NOSYSTEM'),
   [G_OPT, G_LAZY] = OEK,
@@ -2407,7 +2412,30 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
   },
   dDg = (r, p, incProp) => sh2(jcs([sRl(r, p.cj), hRl(r, p.des) ? sRl(r, p.des) : null, incProp ? sRl(r, p.prop) : null])),
   okC = (ws, id) => must(vCD(ws.missionSpecRoot, id).valid),
+  journalTargetPrefix = (op, tid, pairs, pfx) => {
+    cCI(tid);
+    must(isA(pairs) && pairs.length > 0 && pairs.every((pair) => isA(pair) && pair.length === 2 && strP(pair[0]) && px.basename(pair[0]) !== 'approval.json'), 'approval.json is not a generic journal target.');
+    const paths = pairs.map(([rel]) => rel),
+      expected = (prefix, targets, required = targets) => {
+        must(pfx === prefix && new Set(paths).size === paths.length && required.every((rel) => paths.includes(rel)) && paths.every((rel) => targets.includes(rel)), `Invalid journal targets or prefix for ${op}.`);
+        return prefix;
+      };
+    if (op === OP_REQ || op === OP_SIG) {
+      must(tid === QID, 'Invalid qualification journal change ID.');
+      const target = qualificationTarget(op);
+      return expected(target.pfx, [target.rel]);
+    }
+    const p = cgP(tid);
+    if (op === OP_POP) return expected(p.dir, [p.prop, p.req, p.tasks], [p.req, p.tasks]);
+    if (op === OP_AMEND) return expected(p.dir, [p.prop]);
+    if (op === OP_SEED) {
+      must(paths.includes(NSP) !== paths.includes(p.prop), `Invalid seed journal targets for ${tid}.`);
+      return expected(MSD, [NSP, p.cj, p.prop, p.req, p.tasks], [p.cj, p.req, p.tasks]);
+    }
+    fail(`Unknown journal operation "${op}".`);
+  },
   stageJournal = (r, ws, txId, op, tid, pairs, pfx, buildExtra = () => ({}), onStaged = null, phase = 'prepared') => {
+    journalTargetPrefix(op, tid, pairs, pfx);
     const sg0 = sDO(txId),
       stgAbs = stD(r, sg0, RTD, 1, (_fd, dSt, pin) => {
         const p = pin.at(-2),
@@ -2427,15 +2455,16 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
         };
       });
     fsD(stgAbs);
-    if (onStaged)
-      try {
-        onStaged(sg0, sgL);
-      } catch (e) {
-        cleanStg(r, sg0, ws);
-        throw e;
-      }
-    const entries = sgL.map((i) => i.entry),
-      record = { ...mJRc(ws, txId, op, tid, sg0, { ...buildExtra(entries, sgL), entries }), phase };
+    const entries = sgL.map((i) => i.entry);
+    let extra;
+    try {
+      onStaged?.(sg0, sgL);
+      extra = buildExtra(entries, sgL);
+    } catch (e) {
+      cleanStg(r, sg0, ws);
+      throw e;
+    }
+    const record = { ...mJRc(ws, txId, op, tid, sg0, { ...extra, entries }), phase };
     flJ(r, ws, record);
     return {
       journal: { record, stagingRelDir: sg0, retire: (f = null) => rtJ_(r, ws, txId, sg0, f) },
@@ -2521,12 +2550,30 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
         must(shF(o.abs) === o.h);
       }
   },
-  journalWriteForTest = (r, ws, txId, op, tid, pairs, pfx, options) => {
-    cCI(tid);
-    return wWL(r, ws, cTL(tid, txId, ![OP_POP, OP_SEED].includes(op)), async (lw) => {
+  journalWriteForTest = async (r, ws, txId, op, tid, pairs, pfx, options) => {
+    const root = rlD(r),
+      bound = TMM.get(root);
+    must(!!bound && bound.outRoot === WTR && dn(root) === bound.pPath && bn(root) === bound.leaf, 'Test journal writes require a harness-allocated disposable Git repository.');
+    vDr(bound.pPath, bound.pExp);
+    vDr(root, bound.dExp);
+    const { gitAbs } = cGD(root);
+    must(ws?.worktreeRoot === root && ws.gitAdminDir === gitAbs && mGt(ws) === pj_(gitAbs, 'missionspec'), 'Test journal workspace mismatch.');
+    const target = qualificationTarget(op);
+    must(pfx === void 0 || pfx === target.pfx, `Invalid test journal prefix for ${op}.`);
+    journalTargetPrefix(op, tid, pairs, target.pfx);
+    const testOptions = options?.extra === void 0 ? options : {
+      ...options,
+      extra: (...args) => {
+        must(typeof options.extra === 'function');
+        const extra = options.extra(...args);
+        must(isO(extra) && sp0('schemaVersion transactionFormatVersion transactionId operation changeId phase stagingRelDir entries sourceWorktreeId sourceCheckout headOid priorSha256 nextSha256').every((k) => !(k in extra)), 'Test journal extra cannot override transaction identity or targets.');
+        return extra;
+      },
+    };
+    return wWL(root, ws, cTL(tid, txId), async (lw) => {
       cCp0(lw);
       nJC(lw, tid, txId);
-      return journalWrite(r, lw, txId, op, tid, pairs, pfx, options);
+      return journalWrite(root, lw, txId, op, tid, pairs, target.pfx, testOptions);
     });
   },
   iQO = (op) => op === OP_REQ || op === OP_SIG,
@@ -4269,7 +4316,7 @@ ection mismatch (${devNullFd3.status}).`,
       const oCf = q.txt(CFF),
         iWs = await rQW(qr0),
         jDir = pj_(mGt(iWs), 'journals'),
-        commitReq = (ws) => wQT(qr0, ws, (lw, tx) => cQS(qr0, lw, tx, OP_REQ, RQF, RTD, '{}'));
+        commitReq = (ws) => wQT(qr0, ws, (lw, tx) => cQS(qr0, lw, tx, OP_REQ, '{}'));
       if (has0(jDir) && !lsD(jDir).length) rmdir(jDir);
       const mTx = uuid(),
         mRel = mJR(mTx),
@@ -4878,7 +4925,7 @@ tion package identity mismatch.',
       must((hRl(cr0, RQF, RTD) ? sRl(cr0, RQF, RTD) : null) === requestSha256, 'Qualification signing request changed during suite.');
       const chk = cPy(bound, { allowSynthetic: false });
       must(chk.valid, chk.errors.join('; '));
-      return cQS(cr0, lw, txId, OP_REQ, RQF, RTD, jDc(mSR(bound, { harnessScriptSha256: eHS })), {
+      return cQS(cr0, lw, txId, OP_REQ, jDc(mSR(bound, { harnessScriptSha256: eHS })), {
         packageJsonSha256,
         harnessScriptSha256: eHS,
         ...pWC(lw),
@@ -5006,15 +5053,17 @@ tion package identity mismatch.',
     }
     fsJ(fd, st ? leaf : '.');
   }),
-  cQS = (r, ws, txId, op, rel, pfx, next, ex0 = {}, onDone = null) =>
-    journalWrite(r, ws, txId, op, QID, [[rel, next]], pfx, {
+  cQS = (r, ws, txId, op, next, ex0 = {}, onDone = null) => {
+    const { rel, pfx } = qualificationTarget(op);
+    return journalWrite(r, ws, txId, op, QID, [[rel, next]], pfx, {
       extra: ([e]) => ({ priorSha256: e.priorSha256, nextSha256: e.nextSha256, ...ex0 }),
       onDone: (_stg, [s], wSha) => {
         must(wSha === s.entry.nextSha256 && sRl(r, rel) === s.entry.nextSha256);
         if (rel === BDF) flushQualificationTarget(r, BDF, QDR);
         onDone?.();
       },
-    }),
+    });
+  },
   qJE = (j) => {
     must(j.files === void 0 && isA(j.entries) && j.entries.length === 1);
     const txId = vTx(j.transactionId),
@@ -5022,7 +5071,7 @@ tion package identity mismatch.',
     must(isO(e) && e.priorSha256 === j.priorSha256 && e.nextSha256 === j.nextSha256);
     return { txId, entry: e };
   },
-  rQT = (r, sg0, j, rel, pfx, chkN = null, chkP = null, durable = false) => recEntries(r, sg0, j, qJE(j).txId, [rel], pfx, chkN, chkP, null, durable, durable && j.operation === OP_SIG),
+  rQT = (r, sg0, j, rel, pfx, chkN = null, chkP = null, durable = false) => recEntries(r, sg0, j, qJE(j).txId, [rel], pfx, chkN, chkP, null, durable, durable && iQO(j.operation)),
   iPr = (bytes, kPm) => {
     const obj = pJs(utf8(bytes), BDF);
     must(isO(obj));
@@ -5065,7 +5114,7 @@ tion package identity mismatch.',
             cLP(r, lws(), req, j);
             must(sSC(req, j, j.packageJsonSha256) && ok6(hSha2) && att?.harnessScriptSha256 === j.harnessScriptSha256 && att.harnessScriptSha256 === hSha2 && jcs(att) === jcs(qAt(mSR(req, { harnessScriptSha256: hSha2 }))));
           }, null, true);
-          if (hRl(r, RQF, RTD)) flushQualificationTarget(r, RQF, RTD);
+          flushQualificationTarget(r, RQF, RTD);
           return;
         }
         const fmt = j.priorBundleFormat ?? (j.priorSha256 === null ? 'none' : 'signed'),
@@ -5120,8 +5169,6 @@ ournal is still active.',
           lw,
           txId,
           OP_SIG,
-          BDF,
-          QDR,
           jDc(signed),
           {
             requestSha256: lSha,

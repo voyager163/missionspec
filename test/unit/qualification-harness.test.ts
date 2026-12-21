@@ -13,6 +13,7 @@ import * as qualificationHarness from '../../scripts/run-qualification.mjs';
 // @ts-expect-error -- qualification verifier is an ESM script without a declaration file
 import * as qualificationVerifier from '../../scripts/verify-qualification-bundle.mjs';
 import { OBSERVATIONAL_GIT_CONFIG_ARGS, createObservationalGitEnv } from '../../src/core/git-observer.js';
+import { resolveSafeWorktreePath } from '../../src/core/root-resolver.js';
 
 const {
   applyQualificationSignatureWithTestKey,
@@ -35,6 +36,7 @@ const harnessRel = 'scripts/run-qualification.mjs';
 const packageRel = 'package.json';
 const worktreeId = '11111111-1111-4111-8111-111111111111';
 const tempDirs: string[] = [];
+const disposableRepos: string[] = [];
 const sha = (value: string | Buffer) => crypto.hash('sha256', value, 'hex');
 const pretty = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 const git = (cwd: string, args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -46,26 +48,31 @@ function temporary(name: string): string {
 }
 
 function put(root: string, rel: string, bytes: string): string {
-  const file = path.join(root, ...rel.split('/'));
+  const file = resolveSafeWorktreePath(root, rel);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   fs.writeFileSync(file, bytes);
   return file;
 }
 
 function remove(root: string, rel: string): void {
-  fs.rmSync(path.join(root, ...rel.split('/')), { force: true });
+  fs.rmSync(resolveSafeWorktreePath(root, rel), { force: true });
 }
 
 function read(root: string, rel: string): string {
-  return fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8');
+  return fs.readFileSync(resolveSafeWorktreePath(root, rel), 'utf8');
 }
 
 function exists(root: string, rel: string): boolean {
-  return fs.existsSync(path.join(root, ...rel.split('/')));
+  return fs.existsSync(resolveSafeWorktreePath(root, rel));
 }
 
-async function fixture() {
-  const root = temporary('missionspec-qual-harness-');
+function unsafeFixturePath(root: string, rel: string): string {
+  return path.join(root, ...rel.split('/'));
+}
+
+async function fixture(allocated = true) {
+  const root: string = allocated ? qualificationHarness.mkOutsideTempDir('missionspec-qual-harness-') : temporary('missionspec-qual-harness-');
+  if (allocated) disposableRepos.push(root);
   git(root, ['init', '--template=', '-b', 'main']);
   git(root, ['config', 'user.email', 'qualifier@example.test']);
   git(root, ['config', 'user.name', 'Qualifier']);
@@ -217,9 +224,29 @@ async function fd3Child(payload: unknown, token: string): Promise<{ code: number
 
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  qualificationHarness.cleanupTempDirsSync(...disposableRepos.splice(0));
 });
 
 describe('qualification signature recovery', () => {
+  it('routes ordinary fixture paths through worktree safety and confines invalid paths to negative fixtures', async () => {
+    const f = await fixture(), outside = temporary('missionspec-qual-outside-');
+    const traversal = `${path.relative(f.root, outside).split(path.sep).join('/')}/sentinel.txt`;
+    expect(traversal).toMatch(/^\.\.\//);
+    fs.writeFileSync(unsafeFixturePath(f.root, traversal), 'keep');
+    fs.symlinkSync(outside, resolveSafeWorktreePath(f.root, 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
+    for (const rel of [traversal, 'escape/sentinel.txt', 'nested/../sentinel.txt', 'nested//sentinel.txt', 'nested\\sentinel.txt', '/absolute', 'C:/absolute']) {
+      for (const operation of [() => put(f.root, rel, 'changed'), () => read(f.root, rel), () => exists(f.root, rel), () => remove(f.root, rel)]) {
+        expect(operation).toThrow(/invalid segment|relative POSIX path|escapes the Git worktree root/);
+      }
+    }
+    expect(read(outside, 'sentinel.txt')).toBe('keep');
+    expect(exists(f.root, 'ordinary.txt')).toBe(false);
+    put(f.root, 'ordinary.txt', 'safe');
+    expect(read(f.root, 'ordinary.txt')).toBe('safe');
+    remove(f.root, 'ordinary.txt');
+    expect(exists(f.root, 'ordinary.txt')).toBe(false);
+  });
+
   it('normalizes restrictive file modes while preserving executable differences', () => {
     const entry = (mode: number) => new Map([['x', { kind: 'file', mode, sz: 1, sha256: 'x' }]]);
     expect(compareQualificationSnapshotsForTest(entry(0o600), entry(0o644), { compareMtime: false, compareMode: 'executable' })).toBe(0);
@@ -245,28 +272,76 @@ describe('qualification signature recovery', () => {
     };
     expect('journalWrite' in qualificationHarness).toBe(false);
     expect(locks()).toEqual([false, false, false, false]);
-    await expect(journalWriteForTest(f.root, f.ws, tx, 'apply-signature', 'qual-bundle', [['target.txt', 'new']], undefined, {
+    await expect(journalWriteForTest(f.root, f.ws, tx, 'apply-signature', 'qual-bundle', [[bundleRel, 'new']], undefined, {
       onPrep: assertLocks,
       onCom: assertLocks,
       onFirst: assertLocks,
       onDone: assertLocks,
     })).resolves.toBe(sha('new'));
-    expect(read(f.root, 'target.txt')).toBe('new');
+    expect(read(f.root, bundleRel)).toBe('new');
     expect(locks()).toEqual([false, false, false, false]);
     const failedTx = crypto.randomUUID();
-    await expect(journalWriteForTest(f.root, f.ws, failedTx, 'apply-signature', 'qual-bundle', [['target.txt', 'again']], undefined, {
+    await expect(journalWriteForTest(f.root, f.ws, failedTx, 'apply-signature', 'qual-bundle', [[bundleRel, 'again']], 'docs/qualification', {
       onPrep: () => { throw Error('locked failure'); },
     })).rejects.toThrow(/locked failure/);
     expect(locks()).toEqual([false, false, false, false]);
     expect(fs.existsSync(path.join(lockDir, 'transactions', `${failedTx}.lock`))).toBe(false);
-    await expect(journalWriteForTest(f.root, f.ws, crypto.randomUUID(), 'apply-signature', 'qual-bundle', [['target.txt', 'again']])).rejects.toThrow(/Conflicting pending journal/);
-    expect(read(f.root, 'target.txt')).toBe('new');
+    await expect(journalWriteForTest(f.root, f.ws, crypto.randomUUID(), 'apply-signature', 'qual-bundle', [[bundleRel, 'again']])).rejects.toThrow(/Conflicting pending journal/);
+    expect(read(f.root, bundleRel)).toBe('new');
+  });
+
+  it('restricts generic journal writes to the operation target and rejects unallocated repositories and plan mutations', async () => {
+    const f = await fixture();
+    const approval = '.missionspec/changes/demo/approval.json';
+    const proposal = '.missionspec/changes/demo/proposal.md';
+    put(f.root, approval, 'keep approval');
+    put(f.root, proposal, 'keep proposal');
+    for (const [op, tid, pairs, prefix] of [
+      ['apply-signature', 'qual-bundle', [['target.txt', 'bad']], undefined],
+      ['apply-signature', 'qual-bundle', [[bundleRel, 'bad']], 'docs'],
+      ['apply-signature', 'qual-bundle', [[requestRel, 'bad']], '.missionspec/.runtime'],
+      ['write-signing-request', 'qual-bundle', [[bundleRel, 'bad']], 'docs/qualification'],
+      ['apply-signature', 'qual-bundle', [[bundleRel, 'bad'], [requestRel, 'bad']], undefined],
+      ['apply-signature', 'qual-bundle', [[bundleRel, 'bad'], [bundleRel, 'bad']], undefined],
+      ['apply-signature', 'qual-bundle', [[approval, 'bad']], '.missionspec/changes/demo'],
+      ['apply-signature', 'other-change', [[bundleRel, 'bad']], undefined],
+      ['write-signing-request', 'other-change', [[requestRel, 'bad']], undefined],
+      ['amend', 'demo', [[proposal, 'bad']], '.missionspec/changes/demo'],
+      ['pop', 'demo', [[proposal, 'bad']], '.missionspec/changes/demo'],
+      ['seed', 'demo', [[proposal, 'bad']], '.missionspec/changes/demo'],
+      ['approve', 'demo', [[approval, 'bad']], '.missionspec/changes/demo'],
+    ] as const) {
+      const tx = crypto.randomUUID();
+      await expect(journalWriteForTest(f.root, f.ws, tx, op, tid, pairs, prefix, { extra: () => ({ approvedRev: '0'.repeat(64) }) })).rejects.toThrow(/qualification|journal targets|journal prefix|journal change|approval\.json|revision-aware/i);
+      expect(fs.existsSync(path.join(f.gitDir, 'missionspec', 'journals', `${tx}.json`))).toBe(false);
+    }
+    expect(exists(f.root, 'target.txt')).toBe(false);
+    expect(exists(f.root, bundleRel)).toBe(false);
+    expect(exists(f.root, requestRel)).toBe(false);
+    expect(read(f.root, approval)).toBe('keep approval');
+    expect(read(f.root, proposal)).toBe('keep proposal');
+
+    for (const extra of [{ operation: 'amend' }, { changeId: 'demo' }, { entries: [{ path: proposal }] }]) {
+      const tx = crypto.randomUUID();
+      await expect(journalWriteForTest(f.root, f.ws, tx, 'apply-signature', 'qual-bundle', [[bundleRel, 'bad']], undefined, { extra: () => extra })).rejects.toThrow(/cannot override transaction identity or targets/);
+      expect(fs.existsSync(path.join(f.gitDir, 'missionspec', 'journals', `${tx}.json`))).toBe(false);
+      expect(exists(f.root, '.missionspec/.runtime/populate-staging')).toBe(false);
+    }
+
+    const unallocated = await fixture(false), tx = crypto.randomUUID();
+    await expect(journalWriteForTest(unallocated.root, unallocated.ws, tx, 'write-signing-request', 'qual-bundle', [[requestRel, 'bad']])).rejects.toThrow(/harness-allocated disposable Git repository/);
+    expect(exists(unallocated.root, requestRel)).toBe(false);
+    expect(fs.existsSync(path.join(unallocated.gitDir, 'missionspec', 'journals', `${tx}.json`))).toBe(false);
+    await expect(journalWriteForTest(f.root, unallocated.ws, tx, 'write-signing-request', 'qual-bundle', [[requestRel, 'bad']])).rejects.toThrow(/workspace mismatch/);
+    expect(exists(f.root, requestRel)).toBe(false);
+    await expect(journalWriteForTest(f.root, f.ws, tx, 'write-signing-request', 'qual-bundle', [[requestRel, 'request']], '.missionspec/.runtime')).resolves.toBe(sha('request'));
+    expect(read(f.root, requestRel)).toBe('request');
   });
 
   it('fails prepared and committing WAL directory flushes before replacing targets', async () => {
     for (const phase of ['prepared', 'committing']) {
       const f = await fixture(), tx = crypto.randomUUID(), dir = path.join(f.gitDir, 'missionspec', 'journals');
-      put(f.root, 'target.txt', 'old');
+      put(f.root, bundleRel, 'old');
       const realSync = fsDefault.fsyncSync, journal = path.join(dir, `${tx}.json`);
       let armed = false;
       const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
@@ -276,8 +351,8 @@ describe('qualification signature recovery', () => {
       });
       syncBuiltinESMExports();
       try {
-        await expect(journalWriteForTest(f.root, f.ws, tx, 'apply-signature', 'qual-bundle', [['target.txt', 'new']])).rejects.toThrow(/EINVAL/);
-        expect(read(f.root, 'target.txt')).toBe('old');
+        await expect(journalWriteForTest(f.root, f.ws, tx, 'apply-signature', 'qual-bundle', [[bundleRel, 'new']])).rejects.toThrow(/EINVAL/);
+        expect(read(f.root, bundleRel)).toBe('old');
         expect(JSON.parse(fs.readFileSync(journal, 'utf8')).phase).toBe(phase);
         expect(fs.existsSync(path.join(f.gitDir, 'missionspec', 'locks', 'transactions', `${tx}.lock`))).toBe(false);
       } finally { sync.mockRestore(); syncBuiltinESMExports(); }
@@ -322,7 +397,7 @@ describe('qualification signature recovery', () => {
     const live = state.startsWith('installed') ? next : state === 'replacement' ? prior : undefined;
     const staged = stage(f, { operation: 'request', next, prior: state === 'replacement' ? prior : undefined, live });
     if (state === 'installed-no-staging') remove(f.root, staged.stagedRel);
-    const target = path.join(f.root, requestRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
+    const target = resolveSafeWorktreePath(f.root, requestRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
     let failed = false;
     const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
       if (failed) throw Object.assign(Error('EINVAL'), { code: 'EINVAL' });
@@ -355,7 +430,7 @@ describe('qualification signature recovery', () => {
   it('preserves the journal when the first strict directory flush fails after request replacement', async () => {
     const f = await fixture(), next = pretty(f.request), prior = JSON.stringify(f.request);
     const staged = stage(f, { operation: 'request', next, prior, live: prior });
-    const target = path.join(f.root, requestRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
+    const target = resolveSafeWorktreePath(f.root, requestRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
     const failure = process.platform === 'win32' ? 'EIO' : 'EINVAL';
     let failed = false;
     const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
@@ -377,7 +452,7 @@ describe('qualification signature recovery', () => {
   it('strictly flushes a prepared signing request restored from backup before retirement', async () => {
     const f = await fixture(), next = pretty(f.request), prior = JSON.stringify(f.request);
     const staged = stage(f, { operation: 'request', phase: 'prepared', next, prior, live: next });
-    const target = path.join(f.root, requestRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
+    const target = resolveSafeWorktreePath(f.root, requestRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
     let failed = false;
     const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
       if (failed) throw Object.assign(Error('EINVAL'), { code: 'EINVAL' });
@@ -400,6 +475,51 @@ describe('qualification signature recovery', () => {
   });
 
   it.each([
+    ['request', 'deleted', 1],
+    ['request', 'deleted', 2],
+    ['request', 'already-absent', 1],
+    ['signature', 'deleted', 1],
+    ['signature', 'deleted', 2],
+    ['signature', 'already-absent', 1],
+  ] as const)('preserves a prepared null-prior %s journal when the %s target parent fails flush %i', async (operation, state, failureIndex) => {
+    const f = await fixture(), rel = operation === 'request' ? requestRel : bundleRel,
+      next = operation === 'request' ? pretty(f.request) : pretty(f.signed()),
+      target = resolveSafeWorktreePath(f.root, rel), parent = path.dirname(target);
+    fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
+    const staged = stage(f, { operation, phase: 'prepared', next, ...(state === 'deleted' ? { live: next } : {}) });
+    const real = fsDefault.fsyncSync;
+    let flushes = 0, failed = false;
+    const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
+      if (process.cwd() === parent && fs.fstatSync(fd).isDirectory() && !fs.existsSync(target)) {
+        flushes++;
+        if (flushes === failureIndex) {
+          failed = true;
+          throw Object.assign(Error('EBADF'), { code: 'EBADF' });
+        }
+      }
+      return real(fd);
+    });
+    syncBuiltinESMExports();
+    try {
+      await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/EBADF/);
+      expect(failed).toBe(true);
+      expect(flushes).toBe(failureIndex);
+      expect(exists(f.root, rel)).toBe(false);
+      expect(fs.existsSync(parent)).toBe(true);
+      expect(fs.readFileSync(staged.journalPath, 'utf8')).toBe(pretty(staged.journal));
+      expect(read(f.root, staged.mirrorRel)).toBe(pretty(staged.journal));
+      expect(read(f.root, staged.stagedRel)).toBe(next);
+      expect(staged.journal.entries[0]!.backupRelPath).toBeNull();
+      if (operation === 'signature') expect(read(f.root, requestRel)).toBe(staged.raw);
+    } finally { sync.mockRestore(); syncBuiltinESMExports(); }
+    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(true);
+    expect(exists(f.root, rel)).toBe(false);
+    expect(fs.existsSync(staged.journalPath)).toBe(false);
+    expect(exists(f.root, staged.mirrorRel)).toBe(false);
+    expect(exists(f.root, staged.journal.stagingRelDir)).toBe(false);
+  });
+
+  it.each([
     ['signed', 'file', 'restore'],
     ['signed', 'directory', 'restore'],
     ['signed', 'file', 'installed'],
@@ -410,7 +530,7 @@ describe('qualification signature recovery', () => {
     const f = await fixture(), next = pretty(f.signed()), priorHarness = sha('prior harness');
     const prior = format === 'signed' ? pretty(f.signed(createUnsignedQualificationSigningRequest(f.alternate, { harnessScriptSha256: priorHarness }), priorHarness)) : legacyBundle(f);
     const staged = stage(f, { phase: 'prepared', next, prior, priorFormat: format, priorHarness, live: state === 'restore' ? next : prior });
-    const target = path.join(f.root, bundleRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
+    const target = resolveSafeWorktreePath(f.root, bundleRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
     const code = failure === 'directory' && process.platform === 'win32' ? 'EBADF' : 'EINVAL';
     let failed = false;
     const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
@@ -444,7 +564,7 @@ describe('qualification signature recovery', () => {
   });
 
   it.each(['deleted', 'already-absent'] as const)('preserves a prepared signature journal when the %s bundle parent cannot be strictly flushed', async (state) => {
-    const f = await fixture(), next = pretty(f.signed()), target = path.join(f.root, bundleRel), parent = path.dirname(target);
+    const f = await fixture(), next = pretty(f.signed()), target = resolveSafeWorktreePath(f.root, bundleRel), parent = path.dirname(target);
     fs.mkdirSync(parent, { recursive: true });
     const staged = stage(f, { phase: 'prepared', next, ...(state === 'deleted' ? { live: next } : {}) });
     const real = fsDefault.fsyncSync;
@@ -489,7 +609,7 @@ describe('qualification signature recovery', () => {
   it.each(['file', 'directory'] as const)('preserves a committing signature journal when the replacement bundle fails its %s flush', async (failure) => {
     const f = await fixture(), next = pretty(f.signed()), prior = pretty(f.signed(f.alternate));
     const staged = stage(f, { next, prior, live: prior });
-    const target = path.join(f.root, bundleRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
+    const target = resolveSafeWorktreePath(f.root, bundleRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
     const code = failure === 'directory' && process.platform === 'win32' ? 'EBADF' : 'ENOTSUP';
     let failed = false;
     const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
@@ -522,7 +642,7 @@ describe('qualification signature recovery', () => {
   });
 
   it('flushes an installed bundle directory before retiring a committing journal', async () => {
-    const f = await fixture(), next = pretty(f.signed()), staged = stage(f, { next, live: next }), target = path.join(f.root, 'docs', 'qualification');
+    const f = await fixture(), next = pretty(f.signed()), staged = stage(f, { next, live: next }), target = resolveSafeWorktreePath(f.root, 'docs/qualification');
     const real = fsDefault.fsyncSync;
     let armed = false;
     const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
@@ -538,7 +658,7 @@ describe('qualification signature recovery', () => {
   });
 
   it('requires target-directory durability during normal signature installation', async () => {
-    const f = await fixture(), raw = pretty(f.request), target = path.join(f.root, 'docs', 'qualification');
+    const f = await fixture(), raw = pretty(f.request), target = resolveSafeWorktreePath(f.root, 'docs/qualification');
     put(f.root, requestRel, raw);
     const real = fsDefault.fsyncSync;
     let armed = false;
@@ -740,8 +860,7 @@ describe('qualification HEAD portability', () => {
   it('uses only the owner execute bit for handoff working modes', async () => {
     if (process.platform === 'win32') return;
     const f = await fixture(),
-      file = path.join(f.root, 'mode.bin');
-    fs.writeFileSync(file, 'mode');
+      file = put(f.root, 'mode.bin', 'mode');
     for (const mode of [0o654, 0o645]) {
       fs.chmodSync(file, mode);
       expect(qualificationHarness.handoffWorkingBytes(f.root, 'mode.bin').mode).toBe('100644');
