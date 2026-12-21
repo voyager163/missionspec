@@ -447,6 +447,18 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
       restore: () => kind === 'checkout' ? co(r.root, '-f', branch) : wFile(pkg, original),
     };
   };
+  const gitRefPath = (r: Repo, ref: S) => wt(r.root, `.git/${ref}`, '.git');
+  const writeGitRef = (r: Repo, ref: S, value: S) => {
+    const file = gitRefPath(r, ref);
+    mkDir(dn(file), REC);
+    wFile(file, value);
+  };
+  const indirectCheckout = (r: Repo, alias: S, middle: S, target: S) => {
+    writeGitRef(r, alias, `ref: ${middle}\n`);
+    writeGitRef(r, middle, `ref: ${target}\n`);
+    writeGitRef(r, target, `${r.head}\n`);
+    gitIn(r.root, 'symbolic-ref', 'HEAD', alias);
+  };
   const interruptedStage = async (r: Repo, mode: 'pack' | 'download', sd: S, hook: S) => {
     mk7(sd);
     let backup = '',
@@ -634,8 +646,289 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
       }
   });
 
+  it('tracks every symbolic ref and the terminal loose or packed OID', () => {
+    const r = mkRepo(),
+      alias = 'refs/heads/release-alias',
+      middle = 'refs/remotes/origin/release-middle',
+      target = 'refs/heads/release-terminal',
+      other = 'refs/heads/release-other',
+      base = gitIn(r.root, 'rev-parse', 'HEAD~1');
+    indirectCheckout(r, alias, middle, target);
+    const original = rh.checkoutStamp(r.root);
+    be(gitHead(r.root), r.head);
+    for (const ref of [alias, middle, target]) expect(original).toContain(ref);
+    expect(original).toContain(r.head);
+    writeGitRef(r, target, `${base}\n`);
+    const loose = rh.checkoutStamp(r.root);
+    ne(loose, original);
+    expect(loose).toContain(base);
+    be(gitHead(r.root), base);
+    writeGitRef(r, target, `${r.head}\n`);
+    be(rh.checkoutStamp(r.root), original);
+    writeGitRef(r, other, `${r.head}\n`);
+    writeGitRef(r, middle, `ref: ${other}\n`);
+    ne(rh.checkoutStamp(r.root), original);
+    writeGitRef(r, middle, `ref: ${target}\n`);
+    unlink(gitRefPath(r, target));
+    writeGitRef(r, 'packed-refs', `# pack-refs with: peeled fully-peeled sorted\n${r.head} ${target}\n`);
+    const packed = rh.checkoutStamp(r.root);
+    ne(packed, original);
+    expect(packed).toContain(r.head);
+    be(gitHead(r.root), r.head);
+    writeGitRef(r, 'packed-refs', `# pack-refs with: peeled fully-peeled sorted\n${base} ${target}\n`);
+    const packedDrift = rh.checkoutStamp(r.root);
+    ne(packedDrift, packed);
+    expect(packedDrift).toContain(base);
+    be(gitHead(r.root), base);
+    writeGitRef(r, target, `${r.head}\n`);
+    expect(rh.checkoutStamp(r.root)).toContain(r.head);
+    be(gitHead(r.root), r.head);
+    writeGitRef(r, middle, `ref: ${alias}\n`);
+    th(() => rh.checkoutStamp(r.root), /Cyclic Git symbolic ref/);
+  });
+
+  it('preserves Unicode whitespace in indirect and packed branch names', () => {
+    const r = mkRepo();
+    for (const whitespace of ['\u00a0', '\u0085', '\u2003', '\u202f', '\u3000']) {
+      const alias = `refs/heads/${whitespace}alias${whitespace}`,
+        target = `refs/heads/${whitespace}terminal${whitespace}`;
+      gitIn(r.root, 'check-ref-format', alias);
+      gitIn(r.root, 'check-ref-format', target);
+      writeGitRef(r, alias, `ref:\t  ${target}\r\n`);
+      writeGitRef(r, target, `${r.head}\n`);
+      gitIn(r.root, 'symbolic-ref', 'HEAD', alias);
+      writeGitRef(r, 'HEAD', `ref:\t  ${alias}\r\n`);
+      const loose = rh.checkoutStamp(r.root);
+      expect(loose).toContain(alias);
+      expect(loose).toContain(target);
+      expect(loose).toContain(r.head);
+      be(gitHead(r.root), r.head);
+      unlink(gitRefPath(r, target));
+      writeGitRef(r, 'packed-refs', `# pack-refs with: peeled fully-peeled sorted\n${r.head} ${target}\n`);
+      const packed = rh.checkoutStamp(r.root);
+      ne(packed, loose);
+      expect(packed).toContain(alias);
+      expect(packed).toContain(target);
+      expect(packed).toContain(r.head);
+      be(gitHead(r.root), r.head);
+      unlink(gitRefPath(r, 'packed-refs'));
+    }
+  });
+
+  it('rechecks indirect checkout drift under the staging lock without spawning Git', async () => {
+    for (const mode of ['pack', 'download'] as const) {
+      const r = mkRepo(),
+        sd = aTmp(`${mode}-locked-indirect`),
+        alias = 'refs/heads/release-alias',
+        middle = 'refs/heads/release-middle',
+        target = 'refs/heads/release-terminal',
+        base = gitIn(r.root, 'rev-parse', 'HEAD~1'),
+        ex = r.mEx();
+      indirectCheckout(r, alias, middle, target);
+      let changed = F,
+        childWhileLocked = F;
+      const guarded = asEx((b, a, o) => {
+        if (isGitBin(b) && exists(`${sd}.lock`)) childWhileLocked = T;
+        return ex(b, a, o);
+      });
+      await isolatedRelease(
+        {
+          linkSync: (old: S, next: S) => {
+            const result = fs.linkSync(old, next);
+            if (bn(next) === `${bn(sd)}.lock` && !changed) {
+              isHere(`${sd}.lock`);
+              writeGitRef(r, target, `${base}\n`);
+              changed = T;
+            }
+            return result;
+          },
+        },
+        async (h) => {
+          await rj(stageCheckout(h, r, mode, sd, guarded), /Drifted/);
+          be(changed, T);
+          be(childWhileLocked, F);
+          goneAll([sd, `${sd}.lock`]);
+          be(gitHead(r.root), base);
+          writeGitRef(r, target, `${r.head}\n`);
+          await stageCheckout(h, r, mode, sd, ex);
+          isHere(pj(sd, MF));
+          isGone(`${sd}.lock`);
+        },
+      );
+    }
+  });
+
   const packStage = (h: any, r: Repo, sd: S, hooks?: Opts) => h.packAndStageReleaseArtifacts({ realRoot: r.root, env: r.tagEnv, stageDir: sd, packageVersion: VER, execFileImpl: r.mEx(), hooks });
   const fsError = (code: S) => Object.assign(Error(code), { code });
+  const stageDescriptor = (p: S) => typeof p === 'string' && (bn(p).startsWith('.missionspec-stage-build-') || bn(p).startsWith('.missionspec-dl-stage-'));
+
+  it('propagates per-file staging directory fsync failures', async () => {
+    if (!IS_POSIX) return;
+    for (const mode of ['pack', 'download'] as const) {
+      const r = getRepo(),
+        sd = aTmp(`${mode}-file-flush`),
+        failure = fsError('EINVAL');
+      let descriptor: number | null = null,
+        failed = F;
+      await isolatedRelease(
+        {
+          openSync: (p: S, flags: number, mode?: number) => {
+            const fd = fs.openSync(p, flags, mode);
+            if (stageDescriptor(p) && !isAbs(p)) descriptor = fd;
+            return fd;
+          },
+          closeSync: (fd: number) => {
+            if (fd === descriptor) descriptor = null;
+            return fs.closeSync(fd);
+          },
+          fsyncSync: (fd: number) => {
+            if (fd === descriptor && !failed) {
+              failed = T;
+              throw failure;
+            }
+            return fs.fsyncSync(fd);
+          },
+        },
+        async (h) => {
+          await expect(stageCheckout(h, r, mode, sd, r.mEx())).rejects.toBe(failure);
+        },
+      );
+      be(failed, T);
+      goneAll([sd, `${sd}.lock`]);
+    }
+  });
+
+  it('strictly flushes completed staging descriptors under lock before commit', async () => {
+    if (!IS_POSIX) return;
+    for (const mode of ['pack', 'download'] as const)
+      for (const code of ['EINVAL', 'EBADF', 'ENOTSUP', 'EIO']) {
+        const r = getRepo(),
+          sd = aTmp(`${mode}-completed-${code}`),
+          failure = fsError(code);
+        let descriptor: number | null = null,
+          failed = F,
+          renamed = F;
+        await isolatedRelease(
+          {
+            openSync: (p: S, flags: number, mode?: number) => {
+              const fd = fs.openSync(p, flags, mode);
+              if (stageDescriptor(p) && isAbs(p) && exists(`${sd}.lock`)) {
+                descriptor = fd;
+              }
+              return fd;
+            },
+            closeSync: (fd: number) => {
+              if (fd === descriptor) descriptor = null;
+              return fs.closeSync(fd);
+            },
+            fsyncSync: (fd: number) => {
+              if (fd === descriptor && !failed) {
+                failed = T;
+                throw failure;
+              }
+              return fs.fsyncSync(fd);
+            },
+            renameSync: (old: S, next: S) => {
+              if (bn(next) === bn(sd)) renamed = T;
+              return fs.renameSync(old, next);
+            },
+          },
+          async (h) => {
+            await expect(stageCheckout(h, r, mode, sd, r.mEx())).rejects.toBe(failure);
+          },
+        );
+        be(failed, T);
+        be(renamed, F);
+        goneAll([sd, `${sd}.lock`]);
+        be(lsDir(dn(sd)).some(stageDescriptor), F);
+      }
+  });
+
+  it('propagates completed staging descriptor open and close failures', async () => {
+    for (const fault of ['open', 'close'] as const) {
+      const r = getRepo(),
+        sd = aTmp(`descriptor-${fault}`),
+        failure = fsError(fault === 'open' ? 'EACCES' : 'EBADF');
+      let descriptor: number | null = null,
+        failed = F,
+        renamed = F;
+      await isolatedRelease(
+        {
+          openSync: (p: S, flags: number, mode?: number) => {
+            if (stageDescriptor(p) && isAbs(p) && exists(`${sd}.lock`)) {
+              if (fault === 'open') {
+                failed = T;
+                throw failure;
+              }
+            }
+            const fd = fs.openSync(p, flags, mode);
+            if (stageDescriptor(p) && isAbs(p) && exists(`${sd}.lock`)) descriptor = fd;
+            return fd;
+          },
+          closeSync: (fd: number) => {
+            fs.closeSync(fd);
+            if (fd === descriptor) {
+              descriptor = null;
+              if (fault === 'close') {
+                failed = T;
+                throw failure;
+              }
+            }
+          },
+          renameSync: (old: S, next: S) => {
+            if (bn(next) === bn(sd)) renamed = T;
+            return fs.renameSync(old, next);
+          },
+        },
+        async (h) => {
+          await expect(stageCheckout(h, r, 'pack', sd, r.mEx())).rejects.toBe(failure);
+        },
+      );
+      be(failed, T);
+      be(renamed, F);
+      goneAll([sd, `${sd}.lock`]);
+    }
+  });
+
+  it('restores an existing stage when the completed directory flush fails', async () => {
+    if (!IS_POSIX) return;
+    for (const mode of ['pack', 'download'] as const) {
+      const r = getRepo(),
+        sd = aTmp(`${mode}-rollback-flush`),
+        failure = fsError('EINVAL');
+      mk7(sd);
+      const original = inoOf(sd);
+      let descriptor: number | null = null,
+        failed = F;
+      await isolatedRelease(
+        {
+          openSync: (p: S, flags: number, mode?: number) => {
+            const fd = fs.openSync(p, flags, mode);
+            if (stageDescriptor(p) && isAbs(p) && exists(`${sd}.lock`)) descriptor = fd;
+            return fd;
+          },
+          closeSync: (fd: number) => {
+            if (fd === descriptor) descriptor = null;
+            return fs.closeSync(fd);
+          },
+          fsyncSync: (fd: number) => {
+            if (fd === descriptor && !failed) {
+              failed = T;
+              throw failure;
+            }
+            return fs.fsyncSync(fd);
+          },
+        },
+        async (h) => {
+          await expect(stageCheckout(h, r, mode, sd, r.mEx())).rejects.toBe(failure);
+        },
+      );
+      be(failed, T);
+      be(inoOf(sd), original);
+      goneAll([`${sd}${JSFX}`, `${sd}.lock`]);
+      be(lsDir(dn(sd)).some(stageDescriptor), F);
+    }
+  });
 
   it('propagates journal deletion failures and retries without false success', async () => {
     for (const code of ['EIO', 'EACCES']) {
