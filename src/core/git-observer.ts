@@ -14,7 +14,7 @@ const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 const FATAL_PATH_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 interface ObjectStoreStamp { dev: bigint; ino: bigint; mode: bigint; mtimeNs: bigint; ctimeNs: bigint }
 export interface SubmoduleGitlinkDrift { stagedPaths: string[]; workingPaths: string[]; dirtyPaths: string[] }
-interface CachedSubmoduleDrift { disallowed: Set<string>; pending: Promise<SubmoduleGitlinkDrift>; root: string; started: number }
+interface CachedSubmoduleDrift { disallowed: Set<string>; pending: Promise<SubmoduleGitlinkDrift>; root: string; started: number; owner: number; active: boolean }
 interface GitObservationScope {
   objectStores: Map<string, Map<string, ObjectStoreStamp>>;
   submoduleDrift: Map<string, CachedSubmoduleDrift[]>;
@@ -1685,6 +1685,7 @@ async function streamNulGitlinkRecords(
 export async function detectSubmoduleGitlinkDrift(
   worktreeRoot: string,
   inheritedDisallowedRoots: readonly string[] = [],
+  reuseCompleted = false,
 ): Promise<SubmoduleGitlinkDrift> {
   return withGitObservationScope(() => {
     const state = inspectRepositoryGitConfigSync(worktreeRoot);
@@ -1698,11 +1699,16 @@ export async function detectSubmoduleGitlinkDrift(
     const operation = driftOperations.getStore()!;
     // Reuse only traversals that excluded these Git executable roots.
     const cached = entries.find((entry) => [...roots].every((root) => entry.disallowed.has(root)) &&
-      entry.root === operation.root && operation.started <= entry.started);
+      entry.root === operation.root && operation.started <= entry.started &&
+      (entry.active || entry.owner !== operation.started || reuseCompleted));
     const copy = (drift: SubmoduleGitlinkDrift): SubmoduleGitlinkDrift => ({ stagedPaths: [...drift.stagedPaths], workingPaths: [...drift.workingPaths], dirtyPaths: [...drift.dirtyPaths] });
     if (cached) return cached.pending.then(copy);
-    const entry: CachedSubmoduleDrift = { disallowed: roots, root: operation.root, started: ++scope.sequence, pending: Promise.resolve({ stagedPaths: [], workingPaths: [], dirtyPaths: [] }) };
-    entry.pending = detectSubmoduleGitlinkDriftWithinScope(state, disallowed).catch((err: unknown) => {
+    const entry: CachedSubmoduleDrift = { disallowed: roots, root: operation.root, started: ++scope.sequence, owner: operation.started, active: true, pending: Promise.resolve({ stagedPaths: [], workingPaths: [], dirtyPaths: [] }) };
+    entry.pending = detectSubmoduleGitlinkDriftWithinScope(state, disallowed).then((drift) => {
+      entry.active = false;
+      return drift;
+    }, (err: unknown) => {
+      entry.active = false;
       const index = entries.indexOf(entry);
       if (index !== -1) entries.splice(index, 1);
       if (entries.length === 0) scope.submoduleDrift.delete(key);
@@ -1821,7 +1827,7 @@ async function detectSubmoduleGitlinkDriftWithinScope(
     );
     if (
       records.some((record) => !cleanLfs.has(record.path)) ||
-      (await detectSubmoduleGitlinkDriftPaths(subDir, subDisallowed)).some((p) => !metadata(p))
+      (await detectSubmoduleGitlinkDrift(subDir, subDisallowed, true)).dirtyPaths.some((p) => !metadata(p))
     ) {
       working.add(subRelPath);
     }

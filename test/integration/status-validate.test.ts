@@ -1233,6 +1233,60 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual([]);
   });
 
+  it('revalidates empty and missing non-Git submodule directory membership', async () => {
+    const origin = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(origin, 'seed.txt'), 'seed\n');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: origin });
+    execFileSync('git', ['commit', '-m', 'submodule seed'], { cwd: origin });
+    const parent = makeInitializedRepo();
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub'], { cwd: parent });
+    fs.writeFileSync(resolveSafeWorktreePath(parent, 'z.txt'), 'parent\n');
+    execFileSync('git', ['add', 'z.txt'], { cwd: parent });
+    execFileSync('git', ['commit', '-m', 'register submodule'], { cwd: parent });
+    const sub = resolveSafeWorktreePath(parent, 'vendor/sub'), parentFile = resolveSafeWorktreePath(parent, 'z.txt');
+    fs.rmSync(sub, { recursive: true, force: true });
+    fs.mkdirSync(sub);
+    expect((await captureGitTwoLayerSnapshot(parent)).workingLayer['vendor/sub']).toMatchObject({ mode: '160000' });
+    const mutateAfterEnumeration = async (mutate: () => void): Promise<void> => {
+      const real = fsDefault.openSync;
+      let changed = false;
+      const spy = vi.spyOn(fsDefault, 'openSync').mockImplementation((...args) => {
+        if (!changed && samePath(args[0], parentFile)) { changed = true; mutate(); }
+        return Reflect.apply(real, fsDefault, args);
+      });
+      syncBuiltinESMExports();
+      try {
+        await expect(captureGitTwoLayerSnapshot(parent)).rejects.toThrow(/submodule directory changed/);
+        expect(changed).toBe(true);
+      } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    };
+    await mutateAfterEnumeration(() => fs.writeFileSync(path.join(sub, 'new.txt'), 'new\n'));
+    fs.unlinkSync(path.join(sub, 'new.txt'));
+    fs.rmSync(sub, { recursive: true, force: true });
+    execFileSync('git', ['update-index', '--skip-worktree', '--', 'vendor/sub'], { cwd: parent });
+    expect((await captureGitTwoLayerSnapshot(parent)).workingLayer['vendor/sub']).toEqual({ kind: 'absent' });
+    await mutateAfterEnumeration(() => fs.mkdirSync(sub));
+  });
+
+  it('refreshes completed drift observations for sequential direct queries in one scope', async () => {
+    const origin = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(origin, 'seed.txt'), 'seed\n');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: origin });
+    execFileSync('git', ['commit', '-m', 'submodule seed'], { cwd: origin });
+    const parent = makeInitializedRepo();
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub'], { cwd: parent });
+    execFileSync('git', ['commit', '-m', 'register submodule'], { cwd: parent });
+    const sub = resolveSafeWorktreePath(parent, 'vendor/sub');
+    await withGitObservationScope(async () => {
+      expect((await detectSubmoduleGitlinkDrift(parent)).dirtyPaths).toEqual([]);
+      fs.writeFileSync(path.join(sub, 'seed.txt'), 'dirty\n');
+      const drift = await detectSubmoduleGitlinkDrift(parent);
+      expect(drift.stagedPaths).toEqual([]);
+      expect(drift.workingPaths).toEqual(['vendor/sub']);
+      expect(drift.dirtyPaths).toEqual(['vendor/sub']);
+    }, parent);
+  });
+
   it('excludes nested MissionSpec metadata from submodule dirtiness and snapshots', async () => {
     const origin = makeInitializedRepo();
     const deep = makeInitializedRepo();

@@ -38,6 +38,21 @@ export interface GitTwoLayerDriftComparison {
   hasAnyDrift: boolean;
 }
 
+interface DirectoryObservation { stamp: string | null; names: string[] }
+
+function readSnapshotDirectory(abs: string): fs.Dirent[] {
+  try {
+    const stat = fs.lstatSync(abs);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule directory changed during snapshot.');
+    return fs.readdirSync(abs, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  } catch (err: unknown) {
+    if (err && typeof err === 'object' && 'code' in err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) {
+      throw new MissionSpecError('OPERATION_FAILED', 'Git submodule directory changed during snapshot.');
+    }
+    throw err;
+  }
+}
+
 function isExcludedMissionSpecPath(relPosixPath: string): boolean {
   return (
     relPosixPath === '.missionspec' ||
@@ -134,6 +149,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
   stamps = new Map<string, string | null>(),
   verify = true,
   verifications: Array<() => Promise<void>> = [],
+  directories = new Map<string, DirectoryObservation>(),
 ): Promise<GitTwoLayerSnapshot> {
   const dirs = await resolveGitWorktreeDirs(worktreeRoot);
   const disallowedRoots = Array.from(
@@ -161,7 +177,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
       ['status', '-z', '--porcelain=v2', '--untracked-files=all', '--ignore-submodules=all'],
       { disallowedRoots },
     ),
-    detectSubmoduleGitlinkDrift(worktreeRoot, disallowedRoots),
+    detectSubmoduleGitlinkDrift(worktreeRoot, disallowedRoots, true),
   ]);
 
   const managedSkillHashes = loadManagedSkillHashes(worktreeRoot);
@@ -322,6 +338,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
         if (code !== 'ENOENT') throw err;
       }
       if (!subPathStat) {
+        directories.set(subDir, { stamp: null, names: [] });
         workingLayer[p] = { kind: 'absent' };
       } else if (subPathStat.isSymbolicLink() || subPathStat.isFile()) {
         workingLayer[p] = inspectWorkingPath(worktreeRoot, p, stamps);
@@ -334,7 +351,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
           if (code !== 'ENOENT') throw err;
         }
         if (dotGitStat) {
-          const subSnap = await captureGitTwoLayerSnapshotWithinScope(subDir, disallowedRoots, stamps, false, verifications);
+          const subSnap = await captureGitTwoLayerSnapshotWithinScope(subDir, disallowedRoots, stamps, false, verifications, directories);
           recursivelyObservedGitlinks.add(p);
           const gitlink = entries?.find((entry) => entry.stage === 0 && entry.mode === '160000');
           if (subSnap.dirtyPaths.length > 0 || (gitlink && gitlink.oid !== subSnap.headSha)) statusTouchedPaths.add(p);
@@ -357,9 +374,10 @@ async function captureGitTwoLayerSnapshotWithinScope(
           const hashedTree: Array<{ rel: string; obs: WorkingPathObservation | { kind: 'dir' } }> = [];
           const walkNonGitSubdir = (relDir: string): void => {
             const absDir = relDir ? resolveSafeWorktreePath(subDir, relDir) : subDir;
-            const entriesInDir = fs
-              .readdirSync(absDir, { withFileTypes: true })
-              .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+            const stamp = workingPathStamp(absDir);
+            const entriesInDir = readSnapshotDirectory(absDir);
+            if (!stamp || workingPathStamp(absDir) !== stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule directory changed during snapshot.');
+            directories.set(absDir, { stamp, names: entriesInDir.map((entry) => entry.name) });
             for (const ent of entriesInDir) {
               const childRel = relDir ? `${relDir}/${ent.name}` : ent.name;
               if (ent.isDirectory() && !ent.isSymbolicLink()) {
@@ -421,6 +439,16 @@ async function captureGitTwoLayerSnapshotWithinScope(
   verifications.push(verifyRepository);
   if (verify) {
     for (const check of verifications) await check();
+    for (const [abs, observation] of directories) {
+      if (workingPathStamp(abs) !== observation.stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule directory changed during snapshot.');
+      if (observation.stamp !== null) {
+        const names = readSnapshotDirectory(abs).map((entry) => entry.name);
+        if (names.length !== observation.names.length || names.some((name, index) => name !== observation.names[index])) {
+          throw new MissionSpecError('OPERATION_FAILED', 'Git submodule directory changed during snapshot.');
+        }
+        if (workingPathStamp(abs) !== observation.stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule directory changed during snapshot.');
+      }
+    }
     for (const [abs, stamp] of stamps) if (workingPathStamp(abs) !== stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git working tree changed during snapshot.');
   }
 
