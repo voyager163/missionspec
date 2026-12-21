@@ -133,18 +133,18 @@ describe('AI review evidence selection', () => {
       earlier,
       hunk(
         1,
-        Array.from({ length: 6600 }, () => paddedLine('EARLIER')),
+        Array.from({ length: 6800 }, () => paddedLine('EARLIER')),
       ),
     );
     const own = fileDiff(target, hunk(41, [' context', '+TARGET: exact file evidence']));
     const diffText = large + fileDiff(decoy, hunk(1, ['+DECOY'])) + own;
-    expect(diffText.length).toBeGreaterThan(810000);
+    expect(diffText.length).toBeGreaterThan(830000);
     const { primary, independent } = await verifyFinding({
       changedFiles: [earlier, decoy, target],
       diffText,
       finding: { file: target, line: 42 },
     });
-    expect(JSON.parse(primary).diff).toBe(diffText.slice(0, 810000));
+    expect(JSON.parse(primary).diff).toBe(diffText.slice(0, 830000));
     expect(JSON.parse(primary).diff).not.toContain('TARGET');
     const diff = JSON.parse(independent).diff as string;
     expect(diff.startsWith(own)).toBe(true);
