@@ -433,6 +433,116 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
     isGone(packed);
   });
 
+  const stageCheckout = async (h: any, r: Repo, mode: 'pack' | 'download', sd: S, ex: ExecFn) =>
+    mode === 'pack'
+      ? h.packAndStageReleaseArtifacts({ realRoot: r.root, env: r.tagEnv, stageDir: sd, packageVersion: VER, execFileImpl: ex })
+      : h.prepareDownloadedStageDirSync(downloadFixture(r), sd, r.root, r.tagEnv, {}, ex);
+  const checkoutMutation = (r: Repo, kind: 'checkout' | 'package') => {
+    const pkg = wt(r.root, PJ),
+      original = rFile(pkg),
+      branch = gitIn(r.root, 'symbolic-ref', '--short', 'HEAD'),
+      tip = kind === 'checkout' ? gitIn(r.root, 'commit-tree', 'HEAD^{tree}', '-p', r.head, '-m', 'checkout drift') : '';
+    return {
+      change: () => kind === 'checkout' ? co(r.root, '-f', '--detach', tip) : wFile(pkg, bCat([original, bufOf('\n')])),
+      restore: () => kind === 'checkout' ? co(r.root, '-f', branch) : wFile(pkg, original),
+    };
+  };
+
+  it('rejects checkout and package drift during final staging child processes', async () => {
+    for (const mode of ['pack', 'download'] as const)
+      for (const child of ['merge-base', 'HEAD'] as const)
+        for (const kind of ['checkout', 'package'] as const) {
+          const r = mkRepo(),
+            sd = aTmp(`${mode}-${child}-${kind}`),
+            mutation = checkoutMutation(r, kind),
+            ex = r.mEx(),
+            target = mode === 'pack' ? 3 : child === 'merge-base' ? 1 : 2;
+          let calls = 0,
+            changed = F;
+          const drift = asEx((b, a, o) => {
+            const out = ex(b, a, o);
+            if (isGitBin(b) && (child === 'merge-base' ? a[0] === child : a[0] === 'rev-parse' && a[1] === child) && ++calls === target) {
+              if (child === 'HEAD') be(String(out).trim(), r.head);
+              mutation.change();
+              changed = T;
+            }
+            return out;
+          });
+          await rj(stageCheckout(rh, r, mode, sd, drift), kind === 'checkout' && child === 'merge-base' ? /HEAD|Drifted/ : /Drifted/);
+          be(changed, T);
+          be(calls, target);
+          goneAll([sd, `${sd}.lock`]);
+          mutation.restore();
+          await stageCheckout(rh, r, mode, sd, ex);
+          isHere(pj(sd, MF));
+          goneAll([`${sd}.lock`]);
+        }
+  });
+
+  it('rejects artifact-time package drift even if the final HEAD child restores it', async () => {
+    for (const mode of ['pack', 'download'] as const) {
+      const r = mkRepo(),
+        sd = aTmp(`${mode}-transient-package`),
+        mutation = checkoutMutation(r, 'package'),
+        ex = r.mEx(),
+        targetMerges = mode === 'pack' ? 3 : 1,
+        targetHeads = mode === 'pack' ? 3 : 2;
+      let merges = 0,
+        heads = 0,
+        changed = F,
+        restored = F;
+      const drift = asEx((b, a, o) => {
+        const out = ex(b, a, o);
+        if (isGitBin(b) && a[0] === 'merge-base' && ++merges === targetMerges) {
+          mutation.change();
+          changed = T;
+        }
+        if (isGitBin(b) && a[0] === 'rev-parse' && a[1] === 'HEAD' && ++heads === targetHeads && changed) {
+          mutation.restore();
+          restored = T;
+        }
+        return out;
+      });
+      await rj(stageCheckout(rh, r, mode, sd, drift), /Drifted/);
+      be(changed, T);
+      be(restored, T);
+      goneAll([sd, `${sd}.lock`]);
+    }
+  });
+
+  it('rechecks the original checkout stamp under the staging lock', async () => {
+    for (const mode of ['pack', 'download'] as const)
+      for (const kind of ['checkout', 'package'] as const) {
+        const r = mkRepo(),
+          sd = aTmp(`${mode}-locked-${kind}`),
+          mutation = checkoutMutation(r, kind),
+          ex = r.mEx();
+        let changed = F;
+        await isolatedRelease(
+          {
+            linkSync: (old: S, next: S) => {
+              const result = fs.linkSync(old, next);
+              if (bn(next) === `${bn(sd)}.lock` && !changed) {
+                isHere(`${sd}.lock`);
+                mutation.change();
+                changed = T;
+              }
+              return result;
+            },
+          },
+          async (h) => {
+            await rj(stageCheckout(h, r, mode, sd, ex), /Drifted/);
+            be(changed, T);
+            goneAll([sd, `${sd}.lock`]);
+            mutation.restore();
+            await stageCheckout(h, r, mode, sd, ex);
+            isHere(pj(sd, MF));
+            goneAll([`${sd}.lock`]);
+          },
+        );
+      }
+  });
+
   const packStage = (h: any, r: Repo, sd: S, hooks?: Opts) => h.packAndStageReleaseArtifacts({ realRoot: r.root, env: r.tagEnv, stageDir: sd, packageVersion: VER, execFileImpl: r.mEx(), hooks });
   const fsError = (code: S) => Object.assign(Error(code), { code });
 
