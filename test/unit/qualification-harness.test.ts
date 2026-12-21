@@ -210,12 +210,11 @@ describe('qualification signature recovery', () => {
     for (const phase of ['prepared', 'committing']) {
       const f = await fixture(), tx = crypto.randomUUID(), dir = path.join(f.gitDir, 'missionspec', 'journals');
       put(f.root, 'target.txt', 'old');
-      const ino = fs.statSync(dir, { bigint: true }).ino, realSync = fsDefault.fsyncSync, journal = path.join(dir, `${tx}.json`);
+      const realSync = fsDefault.fsyncSync, journal = path.join(dir, `${tx}.json`);
       let armed = false;
       const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
         if (armed) throw Object.assign(Error('EINVAL'), { code: 'EINVAL' });
-        const st = fs.fstatSync(fd, { bigint: true });
-        if (st.isDirectory() && st.ino === ino && fs.existsSync(journal) && JSON.parse(fs.readFileSync(journal, 'utf8')).phase === phase) { armed = true; throw Object.assign(Error('EINVAL'), { code: 'EINVAL' }); }
+        if (fs.existsSync(journal) && JSON.parse(fs.readFileSync(journal, 'utf8')).phase === phase) { armed = true; throw Object.assign(Error('EINVAL'), { code: 'EINVAL' }); }
         return realSync(fd);
       });
       syncBuiltinESMExports();

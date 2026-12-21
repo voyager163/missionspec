@@ -931,7 +931,7 @@ const rlI = (b, c) => {
     try { fs.fsyncSync(fd); }
     catch (e) {
       if (!ISW || !sp0('EINVAL ENOTSUP EISDIR EPERM').includes(e?.code)) throw e;
-      const file = fs.openSync(leaf, ORN);
+      const file = fs.openSync(leaf, O_RDWR | O_NOFOLLOW);
       try { fs.fsyncSync(file); } finally { fs.closeSync(file); }
     }
   },

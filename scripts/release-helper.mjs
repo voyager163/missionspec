@@ -537,7 +537,7 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
     try { fsyS(fd); }
     catch (e) {
       if (!WIN || !sp('EINVAL ENOTSUP EISDIR EPERM').includes(eCode(e))) throw e;
-      const file = opS(leaf, O_RDONLY | NOF);
+      const file = opS(leaf, O_RDWR | NOF);
       try { fsyS(file); } finally { cl0(file); }
     }
   },
