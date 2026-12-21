@@ -178,12 +178,20 @@ elop',
     must(env.GITHUB_WORKFLOW_REF.endsWith('@refs/heads/develop'), 'npm provenance GITHUB_WORKFLOW_REF must target refs/heads/develop');
   }
 }
-function readDownloadedStageFiles(src) {
+function withPinnedStageDir(src, fn) {
+  src = pres(src);
   const parent = dn(src),
     parentStat = pinD(parent),
-    leaf = chkB(bn(src));
+    leaf = chkB(bn(src)),
+    initial = lOpt(src),
+    binding = getBind(src)[1];
+  if (binding) {
+    reqIno(parentStat, binding.pd, binding.pi, () => badPar(src));
+    reqIno(initial, binding.dd, binding.di, () => badDir(src));
+  }
   return inPar(parent, parentStat.dev, parentStat.ino, src, (ctx) =>
     ctx.inD(leaf, (fd, dirStat) => {
+      if (initial && !sameD(dirStat, initial)) badDir(src);
       const pin = () => {
         if (!sameD(lOpt(parent), parentStat)) badPar(src);
         reqIno(fSt(ctx.pFd), parentStat.dev, parentStat.ino, () => badPar(src));
@@ -192,42 +200,31 @@ function readDownloadedStageFiles(src) {
         reqIno(lOpt(src), dirStat.dev, dirStat.ino, () => badDir(src));
       };
       pin();
-      const names = lsS('.').sort();
+      const result = fn(pin);
       pin();
-      must(names.length <= 4, E_SF);
-      const stats = new Map();
-      for (const name of names) {
-        chkNm(name);
-        const stat = lSt(name);
-        must(!stat.sy, `Symlink is not permitted at "${name}"`);
-        must(stat.f, `Bad "${name}"`);
-        stats.set(name, stat);
-        pin();
-      }
-      must(names.length === 4 && names.includes(MF) && names.includes(BF), E_SF);
-      chkStageSizes((n) => stats.get(n));
-      const manifest = rdPin(MF, src, stats.get(MF), DL_M);
-      pin();
-      const parsed = pMan(utf8(manifest));
-      must(isSet(names, parsed), E_SF);
-      const files = chkStageSizes((n) => stats.get(n), parsed).slice(1);
-      let total = manifest.byteLength;
-      const result = [[MF, manifest]];
-      for (const [name, cap] of files) {
-        pin();
-        const remaining = DL_A - total;
-        must(remaining >= 0, 'Size');
-        const bytes = rdPin(name, src, stats.get(name), Math.min(cap, remaining));
-        total += bytes.byteLength;
-        must(total <= DL_A, 'Size');
-        result.push([name, bytes]);
-        pin();
-      }
-      for (const [name, stat] of stats) if (!optF(name, stat)) badDir(src);
-      pin();
-      return { manifest: parsed, files: result };
+      return result;
     }),
   );
+}
+function readDownloadedStageFiles(src) {
+  return withPinnedStageDir(src, (pin) => {
+    const names = lsS('.').sort();
+    pin();
+    must(names.length <= 4, E_SF);
+    const stats = new Map();
+    for (const name of names) {
+      stats.set(name, stageFileStat(name));
+      pin();
+    }
+    must(names.length === 4 && names.includes(MF) && names.includes(BF), E_SF);
+    chkStageSizes((n) => stats.get(n));
+    const manifest = rdPin(MF, src, stats.get(MF), DL_M);
+    pin();
+    const parsed = pMan(utf8(manifest));
+    must(isSet(names, parsed), E_SF);
+    const files = chkStageSizes((n) => stats.get(n), parsed).slice(1);
+    return { manifest: parsed, files: [[MF, manifest], ...readPinnedFiles(src, stats, files, pin, manifest.byteLength)] };
+  });
 }
 const {
     accessSync: accS,
@@ -704,7 +701,15 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
   chkSz = (s, n, m) => {
     if (isDef(m)) must(s.sz <= m, `Size>${m}: ${n}`);
   },
-  chkStageSizes = (stat, m) => {
+  stageFileStat = (n, optional = false) => {
+    chkNm(n);
+    const s = optional ? lOpt(n) : lSt(n);
+    if (!s && optional) return null;
+    must(!s.sy, `Symlink is not permitted at "${n}"`);
+    must(s.f, `Bad "${n}"`);
+    return s;
+  },
+  chkStageSizes = (stat, m, optionalManifest = false) => {
     const files = [
         [MF, DL_M],
         ...(m
@@ -717,11 +722,28 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
       ],
       sizes = files.map(([n, cap]) => {
         const s = stat(n);
+        if (!s && optionalManifest && n === MF) return 0;
         chkSz(s, n, cap);
         return s.sz;
       });
     if (m) must(sizes.reduce((total, size) => total + size, 0) <= DL_A, 'Size');
     return files;
+  },
+  readPinnedFiles = (src, stats, files, pin, total = 0) => {
+    const result = [];
+    for (const [name, cap] of files) {
+      pin();
+      const remaining = DL_A - total;
+      must(remaining >= 0, 'Size');
+      const bytes = rdPin(name, src, stats.get(name), Math.min(cap, remaining));
+      total += bytes.byteLength;
+      must(total <= DL_A, 'Size');
+      result.push([name, bytes]);
+      pin();
+    }
+    for (const [name, stat] of stats) if (!optF(name, stat)) badDir(src);
+    pin();
+    return result;
   },
   rdPin = (n, ep, exp, maxB) => {
     chkB(n);
@@ -1102,6 +1124,23 @@ ithub.com repository',
     return c;
   },
   tarMan = (b) => pTar(b).manifest,
+  readPublicationStageArtifactsSync = (sd, fn, csF) =>
+    withPinnedStageDir(sd, (pin) => {
+      const stats = new Map(),
+        manifest = stageFileStat(MF, true);
+      if (manifest) stats.set(MF, manifest);
+      for (const n of [fn, csF, BF]) {
+        stats.set(n, stageFileStat(n));
+        pin();
+      }
+      const files = [
+        [fn, DL_T],
+        [csF, DL_C],
+        [BF, DL_B],
+      ];
+      chkStageSizes((n) => stats.get(n), { [K_CF]: csF, [K_FN]: fn }, true);
+      return readPinnedFiles(pres(sd), stats, files, pin, manifest?.sz ?? 0).map(([, bytes]) => wSha(bytes));
+    }),
   verifyStageArtifactsSync = (o) => {
     const { [K_SD]: sd, [K_FN]: fn, [K_CF]: csF, [K_DG]: dg, [QUALIFICATION_BUNDLE_SHA_KEY]: bSha, env, [HEAD_COMMIT_KEY]: hc } = o,
       ex = exOf(o),
@@ -1112,7 +1151,7 @@ ithub.com repository',
       pV = o[K_PV] ?? wP.version;
     if (o.checkOpts) chkOpts(o, { ...o, [K_PN]: wP.name, [K_PV]: wP.version });
     must(hasTxt(pN) && isSem(pV) && chkTgz(fn) && csF === shaNm(fn), 'Bad stage');
-    const [{ bytes: tgz }, { bytes: csB, sha256: cS }, { bytes: bB, sha256: bS }] = [fn, csF, BF].map((f) => rdFile(sd, f)),
+    const [{ bytes: tgz }, { bytes: csB, sha256: cS }, { bytes: bB, sha256: bS }] = readPublicationStageArtifactsSync(sd, fn, csF),
       act = artDig(tgz);
     must(eqDig(act, dg) && utf8(csB) === csLine(dg.sha256, fn), 'Digest');
     must(bS === wBSha && (!isDef(bSha) || (isH64(bSha) && bS === lc(bSha))), 'Staged qualification bundle digest mismatch');
@@ -1999,7 +2038,12 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
   readStageManifestSync = (sd, iOrR, mR) => {
     const hi = isObj(iOrR);
     chkBDir(sd, hi ? mR : iOrR);
-    return pMan(utf8(rdFile(sd, MF).bytes), hi ? iOrR : undefined);
+    const manifest = withPinnedStageDir(sd, (pin) => {
+      const stat = stageFileStat(MF);
+      pin();
+      return rdPin(MF, pres(sd), stat, DL_M);
+    });
+    return pMan(utf8(manifest), hi ? iOrR : undefined);
   },
   parseArgs = (argv) => {
     must(isArr(argv), 'argv');

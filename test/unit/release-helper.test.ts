@@ -796,6 +796,61 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
     isGone(bd);
   });
 
+  it('rejects oversized existing stages in both publication workflow commands before reading artifacts', async () => {
+    const r = mkRepo(),
+      cases = [
+        { name: MF, sizes: [[MF, DL_M + 1]], error: new RegExp(`Size>${DL_M}: ${MF.replace(/\./g, '\\.')}`) },
+        { name: CS, sizes: [[CS, DL_C + 1]], error: new RegExp(`Size>${DL_C}: ${CS.replace(/\./g, '\\.')}`) },
+        { name: BF, sizes: [[BF, DL_B + 1]], error: new RegExp(`Size>${DL_B}: ${BF.replace(/\./g, '\\.')}`) },
+        { name: TGZ, sizes: [[TGZ, DL_T + 1]], error: new RegExp(`Size>${DL_T}: ${TGZ.replace(/\./g, '\\.')}`) },
+        { name: 'aggregate', sizes: [[TGZ, DL_T], [BF, DL_B]], error: /^Size$/ },
+      ] as const;
+    for (const step of ['stage-npm', 'publish-github']) {
+      for (const { name, sizes, error } of cases) {
+        const sd = downloadFixture(r),
+          env = { ...r.tagEnv, [KSD]: sd },
+          byIno = new Map([MF, ...SNS].map((n) => [inoOf(pj(sd, n)), n])),
+          reads: S[] = [],
+          state: Opts = {},
+          real = fs.readSync;
+        let fetches = 0;
+        for (const [n, size] of sizes) {
+          chmod(pj(sd, n), 0o600);
+          fs.truncateSync(pj(sd, n), size);
+        }
+        await isolatedRelease(
+          {
+            readSync: (fd: number, ...args: any[]) => {
+              const n = byIno.get(fs.fstatSync(fd, { bigint: T }).ino.toString());
+              if (n) reads.push(n);
+              return (real as any)(fd, ...args);
+            },
+          },
+          async (h) =>
+            await rj(
+              h.runReleaseWorkflow({
+                worktreeRoot: r.root,
+                env,
+                step,
+                execFileImpl: r.mEx(state),
+                fetchImpl: async () => (fetches++, new Response('', { status: 404 })),
+              }),
+              error,
+            ),
+        );
+        eq([...new Set(reads)], name === MF ? [] : [MF]);
+        eq([fetches, state.ghCalls ?? 0, state.pub], [0, 0, U]);
+      }
+    }
+    const sd = r.mStg();
+    chmod(pj(sd, TGZ), 0o600);
+    chmod(pj(sd, BF), 0o600);
+    fs.truncateSync(pj(sd, TGZ), DL_T);
+    fs.truncateSync(pj(sd, BF), DL_B);
+    await rj(r.sNpm({ sd }), /^Size$/);
+    th(() => r.pGh({ sd }), /^Size$/);
+  });
+
   it('checks aggregate size during recovery and checksum size before commit', async () => {
     const base = await getRepo().pack({ sd: aTmp('recovery-size-base') }),
       ms = fs.statSync(pj(base.stageDir, MF)).size,
