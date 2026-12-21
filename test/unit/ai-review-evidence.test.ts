@@ -73,6 +73,27 @@ async function verifyFinding({
 }
 
 describe('AI review evidence selection', () => {
+  it('fails over independent verification across qualified endpoints and preserves unavailable evidence', async () => {
+    const { runAiCodeReview } = await import(reviewModule), target = 'src/core/git-snapshot.ts';
+    for (const fallback of [true, false]) {
+      const calls: string[] = [];
+      const artifact = await runAiCodeReview({
+        repository: repo, prNumber: 8, baseSha: headSha, headSha, changedFiles: [target],
+        diffText: fileDiff(target, hunk(1, ['+TARGET'])), bearerToken: 'test-token',
+        callModel: async ({ baseUrl }: { baseUrl: string }) => {
+          calls.push(baseUrl);
+          if (calls.length === 1) return { summary: 'Reviewed', findings: [{ id: 'F-001', severity: 'high', file: target, line: 1 }] };
+          if (baseUrl.includes('-us.') && fallback) return { outcome: 'confirmed', rationale: 'Verified in fallback region.' };
+          throw new Error('HTTP 429 no_capacity');
+        },
+      });
+      expect(calls).toEqual(['https://aif-starfleet-review.cognitiveservices.azure.com/', 'https://aif-starfleet-review.cognitiveservices.azure.com/', 'https://aif-starfleet-review-us.cognitiveservices.azure.com/']);
+      expect(artifact.status).toBe('completed');
+      expect(artifact.findings[0].verification.outcome).toBe(fallback ? 'confirmed' : 'unavailable');
+      expect(artifact.findings[0].verification.rationale).toContain(fallback ? 'fallback' : '429');
+    }
+  });
+
   it('paginates approval and dismissal comments without relaxing SHA or actor checks', () => {
     const workflow = readFileSync(
       new URL('../../.github/workflows/ai-code-review.yml', import.meta.url),
