@@ -1590,17 +1590,17 @@ ithub.com repository',
     if (!j0) return null;
     if (!okF(j0) || (!WIN && (j0.m & 63) !== 0) || j0.sz <= 0 || j0.sz > 4096) badJ();
     const j = pUtf8(rdPin(jL, rF, j0), jL),
-      [pD0, pI0, oD, oI, nD, nI, fL0, bk, nx, expM] = J_KEYS.slice(1).map((k) => j?.[k]);
+      [pD0, pI0, oD, oI, nD, nI, fL0, bk, nx, expM] = J_KEYS.slice(1).map((k) => j?.[k]),
+      absent = oD === null && oI === null;
     if (
       !isObj(j) ||
       oKeys(j).length !== J_KEYS.length ||
       !J_KEYS.every((k) => hasOwn(j, k)) ||
       j.version !== 1 ||
-      !J_IDS.every((k) => reOk(j[k], ID_RE)) ||
+      !J_IDS.every((k) => absent && (k === 'oldDirDev' || k === 'oldDirIno') ? j[k] === null : reOk(j[k], ID_RE)) ||
       (oD === nD && oI === nI) ||
       fL0 !== fL ||
-      !chkB(bk).startsWith(PF_P) ||
-      bk === fL ||
+      (absent ? bk !== null : !isStr(bk) || !tryQ(() => chkB(bk)) || !bk.startsWith(PF_P) || bk === fL) ||
       ![PF_B, PF_D].some((p) => chkB(nx).startsWith(p)) ||
       [fL, exL].includes(nx) ||
       !isH64(expM)
@@ -1630,16 +1630,24 @@ ithub.com repository',
         if (nw) {
           if (bS) x.rmE(bk, bS, x.pFd);
           setBind(rF, pR, x.pSt, fL, s, wt);
+          if (absent) fsyFd(x.pFd);
         }
         rmJrn(jL, x.pFd);
         return s;
       },
       fR = lOpt(fL),
-      bR = lOpt(bk),
+      bR = bk ? lOpt(bk) : null,
       nR = lOpt(nx),
       chkSw = () => {
         if (lOpt(fL)) badJrn();
-        reqIno(lOpt(bk), oD, oI);
+        if (!absent) reqIno(lOpt(bk), oD, oI);
+      },
+      installNext = (bS) => {
+        chkSw();
+        reqIno(lOpt(nx), nD, nI);
+        rnS(nx, fL);
+        BINDS.delete(pj(pR, nx));
+        return done(nD, nI, 1, bS);
       };
     if (!bR && dIno(fR, oD, oI)) {
       pinL(fL, oD, oI);
@@ -1655,6 +1663,11 @@ ithub.com repository',
       return done(oD, oI);
     }
     if (!fR) {
+      if (absent) {
+        if (!nR) badJrn();
+        chkNx(nx, pinL(nx, nD, nI));
+        return installNext();
+      }
       if (!bR) badJrn();
       const bS = pinL(bk, oD, oI);
       if (nR) {
@@ -1666,11 +1679,7 @@ ithub.com repository',
           },
           badJrn,
         );
-        chkSw();
-        reqIno(lOpt(nx), nD, nI);
-        rnS(nx, fL);
-        BINDS.delete(pj(pR, nx));
-        return done(nD, nI, 1, bS);
+        return installNext(bS);
       }
       chkSw();
       rnS(bk, fL);
@@ -1720,16 +1729,23 @@ ithub.com repository',
             x.inD(tL, () => contents ? chkStageContents(rT, mR.sha256) : chkStageSizes(lSt, m), bd);
           },
           f0 = (chkT(), assertStageEmptyOrAbsentSync(x, fL, rF));
-        if (f0) {
-          mS(f0, loc.fSt0 ?? recSt ?? bd());
-          const bk = `${PF_P}${PID}-${rHex()}`,
-            jL = jNm(fL),
-            ev = { finalDir: rF, backupLeaf: bk, journalLeaf: jL, nextLeaf: tL };
-          wrAtom(jL, jLn(fromEnt(J_KEYS.map((k, i) => [k, [1, pSt.dev, pSt.ino, f0.dev, f0.ino, tb.dd, tb.di, fL, bk, tL, mR.sha256][i]]))), 384, {
+        if (f0) mS(f0, loc.fSt0 ?? recSt ?? bd());
+        const bk = f0 ? `${PF_P}${PID}-${rHex()}` : null,
+          jL = jNm(fL),
+          ev = { finalDir: rF, backupLeaf: bk, journalLeaf: jL, nextLeaf: tL };
+        let journalWritten = false;
+        try {
+          wrAtom(jL, jLn(fromEnt(J_KEYS.map((k, i) => [k, [1, pSt.dev, pSt.ino, f0?.dev ?? null, f0?.ino ?? null, tb.dd, tb.di, fL, bk, tL, mR.sha256][i]]))), 384, {
             keepTmp: !!hk?.skipRollback,
             afterTmp: (t) => hk?.onAfterJournalTmpWrite?.({ ...ev, tmpJournalLeaf: t }),
           });
+          journalWritten = true;
           fsyJrn(pFd, jL);
+        } catch (e) {
+          if (!f0 && journalWritten) unT();
+          throw e;
+        }
+        if (f0) {
           let st = 0,
             jLv = 1;
           try {
@@ -1777,7 +1793,10 @@ ithub.com repository',
           if (lOpt(fL)) bd();
           fsyDir(rT);
           rnS(tL, fL);
+          unT();
           fsyFd(pFd);
+          hk?.onAfterStageCommitRename?.(ev);
+          rmJrn(jL, pFd);
         }
         reqIno(prvD(fL, rF), tb.dd, tb.di, bd);
         unT();
@@ -1993,6 +2012,42 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
         gE = mkGhEnv(env, ghCfg, ghTool.safePath),
         gh = (a) => str(runC(ex, ghTool.bin, a, cwd, gE)),
         api = (ep, k = tag) => pJson(gh(['api', ep]), k),
+        apiPage = (ep, page) => {
+          const raw = gh(['api', ep, '--include']).trimStart(),
+            boundary = /\r?\n\r?\n/.exec(raw),
+            headers = /^HTTP\/\d(?:\.\d)?\s+\d{3}\b/i.test(raw),
+            bad = () => fail('Bad GitHub release pagination');
+          if (headers && !boundary) bad();
+          const ls = pJson(headers ? raw.slice(boundary.index + boundary[0].length) : raw, ep);
+          must(isArr(ls), 'Bad');
+          if (!headers) return { ls, next: ls.length < 100 ? null : page + 1 };
+          const links = [];
+          let inLink = false,
+            next = null;
+          for (const line of raw.slice(0, boundary.index).split(/\r?\n/)) {
+            const h = /^link:\s*(.*)$/i.exec(line);
+            if (h) {
+              links.push(h[1]);
+              inLink = true;
+            } else if (inLink && /^[ \t]/.test(line)) links[links.length - 1] += ` ${line.trim()}`;
+            else inLink = false;
+          }
+          for (const link of links.join(',').split(',')) {
+            const entry = /<([^>]+)>(.*)/.exec(link);
+            if (!entry || !/(?:^|;)\s*rel\s*=\s*(?:"next"|next)(?=\s*(?:;|$))/i.test(entry[2])) continue;
+            let u;
+            try {
+              u = new URL(entry[1], 'https://api.github.com');
+            } catch {
+              bad();
+            }
+            const value = u.searchParams.get('page'),
+              size = u.searchParams.get('per_page');
+            if (u.origin !== 'https://api.github.com' || !reOk(value, /^[1-9]\d*$/) || !Number.isSafeInteger(Number(value)) || Number(value) !== page + 1 || (size !== null && size !== '100') || next !== null) bad();
+            next = Number(value);
+          }
+          return { ls, next };
+        },
         chkRem = () => {
           let r = api(`${rp0}/git/ref/tags/${tag}`);
           must(isObj(r) && (!isDef(r.ref) || r.ref === rTagOf(tag)), 'ref');
@@ -2016,15 +2071,13 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
         },
         findR = (dr2) => {
           const hs = [];
-          for (let p = 1; ; p++) {
-            const ls = api(`${relP}?per_page=100${p > 1 ? `&page=${p}` : ''}`);
-            must(isArr(ls), 'Bad');
+          for (let p = 1; p;) {
+            const { ls, next } = apiPage(`${relP}?per_page=100${p > 1 ? `&page=${p}` : ''}`, p);
             for (const r of ls) {
               must(isObj(r), 'Bad');
               if (r.tag_name === tag) hs.push(r);
             }
-            if (ls.length < 100) break;
-            must(p < 10, 'Limit');
+            p = next;
           }
           must(hs.length <= 1, `Conflicting releases for ${tag}`);
           return hs[0] ? chkR(hs[0], dr2) : null;
