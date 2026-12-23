@@ -1789,10 +1789,16 @@ ithub.com repository',
             throw er;
           }
         } else {
-          chkT(true);
-          if (lOpt(fL)) bd();
-          fsyDir(rT);
-          rnS(tL, fL);
+          try {
+            chkT(true);
+            if (lOpt(fL)) bd();
+            fsyDir(rT);
+            rnS(tL, fL);
+          } catch (e) {
+            // The journal still needs the staged directory if the rename did not commit.
+            unT();
+            throw e;
+          }
           unT();
           fsyFd(pFd);
           hk?.onAfterStageCommitRename?.(ev);

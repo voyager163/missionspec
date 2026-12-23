@@ -798,96 +798,93 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
     }
   });
 
-  it('strictly flushes completed staging descriptors under lock before commit', async () => {
-    if (!IS_POSIX) return;
+  it('retains and recovers a first-install stage after completed descriptor and rename failures', async () => {
     for (const mode of ['pack', 'download'] as const)
-      for (const code of ['EINVAL', 'EBADF', 'ENOTSUP', 'EIO']) {
+      for (const [fault, code] of [
+        ['open', 'EACCES'],
+        ...(IS_POSIX ? [['fsync', 'EINVAL'], ['fsync', 'EBADF'], ['fsync', 'ENOTSUP'], ['fsync', 'EIO']] as const : []),
+        ['close', 'EBADF'],
+        ['rename', 'EIO'],
+      ] as const) {
         const r = getRepo(),
-          sd = aTmp(`${mode}-completed-${code}`),
+          sd = aTmp(`${mode}-${fault}-${code}`),
+          journal = `${sd}${JSFX}`,
+          sibling = `${sd}-unrelated`,
           failure = fsError(code);
+        mk7(sibling);
+        w6(pj(sibling, 'keep'), 'unrelated');
         let descriptor: number | null = null,
           failed = F,
-          renamed = F;
+          renamed = F,
+          next = '',
+          stagedIno = '';
         await isolatedRelease(
           {
             openSync: (p: S, flags: number, mode?: number) => {
-              const fd = fs.openSync(p, flags, mode);
-              if (stageDescriptor(p) && isAbs(p) && exists(`${sd}.lock`)) {
-                descriptor = fd;
+              if (stageDescriptor(p) && isAbs(p) && exists(journal) && !failed && fault === 'open') {
+                failed = T;
+                throw failure;
               }
+              const fd = fs.openSync(p, flags, mode);
+              if (stageDescriptor(p) && isAbs(p) && exists(journal) && !failed) descriptor = fd;
               return fd;
             },
             closeSync: (fd: number) => {
               if (fd === descriptor) descriptor = null;
-              return fs.closeSync(fd);
+              else return fs.closeSync(fd);
+              fs.closeSync(fd);
+              if (fault === 'close' && !failed) {
+                failed = T;
+                throw failure;
+              }
             },
             fsyncSync: (fd: number) => {
-              if (fd === descriptor && !failed) {
+              if (fd === descriptor && fault === 'fsync' && !failed) {
                 failed = T;
                 throw failure;
               }
               return fs.fsyncSync(fd);
             },
-            renameSync: (old: S, next: S) => {
-              if (bn(next) === bn(sd)) renamed = T;
-              return fs.renameSync(old, next);
+            renameSync: (old: S, dest: S) => {
+              if (stageDescriptor(old) && dest === bn(sd) && exists(journal) && fault === 'rename' && !failed) {
+                failed = T;
+                throw failure;
+              }
+              const result = fs.renameSync(old, dest);
+              if (stageDescriptor(old) && dest === bn(sd)) renamed = T;
+              return result;
             },
           },
           async (h) => {
-            await expect(stageCheckout(h, r, mode, sd, r.mEx())).rejects.toBe(failure);
+            await expect(stageCheckout(h, r, mode, sd, r.mEx(), {
+              onAfterJournalTmpWrite: (event: Opts) => {
+                next = pj(dn(sd), event[K_NL]);
+                stagedIno = inoOf(next);
+              },
+            })).rejects.toBe(failure);
+            be(failed, T);
+            be(renamed, F);
+            isGone(sd);
+            isHere(journal);
+            isHere(next);
+            isGone(`${sd}.lock`);
+            eq(lsDir(next).sort(), [MF, ...SNS].sort());
+            be(inoOf(next), stagedIno);
+            const j = rJson(journal);
+            eq([j.oldDirDev, j.oldDirIno, j.backupLeaf, j.nextDirDev, j.nextDirIno, j.finalLeaf], [null, null, null, devOf(next), stagedIno, bn(sd)]);
+            be(j.expectedManifestSha256, sha(rFile(pj(next, MF))));
+            be(rText(pj(sibling, 'keep')), 'unrelated');
+            const retry = await stageCheckout(h, r, mode, sd, r.mEx());
+            be(typeof retry === 'string' ? retry : retry.stageDir, rp(sd));
+            be(renamed, T);
+            be(inoOf(sd), stagedIno);
+            be(sha(rFile(pj(sd, TGZ))), r.digests.sha256);
+            be(rText(pj(sibling, 'keep')), 'unrelated');
+            goneAll([journal, next, `${sd}.lock`]);
+            be(lsDir(dn(sd)).some(stageDescriptor), F);
           },
         );
-        be(failed, T);
-        be(renamed, F);
-        goneAll([sd, `${sd}.lock`]);
-        be(lsDir(dn(sd)).some(stageDescriptor), F);
       }
-  });
-
-  it('propagates completed staging descriptor open and close failures', async () => {
-    for (const fault of ['open', 'close'] as const) {
-      const r = getRepo(),
-        sd = aTmp(`descriptor-${fault}`),
-        failure = fsError(fault === 'open' ? 'EACCES' : 'EBADF');
-      let descriptor: number | null = null,
-        failed = F,
-        renamed = F;
-      await isolatedRelease(
-        {
-          openSync: (p: S, flags: number, mode?: number) => {
-            if (stageDescriptor(p) && isAbs(p) && exists(`${sd}.lock`)) {
-              if (fault === 'open') {
-                failed = T;
-                throw failure;
-              }
-            }
-            const fd = fs.openSync(p, flags, mode);
-            if (stageDescriptor(p) && isAbs(p) && exists(`${sd}.lock`)) descriptor = fd;
-            return fd;
-          },
-          closeSync: (fd: number) => {
-            fs.closeSync(fd);
-            if (fd === descriptor) {
-              descriptor = null;
-              if (fault === 'close') {
-                failed = T;
-                throw failure;
-              }
-            }
-          },
-          renameSync: (old: S, next: S) => {
-            if (bn(next) === bn(sd)) renamed = T;
-            return fs.renameSync(old, next);
-          },
-        },
-        async (h) => {
-          await expect(stageCheckout(h, r, 'pack', sd, r.mEx())).rejects.toBe(failure);
-        },
-      );
-      be(failed, T);
-      be(renamed, F);
-      goneAll([sd, `${sd}.lock`]);
-    }
   });
 
   it('restores an existing stage when the completed directory flush fails', async () => {
