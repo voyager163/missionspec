@@ -1751,7 +1751,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       });
       syncBuiltinESMExports();
       try {
-        await expect(dirty()).rejects.toThrow(operation === 'snapshot' && target === 'skill' ? /working tree changed/i : /managed.*changed/i);
+        await expect(dirty()).rejects.toThrow(/managed.*changed/i);
         expect(changed).toBe(true);
       } finally { spy.mockRestore(); syncBuiltinESMExports(); }
       expect(await dirty()).toEqual([skill]);
@@ -1776,6 +1776,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const manifest = resolveSafeWorktreePath(sub, '.missionspec/managed-skills.json');
     const writeManifest = (files: Array<{ path: string; sha256: string }>) => writeJsonAtomicSync('managed-skills', manifest, { schemaVersion: 1, packageVersion: '1.0.0', files });
     writeManifest([{ path: skill, sha256: hash }]);
+    expect(await getDirtyApplicationPaths(parent)).toEqual([]);
     expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual([]);
     const real = fsDefault.openSync;
     let changed = false;
@@ -1788,7 +1789,30 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       await expect(captureGitTwoLayerSnapshot(parent)).rejects.toThrow(/managed.*changed/i);
       expect(changed).toBe(true);
     } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
     expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual(['vendor/sub']);
+    writeManifest([{ path: skill, sha256: hash }]);
+    fs.writeFileSync(resolveSafeWorktreePath(sub, skill), 'two\n');
+    expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
+    expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual(['vendor/sub']);
+  });
+
+  it('rejects recursive snapshots that would fall back to the enclosing repository', async () => {
+    const origin = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(origin, 'seed.txt'), 'seed\n');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: origin });
+    execFileSync('git', ['commit', '-m', 'submodule seed'], { cwd: origin });
+    const parent = makeInitializedRepo();
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub'], { cwd: parent });
+    execFileSync('git', ['commit', '-m', 'register submodule'], { cwd: parent });
+    const sub = resolveSafeWorktreePath(parent, 'vendor/sub'), dotGit = path.join(sub, '.git');
+    fs.unlinkSync(dotGit);
+    fs.mkdirSync(dotGit);
+    fs.writeFileSync(path.join(dotGit, 'config'), '[core]\n\tbare = false\n');
+    fs.writeFileSync(path.join(dotGit, 'HEAD'), 'ref: refs/heads/main\n');
+    fs.writeFileSync(path.join(sub, 'seed.txt'), 'dirty\n');
+    expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
+    await expect(captureGitTwoLayerSnapshot(parent)).rejects.toThrow(/submodule.*worktree|incomplete.*git/i);
   });
 
   it('bounds Windows Git path batches including executable and configuration arguments', () => {

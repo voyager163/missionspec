@@ -10,19 +10,23 @@ import {
   detectSubmoduleGitlinkDrift,
   findCleanLfsWorkingPathObservations,
   gitIndexStampSync,
+  isCleanManagedSkillPath,
+  type ManagedPathObservation,
+  observeManagedSkills,
   parseGitStatusV1,
   resolveGitWorktreeDirs,
   resolveGitUserName,
   resolveHeadSha,
   resolveSourceCheckout,
   runGit,
+  verifyManagedPaths,
+  verifyManagedSkills,
   withGitObservationScope,
   workingPathStamp,
 } from './git-observer.js';
 import { parseStrictJson } from './json-strict.js';
 import { listTransactionJournals } from './journal.js';
 import { withOrderedLocks } from './locks.js';
-import { type ManagedPathObservation, observeManagedPath, observeManagedSkills, verifyManagedSkills } from './managed-skills.js';
 import { validateChangeDirectory } from './planner.js';
 import {
   assertWriteCompatibility,
@@ -54,13 +58,7 @@ function isCleanMissionSpecPath(
   if (isMissionSpecMetadata(relPath)) {
     return true;
   }
-  if (observations.has(relPath)) return true;
-  const expectedSha = managedHashes.get(relPath);
-  if (!expectedSha) return false;
-  const observation = observeManagedPath(worktreeRoot, relPath);
-  if (!observation || observation.sha256 !== expectedSha) return false;
-  observations.set(relPath, observation);
-  return true;
+  return isCleanManagedSkillPath(worktreeRoot, relPath, managedHashes, observations);
 }
 
 function isMissionSpecMetadata(relPath: string): boolean {
@@ -133,10 +131,7 @@ async function getDirtyApplicationPathsWithinScope(worktreeRoot: string): Promis
     throw new MissionSpecError('OPERATION_FAILED', 'Git index or working tree changed during dirty-path observation.');
   }
   verifyManagedSkills(worktreeRoot, managed);
-  for (const [p, observation] of managedObservations) {
-    const current = observeManagedPath(worktreeRoot, p);
-    if (!current || current.stamp !== observation.stamp || current.sha256 !== observation.sha256) throw new MissionSpecError('OPERATION_FAILED', 'Managed working path changed during Git observation.');
-  }
+  verifyManagedPaths(worktreeRoot, managedObservations);
   for (const [p, observation] of cleanLfs) {
     const abs = resolveWorktreeObservationPath(worktreeRoot, p);
     if (!abs || workingPathStamp(abs) !== observation.stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git LFS working tree changed during dirty-path observation.');

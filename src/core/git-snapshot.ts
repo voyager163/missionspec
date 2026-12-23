@@ -6,16 +6,21 @@ import {
   detectSubmoduleGitlinkDrift,
   findCleanLfsWorkingPathObservations,
   gitIndexStampSync,
+  isCleanManagedSkillPath,
   isGitExecutableMode,
+  type ManagedPathObservation,
+  observeManagedSkills,
   readPinnedRegularFileInRootSync,
   resolveGitWorktreeDirs,
   resolveHeadSha,
   resolveSourceCheckout,
   runGit,
+  sameGitWorktreeRoot,
+  verifyManagedPaths,
+  verifyManagedSkills,
   withGitObservationScope,
   workingPathStamp,
 } from './git-observer.js';
-import { observeManagedSkills, verifyManagedSkills } from './managed-skills.js';
 import { sha256Hex } from './record-store.js';
 import { resolveSafeWorktreePath, resolveWorktreeObservationPath } from './root-resolver.js';
 import type {
@@ -138,8 +143,12 @@ async function captureGitTwoLayerSnapshotWithinScope(
   verify = true,
   verifications: Array<() => Promise<void>> = [],
   directories = new Map<string, DirectoryObservation>(),
+  expectedWorktreeRoot?: string,
 ): Promise<GitTwoLayerSnapshot> {
   const dirs = await resolveGitWorktreeDirs(worktreeRoot);
+  if (expectedWorktreeRoot && !sameGitWorktreeRoot(dirs.worktreeRoot, expectedWorktreeRoot)) {
+    throw new MissionSpecError('OPERATION_FAILED', `Incomplete Git worktree marker in submodule "${expectedWorktreeRoot}".`);
+  }
   const disallowedRoots = Array.from(
     new Set([...inheritedDisallowedRoots, dirs.worktreeRoot, dirs.gitAdminDir]),
   );
@@ -159,7 +168,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
     detectSubmoduleGitlinkDrift(worktreeRoot, disallowedRoots, true),
   ]);
 
-  const managed = observeManagedSkills(worktreeRoot);
+  const managed = observeManagedSkills(worktreeRoot), managedObservations = new Map<string, ManagedPathObservation>();
 
   // Parse `git ls-files -z --stage`
   const stageEntriesByPath = new Map<string, IndexStageEntry[]>();
@@ -255,12 +264,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
   // Filter untracked candidates: ignore unmodified managed skill files if uncommitted
   const untrackedPaths = new Set<string>();
   for (const p of untrackedCandidatePaths) {
-    if (!stageEntriesByPath.has(p) && managed.hashes.has(p)) {
-      const obs = inspectWorkingPath(worktreeRoot, p, stamps);
-      if (obs.kind === 'regular' && obs.sha256 === managed.hashes.get(p)) {
-        continue;
-      }
-    }
+    if (!stageEntriesByPath.has(p) && isCleanManagedSkillPath(worktreeRoot, p, managed.hashes, managedObservations)) continue;
     untrackedPaths.add(p);
     statusTouchedPaths.add(p);
   }
@@ -334,7 +338,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
           if (code !== 'ENOENT') throw err;
         }
         if (dotGitStat) {
-          const subSnap = await captureGitTwoLayerSnapshotWithinScope(subDir, disallowedRoots, stamps, false, verifications, directories);
+          const subSnap = await captureGitTwoLayerSnapshotWithinScope(subDir, disallowedRoots, stamps, false, verifications, directories, subDir);
           recursivelyObservedGitlinks.add(p);
           const gitlink = entries?.find((entry) => entry.stage === 0 && entry.mode === '160000');
           if (subSnap.dirtyPaths.length > 0 || (gitlink && gitlink.oid !== subSnap.headSha)) statusTouchedPaths.add(p);
@@ -419,6 +423,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
       throw new MissionSpecError('OPERATION_FAILED', 'Git checkout or index changed during snapshot.');
     }
     verifyManagedSkills(worktreeRoot, managed);
+    verifyManagedPaths(worktreeRoot, managedObservations);
   };
   if (!verify) await verifyRepository();
   verifications.push(verifyRepository);
