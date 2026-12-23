@@ -1051,7 +1051,8 @@ const rlI = (b, c) => {
         enter(s, (cur = pj_(cur, s)));
         if (mode === 1) {
           if (durable) fsJ(pin.at(-1).fd, '.'); else fsF(pin.at(-1).fd);
-          if (mk) {
+          // An earlier attempt may have created the child but failed to flush its parent.
+          if (mk || durable) {
             if (durable) fsJ(p.fd, '..'); else fsF(p.fd);
           }
         }
