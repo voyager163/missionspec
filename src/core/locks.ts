@@ -31,7 +31,12 @@ export interface LockFilePayload {
 
 type HeldLockEntry = { kind: LockKind; rank: number; key: string; active: boolean };
 type HeldLockMap = Map<string, HeldLockEntry[]>;
-type LockContext = { parent?: LockContext; held: HeldLockMap };
+type LockContext = {
+  parent?: LockContext;
+  held: HeldLockMap;
+  handles: Set<HeldLockHandle>;
+  closed: boolean;
+};
 
 const lockContextStorage = new AsyncLocalStorage<LockContext>();
 
@@ -110,6 +115,9 @@ export async function acquireSingleLock(
   const reqRank = LOCK_RANK[req.kind];
   const reqKey = `${req.kind}:${req.targetId ?? ''}`;
   const assertOrder = () => {
+    if (lockContext.closed) {
+      throw new MissionSpecError('OPERATION_FAILED', 'Cannot acquire locks from an ordered lock context that has exited.');
+    }
     for (let scope: LockContext | undefined = lockContext; scope; scope = scope.parent) {
       for (const h of scope.held.get(missionSpecGitDir) ?? []) {
         if (h.active && (h.rank > reqRank || (h.rank === reqRank && h.key >= reqKey))) {
@@ -150,13 +158,14 @@ export async function acquireSingleLock(
       activeLocksPerDir.set(missionSpecGitDir, nextHeld);
 
       let released = false;
-      return {
+      const handle: HeldLockHandle = {
         lockPath,
         lockId,
         release: () => {
           if (released) return;
           released = true;
           entry.active = false;
+          lockContext.handles.delete(handle);
           const currentHeld = activeLocksPerDir.get(missionSpecGitDir) ?? [];
           activeLocksPerDir.set(
             missionSpecGitDir,
@@ -175,6 +184,8 @@ export async function acquireSingleLock(
           }
         },
       };
+      lockContext.handles.add(handle);
+      return handle;
     } catch (err: unknown) {
       const code = (err as { code?: string }).code;
       if (code !== 'EEXIST') {
@@ -234,19 +245,23 @@ export async function withOrderedLocks<T>(
   }
 
   // Keep ancestor scopes live so nested acquisitions see later parent changes.
-  const scopedContext: LockContext = { parent: lockContextStorage.getStore(), held: new Map() };
+  const scopedContext: LockContext = {
+    parent: lockContextStorage.getStore(),
+    held: new Map(),
+    handles: new Set(),
+    closed: false,
+  };
 
   return await lockContextStorage.run(scopedContext, async () => {
-    const handles: HeldLockHandle[] = [];
     try {
       for (const req of requests) {
-        const h = await acquireSingleLock(missionSpecGitDir, req, options);
-        handles.push(h);
+        await acquireSingleLock(missionSpecGitDir, req, options);
       }
       return await fn();
     } finally {
-      for (let i = handles.length - 1; i >= 0; i--) {
-        handles[i]?.release();
+      scopedContext.closed = true;
+      for (const handle of Array.from(scopedContext.handles).reverse()) {
+        handle.release();
       }
     }
   });

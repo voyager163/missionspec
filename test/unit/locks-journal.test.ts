@@ -90,6 +90,128 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
     release(); await held;
   });
 
+  it('releases manually acquired locks when an empty ordered context throws', async () => {
+    const dir = makeTempDir();
+    const lockPath = path.join(dir, 'locks', 'writer.lock');
+    const failure = new Error('callback failed');
+
+    await expect(withOrderedLocks(dir, [], async () => {
+      const writer = await acquireSingleLock(dir, { kind: 'writer' });
+      expect(writer.lockPath).toBe(lockPath);
+      expect(fs.existsSync(lockPath)).toBe(true);
+      throw failure;
+    })).rejects.toBe(failure);
+
+    await expect(withOrderedLocks(dir, [{ kind: 'writer' }], async () => {
+      expect(fs.existsSync(lockPath)).toBe(true);
+    }, { timeoutMs: 100, pollIntervalMs: 5 })).resolves.toBeUndefined();
+    expect(fs.existsSync(lockPath)).toBe(false);
+  });
+
+  it('releases mixed locks in reverse acquisition order and skips explicit releases', async () => {
+    const dir = makeTempDir();
+    const archivePath = path.join(dir, 'locks', 'archive.lock');
+    const writerPath = path.join(dir, 'locks', 'writer.lock');
+    const firstPath = path.join(dir, 'locks', 'changes', 'a.lock');
+    const secondPath = path.join(dir, 'locks', 'changes', 'b.lock');
+    const releases: string[] = [];
+
+    await withOrderedLocks(dir, [{ kind: 'archive' }], async () => {
+      const writer = await acquireSingleLock(dir, { kind: 'writer' });
+      const first = await acquireSingleLock(dir, { kind: 'change', targetId: 'a' });
+      const second = await acquireSingleLock(dir, { kind: 'change', targetId: 'b' });
+      const releaseWriter = writer.release;
+      const releaseFirst = first.release;
+      const releaseSecond = second.release;
+      writer.release = () => {
+        releases.push('writer');
+        expect(fs.existsSync(archivePath)).toBe(true);
+        expect(fs.existsSync(secondPath)).toBe(false);
+        releaseWriter();
+      };
+      first.release = () => {
+        releases.push('first');
+        releaseFirst();
+      };
+      second.release = () => {
+        releases.push('second');
+        expect(fs.existsSync(writerPath)).toBe(true);
+        releaseSecond();
+      };
+
+      first.release();
+      expect(fs.existsSync(firstPath)).toBe(false);
+    });
+
+    expect(releases).toEqual(['first', 'second', 'writer']);
+    expect(fs.existsSync(archivePath)).toBe(false);
+    expect(fs.existsSync(writerPath)).toBe(false);
+    expect(fs.existsSync(secondPath)).toBe(false);
+  });
+
+  it('releases manual locks only in their owning nested context', async () => {
+    const dir = makeTempDir();
+    const archivePath = path.join(dir, 'locks', 'archive.lock');
+    const writerPath = path.join(dir, 'locks', 'writer.lock');
+    const failure = new Error('nested callback failed');
+
+    await withOrderedLocks(dir, [], async () => {
+      await acquireSingleLock(dir, { kind: 'archive' });
+      await expect(withOrderedLocks(dir, [], async () => {
+        await acquireSingleLock(dir, { kind: 'writer' });
+        throw failure;
+      })).rejects.toBe(failure);
+      expect(fs.existsSync(archivePath)).toBe(true);
+      expect(fs.existsSync(writerPath)).toBe(false);
+      await withOrderedLocks(dir, [{ kind: 'writer' }], async () => {}, { timeoutMs: 100, pollIntervalMs: 5 });
+    });
+
+    expect(fs.existsSync(archivePath)).toBe(false);
+  });
+
+  it('rejects a deferred manual acquisition after its ordered context exits', async () => {
+    const dir = makeTempDir();
+    let release!: () => void, deferred!: Promise<unknown>;
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+
+    await withOrderedLocks(dir, [], async () => {
+      deferred = barrier.then(() => acquireSingleLock(dir, { kind: 'writer' }));
+    });
+    release();
+    await expect(deferred).rejects.toThrow(/ordered lock context.*exited/i);
+
+    await expect(withOrderedLocks(dir, [{ kind: 'writer' }], async () => {}, {
+      timeoutMs: 100,
+      pollIntervalMs: 5,
+    })).resolves.toBeUndefined();
+  });
+
+  it('rejects a contended manual acquisition if its ordered context exits while waiting', async () => {
+    const dir = makeTempDir();
+    const lockPath = path.join(dir, 'locks', 'writer.lock');
+    fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid }));
+    let release!: () => void, started!: () => void, deferred!: Promise<unknown>;
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+    const ready = new Promise<void>((resolve) => { started = resolve; });
+
+    const ordered = withOrderedLocks(dir, [], async () => {
+      deferred = acquireSingleLock(dir, { kind: 'writer' }, { timeoutMs: 1000, pollIntervalMs: 5 });
+      started();
+      await barrier;
+    });
+    await ready;
+    const rejection = expect(deferred).rejects.toThrow(/ordered lock context.*exited/i);
+    release();
+    await ordered;
+    fs.unlinkSync(lockPath);
+    await rejection;
+    await expect(withOrderedLocks(dir, [{ kind: 'writer' }], async () => {}, {
+      timeoutMs: 100,
+      pollIntervalMs: 5,
+    })).resolves.toBeUndefined();
+  });
+
   it('rechecks hierarchy after a contended acquisition resumes', async () => {
     const dir = makeTempDir();
     await withOrderedLocks(dir, [], async () => {
