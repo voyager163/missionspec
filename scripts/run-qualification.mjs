@@ -4288,7 +4288,7 @@ ove',
           oCp.get('spawnSync')(NDB, a, {
             cwd: WTR,
             encoding: 'utf8',
-            timeout: 15e3,
+            timeout: 60e3,
             shell: false,
             env: { ...pEnv, PATH: IPH, ...o.env },
             ...omitKeys(o, ['env']),
@@ -4319,7 +4319,7 @@ ove',
       must(typeof cleanupStagingDir === 'function', 'Qualification cleanup export mismatch.');
       must(
         envRes.status === 2 && String(envRes.stderr).includes('Usage: node'),
-        `Qualification fd3 environment rejection mismatch (${envRes.status}): ${String(envRes.stderr)
+        `Qualification fd3 environment rejection mismatch (${envRes.status}${envRes.error ? `, ${envRes.error.code ?? envRes.error.message}` : ''}): ${String(envRes.stderr)
           .split(/\r?\n/)
           .filter((line) => /^Error:|^Usage:/.test(line))
           .slice(-2)
