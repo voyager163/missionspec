@@ -175,18 +175,18 @@ function activeQualificationJournal(f: Awaited<ReturnType<typeof fixture>>) {
   return { journalPath, mirrorRel: `.missionspec/.runtime/journals/${name}`, journal };
 }
 
-function failFsync(match: (fd: number) => boolean) {
+function failFsync(match: (fd: number) => boolean, persistent = false) {
   const real = fsDefault.fsyncSync;
-  let failed = false;
+  let failures = 0;
   const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
-    if (!failed && match(fd)) {
-      failed = true;
+    if ((persistent || failures === 0) && match(fd)) {
+      failures++;
       throw Object.assign(Error('EBADF'), { code: 'EBADF' });
     }
     return real(fd);
   });
   syncBuiltinESMExports();
-  return { failed: () => failed, restore: () => { sync.mockRestore(); syncBuiltinESMExports(); } };
+  return { failed: () => failures > 0, failures: () => failures, restore: () => { sync.mockRestore(); syncBuiltinESMExports(); } };
 }
 
 function directoryFd(fd: number, directory: string): boolean {
@@ -420,7 +420,7 @@ describe('qualification signature recovery', () => {
     if (created === 'transaction' || created === 'mirror-journals') fs.mkdirSync(stagingRoot, { recursive: true });
     const directory = created === 'runtime' ? runtime : created === 'staging-root' ? stagingRoot : created === 'transaction' ? resolveSafeWorktreePath(f.root, staging) : created === 'authoritative-journals' ? authoritativeDir : created === 'mirror-journals' ? mirrorDir : targetDir;
     const parent = path.dirname(directory);
-    const fault = failFsync((fd) => fs.existsSync(directory) && directoryFd(fd, parent));
+    const fault = failFsync((fd) => process.cwd() === directory && fs.existsSync(directory) && directoryFd(fd, parent), true);
     try {
       await expect(journalWriteForTest(f.root, f.ws, tx, 'apply-signature', 'qual-bundle', [[bundleRel, 'new']])).rejects.toThrow(/EBADF/);
       expect(fault.failed()).toBe(true);
@@ -431,7 +431,55 @@ describe('qualification signature recovery', () => {
       if (created === 'authoritative-journals' || created === 'mirror-journals' || created === 'target') {
         expect(read(f.root, `${staging}/next-v1-qualification-bundle.json`)).toBe('new');
       }
+      if (created === 'runtime' || created === 'staging-root' || created === 'transaction' || created === 'authoritative-journals') {
+        await expect(journalWriteForTest(f.root, f.ws, tx, 'apply-signature', 'qual-bundle', [[bundleRel, 'new']])).rejects.toThrow(/EBADF/);
+        expect(fault.failures()).toBe(2);
+        expect(exists(f.root, bundleRel)).toBe(false);
+        expect(fs.existsSync(journal)).toBe(false);
+      }
     } finally { fault.restore(); }
+    if (created === 'runtime' || created === 'staging-root' || created === 'transaction' || created === 'authoritative-journals') {
+      await expect(journalWriteForTest(f.root, f.ws, tx, 'apply-signature', 'qual-bundle', [[bundleRel, 'new']])).resolves.toBe(sha('new'));
+      expect(read(f.root, bundleRel)).toBe('new');
+      expect(fs.existsSync(journal)).toBe(false);
+      expect(exists(f.root, `.missionspec/.runtime/journals/${tx}.json`)).toBe(false);
+      expect(exists(f.root, staging)).toBe(false);
+      expect(exists(f.root, '.missionspec/.runtime/populate-staging')).toBe(false);
+    }
+  });
+
+  it('blocks bundle replacement on retry until the existing target directory parent is successfully flushed', async () => {
+    const f = await fixture(), raw = pretty(f.request), next = pretty(f.signed()), targetDir = resolveSafeWorktreePath(f.root, 'docs/qualification');
+    put(f.root, requestRel, raw);
+    expect(fs.existsSync(targetDir)).toBe(false);
+    const fault = failFsync((fd) => process.cwd() === targetDir && fs.existsSync(targetDir) && directoryFd(fd, path.dirname(targetDir)), true);
+    const run = () => applyQualificationSignatureWithTestKey(f.key, f.root, f.sign(f.request), sha(raw));
+    let journal: ReturnType<typeof activeQualificationJournal>;
+    try {
+      await expect(run()).rejects.toThrow(/EBADF/);
+      journal = activeQualificationJournal(f);
+      expect(fs.existsSync(targetDir)).toBe(true);
+      expect(exists(f.root, bundleRel)).toBe(false);
+      expect(read(f.root, requestRel)).toBe(raw);
+      expect(read(f.root, journal.journal.stagingRelDir + '/next-v1-qualification-bundle.json')).toBe(next);
+
+      await expect(run()).rejects.toThrow(/EBADF/);
+      expect(fault.failures()).toBe(2);
+      expect(exists(f.root, bundleRel)).toBe(false);
+      expect(read(f.root, requestRel)).toBe(raw);
+      expect(fs.readFileSync(journal.journalPath, 'utf8')).toBe(pretty(journal.journal));
+      expect(read(f.root, journal.mirrorRel)).toBe(pretty(journal.journal));
+      expect(read(f.root, journal.journal.stagingRelDir + '/next-v1-qualification-bundle.json')).toBe(next);
+    } finally { fault.restore(); }
+    await expect(run()).resolves.toEqual(f.signed());
+    expect(read(f.root, bundleRel)).toBe(next);
+    expect(read(f.root, completedRequestRel(sha(raw)))).toBe(raw);
+    expect(read(f.root, completedReceiptRel(sha(raw)))).toBe(qualificationReceipt(f, raw, next));
+    expect(exists(f.root, requestRel)).toBe(false);
+    expect(fs.existsSync(journal!.journalPath)).toBe(false);
+    expect(exists(f.root, journal!.mirrorRel)).toBe(false);
+    expect(exists(f.root, journal!.journal.stagingRelDir)).toBe(false);
+    expect(exists(f.root, '.missionspec/.runtime/populate-staging')).toBe(false);
   });
 
   it.each(['directory', 'identity'] as const)('strictly flushes the Git parent when bootstrapping the first authoritative journal %s', async (which) => {
