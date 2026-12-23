@@ -930,6 +930,142 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
     }
   });
 
+  it('recovers a first-install parent fsync failure without replacing unrelated contents', async () => {
+    if (!IS_POSIX) return;
+    for (const mode of ['pack', 'download'] as const) {
+      const r = getRepo(),
+        sd = aTmp(`${mode}-first-install`),
+        parent = dn(sd),
+        parentIno = inoOf(parent),
+        journal = `${sd}${JSFX}`,
+        sibling = `${sd}-unrelated`,
+        saved = `${sd}-saved`,
+        failure = fsError('EIO');
+      w6(sibling, 'keep sibling');
+      let renamed = F,
+        fault = T,
+        retryFault = F,
+        openedFinal = F,
+        failures = 0,
+        next = '',
+        installed = '';
+      await isolatedRelease(
+        {
+          openSync: (p: S, flags: number, mode?: number) => {
+            if (retryFault && p === bn(sd)) openedFinal = T;
+            return fs.openSync(p, flags, mode);
+          },
+          renameSync: (old: S, dest: S) => {
+            fs.renameSync(old, dest);
+            if (dest === bn(sd) && stageDescriptor(old)) {
+              renamed = T;
+              next = pj(parent, old);
+              installed = inoOf(sd);
+            }
+          },
+          fsyncSync: (fd: number) => {
+            if (renamed && fault && (!retryFault || openedFinal) && exists(journal) && fs.fstatSync(fd, { bigint: T }).ino.toString() === parentIno) {
+              failures++;
+              throw failure;
+            }
+            return fs.fsyncSync(fd);
+          },
+        },
+        async (h) => {
+          await expect(stageCheckout(h, r, mode, sd, r.mEx())).rejects.toBe(failure);
+          be(failures, 1);
+          be(inoOf(sd), installed);
+          isHere(journal);
+          isGone(next);
+          isGone(`${sd}.lock`);
+          const j = rJson(journal);
+          eq([j.parentDev, j.parentIno, j.oldDirDev, j.oldDirIno, j.backupLeaf, j.nextDirDev, j.nextDirIno, j.finalLeaf], [devOf(parent), parentIno, null, null, null, devOf(sd), installed, bn(sd)]);
+          be(j.expectedManifestSha256, sha(rFile(pj(sd, MF))));
+          retryFault = T;
+          await expect(stageCheckout(h, r, mode, sd, r.mEx())).rejects.toBe(failure);
+          be(failures, 2);
+          be(openedFinal, T);
+          isHere(journal);
+          be(inoOf(sd), installed);
+          fault = F;
+          rename(sd, saved);
+          mk7(sd);
+          w6(pj(sd, 'keep'), 'unrelated final');
+          await rj(stageCheckout(h, r, mode, sd, r.mEx()), /Unrecognized or conflicting stage replacement state/);
+          be(rText(pj(sd, 'keep')), 'unrelated final');
+          isHere(journal);
+          rmDir(sd, RM_RF);
+          rename(saved, sd);
+          const retried = await stageCheckout(h, r, mode, sd, r.mEx());
+          be(typeof retried === 'string' ? retried : retried.stageDir, rp(sd));
+          be(inoOf(sd), installed);
+          be(sha(rFile(pj(sd, TGZ))), r.digests.sha256);
+          be(rText(sibling), 'keep sibling');
+          goneAll([journal, next, `${sd}.lock`]);
+        },
+      );
+    }
+  });
+
+  it('retains a first-install journal and its staged directory when journal flushing fails', async () => {
+    if (!IS_POSIX) return;
+    const r = getRepo(),
+      sd = aTmp('first-install-journal-flush'),
+      parent = inoOf(dn(sd)),
+      journal = `${sd}${JSFX}`,
+      failure = fsError('EIO');
+    let failed = F,
+      next = '';
+    await isolatedRelease(
+      {
+        fsyncSync: (fd: number) => {
+          if (exists(journal) && !exists(sd) && fs.fstatSync(fd, { bigint: T }).ino.toString() === parent && !failed) {
+            failed = T;
+            throw failure;
+          }
+          return fs.fsyncSync(fd);
+        },
+      },
+      async (h) => {
+        await expect(packStage(h, r, sd, { onAfterJournalTmpWrite: (event: Opts) => (next = pj(dn(sd), event[K_NL])) })).rejects.toBe(failure);
+        be(failed, T);
+        isHere(journal);
+        isHere(next);
+        isGone(sd);
+        const staged = inoOf(next);
+        const retry = await packStage(h, r, sd);
+        be(retry.stageDir, rp(sd));
+        be(inoOf(sd), staged);
+        goneAll([journal, next, `${sd}.lock`]);
+      },
+    );
+  });
+
+  it('recovers an interrupted first install on every platform', async () => {
+    for (const mode of ['pack', 'download'] as const) {
+      const r = getRepo(),
+        sd = aTmp(`${mode}-first-interrupted`),
+        journal = `${sd}${JSFX}`;
+      let next = '';
+      await rj(stageCheckout(rh, r, mode, sd, r.mEx(), {
+        skipRollback: T,
+        [H_ACM]: (event: Opts) => {
+          next = pj(dn(sd), event[K_NL]);
+          be(event[K_BL], null);
+          isHere(journal);
+          die('interrupted first install');
+        },
+      }), /interrupted first install/);
+      isGone(next);
+      isHere(journal);
+      const installed = inoOf(sd),
+        retried = await stageCheckout(rh, r, mode, sd, r.mEx());
+      be(typeof retried === 'string' ? retried : retried.stageDir, rp(sd));
+      be(inoOf(sd), installed);
+      goneAll([journal, next, `${sd}.lock`]);
+    }
+  });
+
   it('propagates journal deletion failures and retries without false success', async () => {
     for (const code of ['EIO', 'EACCES']) {
       const r = getRepo(),
@@ -2237,6 +2373,35 @@ describe('release-helper', { timeout: 120000 }, () => {
     eq([bigR.pGh({ env: bEnv, ex: bigEx }), realN], [ghRes('created'), 3]);
     extra = 1;
     th(() => bigR.pGh({ env: bEnv, ex: bigEx }), aRe);
+  });
+  it('follows GitHub release pagination at and beyond 1000 releases and detects duplicates on later pages', () => {
+    const r = getRepo(),
+      sd = r.mStg(),
+      relP = `repos/${SLUG}/releases`;
+    for (const [total, targets, duplicate] of [[1000, [0], F], [1001, [1000], F], [1201, [5, 1100], T]] as const) {
+      const st: Opts = { ghOk: T, ghDr: T },
+        ex = r.mEx(st),
+        releases = Array.from({ length: total }, (_, i) => ({ id: 1000 + i, tag_name: `v9.0.${i}`, draft: F, assets: [] as Opts[] })),
+        requested: number[] = [];
+      for (const [i, index] of targets.entries()) releases[index] = { id: i ? 43 : 42, tag_name: TAG, draft: T, assets: [] };
+      const paged = asEx((b, a, o) => {
+        if (isGh(b) && a[0] === 'api' && a[1]?.startsWith(`${relP}?per_page=100`)) {
+          hasArgs(a, ['--include']);
+          const page = Number(new URL(a[1], 'https://api.github.com').searchParams.get('page') ?? 1);
+          requested.push(page);
+          const next = page * 100 < total ? page + 1 : null,
+            link = next ? `link: <https://api.github.com/repositories/123/releases?per_page=100&page=${next}>; rel="next", <https://api.github.com/repositories/123/releases?per_page=100&page=${Math.ceil(total / 100)}>; rel="last"\r\n` : '',
+            last = page === 1 ? '' : `Link: <https://api.github.com/repositories/123/releases?per_page=100&page=${page - 1}>; rel="prev"\r\n`;
+          return `HTTP/2.0 200 OK\r\n${last}${link}\r\n${jstr(releases.slice((page - 1) * 100, page * 100))}`;
+        }
+        return ex(b, a, o);
+      });
+      if (duplicate) th(() => r.pGh({ sd, ex: paged }), /Conflicting releases/);
+      else eq(r.pGh({ sd, ex: paged }), ghRes('updated'));
+      eq(requested, Array.from({ length: Math.ceil(total / 100) }, (_, i) => i + 1));
+      be(st.ghCr, U);
+      be(st.ghPt | 0, duplicate ? 0 : 1);
+    }
   });
   it('recovers a retained starter asset on retry without deleting other release assets', () => {
     const r = getRepo(),
