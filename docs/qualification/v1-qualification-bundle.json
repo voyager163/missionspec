@@ -1,10 +1,10 @@
 {
   "executionMode": "cli-adapter-simulation",
   "schemaVersion": 1,
-  "qualifiedAt": "2026-12-21T10:37:01.544Z",
+  "qualifiedAt": "2026-12-23T15:35:20.742Z",
   "packageName": "@msn-control/missionspec",
   "packageVersion": "0.1.0",
-  "packageTarballSha256": "c62117bbbc3465bc111de0f6025666bd3478d00821167000e0f987ae731a6de9",
+  "packageTarballSha256": "21a275889af082205047834ab6c07e66acf97542cd1b24b81c0755138fe82453",
   "nodeVersion": "v26.15.1",
   "os": "darwin-arm64",
   "clients": {
@@ -14,23 +14,32 @@
       "family": "copilot",
       "skillPath": ".github/skills",
       "mode": "Local CLI session",
-      "hostObservation": {"installed":true,"observedBuild":"GitHub Copilot CLI 1.0.126-4."}
+      "hostObservation": {
+        "installed": true,
+        "observedBuild": "GitHub Copilot CLI 1.0.126-4."
+      }
     },
     "codex-cli": {
       "executionMode": "cli-adapter-simulation",
-      "build": "codex-cli 0.179.0",
+      "build": "codex-cli 0.180.0",
       "family": "codex",
       "skillPath": ".agents/skills",
       "mode": "Local CLI session",
-      "hostObservation": {"installed":true,"observedBuild":"codex-cli 0.179.0"}
+      "hostObservation": {
+        "installed": true,
+        "observedBuild": "codex-cli 0.180.0"
+      }
     },
     "claude-code-cli": {
       "executionMode": "cli-adapter-simulation",
-      "build": "2.1.345 (Claude Code)",
+      "build": "2.1.352 (Claude Code)",
       "family": "claude",
       "skillPath": ".claude/skills",
       "mode": "Local CLI session",
-      "hostObservation": {"installed":true,"observedBuild":"2.1.345 (Claude Code)"}
+      "hostObservation": {
+        "installed": true,
+        "observedBuild": "2.1.352 (Claude Code)"
+      }
     },
     "copilot-app": {
       "executionMode": "cli-adapter-simulation",
@@ -38,23 +47,32 @@
       "family": "copilot",
       "skillPath": ".github/skills",
       "mode": "This computer / Current checkout",
-      "hostObservation": {"installed":true,"observedBuild":"GitHub Copilot.app 1.8.0"}
+      "hostObservation": {
+        "installed": true,
+        "observedBuild": "GitHub Copilot.app 1.8.0"
+      }
     },
     "chatgpt-desktop": {
       "executionMode": "cli-adapter-simulation",
-      "build": "ChatGPT.app 26.1215.41732",
+      "build": "ChatGPT.app 26.1218.42203",
       "family": "codex",
       "skillPath": ".agents/skills",
       "mode": "Codex Local & Work Folder Lookup",
-      "hostObservation": {"installed":true,"observedBuild":"ChatGPT.app 26.1215.41732"}
+      "hostObservation": {
+        "installed": true,
+        "observedBuild": "ChatGPT.app 26.1218.42203"
+      }
     },
     "claude-desktop": {
       "executionMode": "cli-adapter-simulation",
-      "build": "Claude.app 19.39161.4",
+      "build": "Claude.app 19.56994.1",
       "family": "claude",
       "skillPath": ".claude/skills",
       "mode": "Local Code (Worktree off) & Cowork Lookup",
-      "hostObservation": {"installed":true,"observedBuild":"Claude.app 19.39161.4"}
+      "hostObservation": {
+        "installed": true,
+        "observedBuild": "Claude.app 19.56994.1"
+      }
     }
   },
   "journeys": {
@@ -63,8 +81,8 @@
         "executionMode": "cli-adapter-simulation",
         "outcome": "passed",
         "headlessApproveRejected": true,
-        "revision": "7b46cb2ad931c8f7ef9a7db1ec2449aa1e37a4a501515c58beefbb3818d22fea",
-        "attemptId": "6724d709-085f-4d92-8575-85b313a741fc",
+        "revision": "af6b8addfd8d9d7844425a627aa07a5d6fa170e738ab1f785809ea782aacbc5e",
+        "attemptId": "271afad5-f0ec-4095-9857-2537d4dbd658",
         "archived": true,
         "cleanRepeatInitByteChanges": 0,
         "a14PreservedEditedSkill": true
@@ -73,8 +91,8 @@
         "executionMode": "cli-adapter-simulation",
         "outcome": "passed",
         "headlessApproveRejected": true,
-        "revision": "c72cd616393db22d480195ece0cba65b91edeebb8f73bbe77ddfb18cf6587f37",
-        "attemptId": "30042731-440f-4862-b2f8-2471804e27da",
+        "revision": "84dfde36d461745bea2ab7c790c9c3d7f57d877f068869c665a159a5af3bfdcd",
+        "attemptId": "179031f5-ac43-44f8-b7e6-d22640d54fed",
         "archived": true,
         "cleanRepeatInitByteChanges": 0,
         "a14PreservedEditedSkill": true
@@ -83,8 +101,8 @@
         "executionMode": "cli-adapter-simulation",
         "outcome": "passed",
         "headlessApproveRejected": true,
-        "revision": "3141b899c6f03c571c3aa28b6669fd81eb4422944b74334b50fbcf3047cc125b",
-        "attemptId": "17c4e716-63ce-4503-b699-6cddaad51012",
+        "revision": "4a07d0204e51e9a0a6d06f5ed2285562ced4af5eb88baf4ac570a63cffaa52a2",
+        "attemptId": "d4aa4623-27d5-4bf3-922e-49fa6731c586",
         "archived": true,
         "cleanRepeatInitByteChanges": 0,
         "a14PreservedEditedSkill": true
@@ -93,8 +111,8 @@
         "executionMode": "cli-adapter-simulation",
         "outcome": "passed",
         "headlessApproveRejected": true,
-        "revision": "eab84b90720bd973067c2ad89434ae78452f5e8ca48aa39ac92b0d79c710844e",
-        "attemptId": "83d17ae7-a952-43ec-94e4-bc65ee0913e8",
+        "revision": "55880cced5a8c6c40d0ce8f430ee238ed57121a3f3177b17aa5446d3d1592035",
+        "attemptId": "bc1b1dd8-ce49-4011-b2e8-0d0ede4625fa",
         "archived": true,
         "cleanRepeatInitByteChanges": 0,
         "a14PreservedEditedSkill": true
@@ -103,8 +121,8 @@
         "executionMode": "cli-adapter-simulation",
         "outcome": "passed",
         "headlessApproveRejected": true,
-        "revision": "857a93dd651cae655aa32799618a431abc9224ac7e1d65a2799231c0e93dad77",
-        "attemptId": "584aeb65-ad7d-4f6c-8f6f-82e761b76404",
+        "revision": "cb21a19eb062e2b628fa8e8496ba1650cee6d811cc6f00c4f0184d760c7e1f98",
+        "attemptId": "e90e5b73-32cc-41ab-a531-c20d11036830",
         "archived": true,
         "cleanRepeatInitByteChanges": 0,
         "a14PreservedEditedSkill": true
@@ -113,8 +131,8 @@
         "executionMode": "cli-adapter-simulation",
         "outcome": "passed",
         "headlessApproveRejected": true,
-        "revision": "6d12258f6a252861909548fa9885adf7141987ec8baaafaeb379e05abe92cfbf",
-        "attemptId": "def1fa6f-0c54-4899-85be-adc70188003f",
+        "revision": "97c80ae2666be97d3645e8ab889543ad43753f5c472f626b62125a173a369841",
+        "attemptId": "9f3828e6-2807-467e-a56b-49a88278b23a",
         "archived": true,
         "cleanRepeatInitByteChanges": 0,
         "a14PreservedEditedSkill": true
@@ -125,7 +143,7 @@
         "executionMode": "cli-adapter-simulation",
         "outcome": "passed",
         "headlessApproveRejected": true,
-        "revision": "e7a2efe0d8a2e684cc8f8205fa3b354e3f65cfd847468de99dedd5bfe453461c",
+        "revision": "074c3b5e196f68c166f24a5393118788b326531c8c0418a6cb0253b583920e41",
         "countNotesBaselineHash": "17417bfaa06e3a2b9a170ebe4f0e5fd448a0050094274c1218f2e5115e478a0e",
         "countNotesFinalHash": "17417bfaa06e3a2b9a170ebe4f0e5fd448a0050094274c1218f2e5115e478a0e",
         "canonicalCapability": "notes",
@@ -136,7 +154,7 @@
         "executionMode": "cli-adapter-simulation",
         "outcome": "passed",
         "headlessApproveRejected": true,
-        "revision": "462dbb3c326fc2585db2de6210113dea75d8a9273b3595375cde1f593edd2a34",
+        "revision": "6db2b0080024afab429aac18359eb07e054728683df44f372d9e695caa48bff3",
         "countNotesBaselineHash": "17417bfaa06e3a2b9a170ebe4f0e5fd448a0050094274c1218f2e5115e478a0e",
         "countNotesFinalHash": "17417bfaa06e3a2b9a170ebe4f0e5fd448a0050094274c1218f2e5115e478a0e",
         "canonicalCapability": "notes",
@@ -147,7 +165,7 @@
         "executionMode": "cli-adapter-simulation",
         "outcome": "passed",
         "headlessApproveRejected": true,
-        "revision": "251fbda987196e549e7a83e04b6f23369995ccef4822d69a6678601f8ac56e19",
+        "revision": "763299585aec36be58c8ae9232e354975d350a1bd0e214c6623f48baf2216e1b",
         "countNotesBaselineHash": "17417bfaa06e3a2b9a170ebe4f0e5fd448a0050094274c1218f2e5115e478a0e",
         "countNotesFinalHash": "17417bfaa06e3a2b9a170ebe4f0e5fd448a0050094274c1218f2e5115e478a0e",
         "canonicalCapability": "notes",
@@ -158,7 +176,7 @@
         "executionMode": "cli-adapter-simulation",
         "outcome": "passed",
         "headlessApproveRejected": true,
-        "revision": "9c1d686b093807571efcb4c73427055ba881dbf189596ed614cb636acee24040",
+        "revision": "dd4eb363704e0449a3c2b53b968d557e4e99161305d4b955c13bd3b1ce448908",
         "countNotesBaselineHash": "17417bfaa06e3a2b9a170ebe4f0e5fd448a0050094274c1218f2e5115e478a0e",
         "countNotesFinalHash": "17417bfaa06e3a2b9a170ebe4f0e5fd448a0050094274c1218f2e5115e478a0e",
         "canonicalCapability": "notes",
@@ -169,7 +187,7 @@
         "executionMode": "cli-adapter-simulation",
         "outcome": "passed",
         "headlessApproveRejected": true,
-        "revision": "49d03762d55d12cc3fc34a0d0006ba322832e4496c05f242a4ca97ac959fead7",
+        "revision": "fa065f2525ae12e3f12b41e6de3cd2694c55432d7fe035fa735ecce4024bc529",
         "countNotesBaselineHash": "17417bfaa06e3a2b9a170ebe4f0e5fd448a0050094274c1218f2e5115e478a0e",
         "countNotesFinalHash": "17417bfaa06e3a2b9a170ebe4f0e5fd448a0050094274c1218f2e5115e478a0e",
         "canonicalCapability": "notes",
@@ -180,7 +198,7 @@
         "executionMode": "cli-adapter-simulation",
         "outcome": "passed",
         "headlessApproveRejected": true,
-        "revision": "7d88fc50be33dc6aacab0ff8024daa9f1d209a029c59930d25ddab57e1925e9c",
+        "revision": "a32e08192624c8f30bf7b2a27bfef3406b56132ee5d92dc814f7d2001dee5106",
         "countNotesBaselineHash": "17417bfaa06e3a2b9a170ebe4f0e5fd448a0050094274c1218f2e5115e478a0e",
         "countNotesFinalHash": "17417bfaa06e3a2b9a170ebe4f0e5fd448a0050094274c1218f2e5115e478a0e",
         "canonicalCapability": "notes",
@@ -279,8 +297,8 @@
       "receiverClient": "copilot-app",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZDBlOGE0ZDQtZDYyNS00YzhkLWJhNGYtOGYxOTQ3ZmRmMjU5IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJhZWE2M2QyYzJlZTM5YjQ4NGFlMTQ2ODFiZTY5ZjM4ZGFlMDZmZDY5NTk4YWQwZGVhMmEwOGVkZGE0NTFmMzlhIiwic291cmNlV29ya3RyZWVJZCI6IjhlNjZiYWI0LTRhZGYtNGRhZS04MjA4LWI2ZGJkZDE4Zjg4YyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "939b6b60-955b-48d0-b65c-4ff107d64adf",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiNDgxOTAxN2MtM2ViYS00NGNkLTk1YjYtZTg5MDllMzAxM2Q4IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI0NTYzYzI2ODJhNmNhMzA2ZmU4MjViMmViZmJjNDUwZTY3MDY1NDkxYjczZjkwMzA2MTk3NmU1ZGU0OTY2ODNlIiwic291cmNlV29ya3RyZWVJZCI6IjQ3NWYyMWZjLTg4MGYtNGI4Yi1iZmE5LTNmODY2MTQ0YTRjZCIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "2a7d8784-9019-4556-b71c-c7f6cd8ac644",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "staleWriterErrorCode": "WRITER_STALE",
@@ -293,8 +311,8 @@
       "receiverClient": "chatgpt-desktop",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiYjk5OTVjMjMtNmJkNi00YTZjLWJmMGEtYjQyMjE1ZjM0ZGFmIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJhMDc5NzBmMDNhNDg4N2FiYmI3Zjk2MTNkZmUwMDIxZTQ1MDAxMTI4M2ZkNDllYWNjMmY2MmNhMTIxYTA2Nzc4Iiwic291cmNlV29ya3RyZWVJZCI6IjVlNTNmZjdkLWIwMmMtNDM3Ni04ZTAzLTgzODUxOWNiODdjZSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "6c02e721-0376-4424-8b8d-09926097ae22",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiMGQ5ZWFkZWItZTJiZS00OGQyLTk5MzUtZmViZjNjYWIzNjE2IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIxMjU5NzBmNzVkMTk3MmFmMjkwNTllNzMwNDRiY2I4N2Y5MGY0ZjIxNTg4ZmVlYTQwMmJiNzBmZjRmNmU5NDBhIiwic291cmNlV29ya3RyZWVJZCI6IjhjYjFjZjk3LWY4NzYtNDkxNC1iZThkLWMzZmVhMjAzYTI0YSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "4f0c0617-68f8-4fa3-9604-df959d2cff09",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "staleWriterErrorCode": "WRITER_STALE",
@@ -307,8 +325,8 @@
       "receiverClient": "claude-desktop",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiOWM4NzFiYmItMDIwNi00OWQ0LWJmZjEtMjFlZWM5MTI1MTljIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIyYTllMWZjODFkNzUyYjVlNTEyNjdlYjcwZmE3NWM3Zjc2YWZkZWVkYmE2ZjQ1YmFmNGU2NGE2YzQ3ZGZiMTk5Iiwic291cmNlV29ya3RyZWVJZCI6ImUzZmQ2NzgyLTNhNTctNDRjOS05MTY3LThjODhkNmVkOWQ3ZSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "72307eb1-c0d8-4421-8236-ed8638fa5928",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiN2Y0ODg3NWYtMjFmNy00NDBhLTk3MmItNzBmYjA1OGFhYjEyIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI0N2FiYzdhZjE0NzdjNzUxY2YzYzI3MGJjYWY5MmRmM2Q0NTY2ZmIyY2Q4Y2JlOTkyNTc4YWIyNGNmMzE3MjllIiwic291cmNlV29ya3RyZWVJZCI6ImU5ZmJiM2E4LWE2ZWYtNDJjNS05M2FiLTgxNjc1YjI4ZmUzNiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "435bd880-a817-437f-bcf0-88ddbdc66167",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "staleWriterErrorCode": "WRITER_STALE",
@@ -321,8 +339,8 @@
       "receiverClient": "claude-code-cli",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZWJhYThhYjUtZDE5Ni00YTlhLWI4MDMtNTQxYzM3MzM5ZmZhIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIzNWJlZjU4MmE3ZTAzYTgxMWNhN2I1ZWE1Y2I4M2Q3MzcxZjFiNzFhZmQ3NTNkYjk0ODQ2NzVjNTIyNDJiODc5Iiwic291cmNlV29ya3RyZWVJZCI6IjQxMDJkNGFmLWZmMDctNGYzOS04M2Q3LTliMjBjYmI5NWE0OSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "f839cb0d-870b-4058-ba3a-6b17570ebaea",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiNDE5MzgzZTQtMDIwNi00Zjg0LWE3MWEtYjQxYzcxYWJlZTVmIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI4NzYzYjIxOGEwY2Y4YTNkNjc3ZjgxODJhOGFkNzAzNjBiZGFhNGYxMTlmYjlhZTc2YWQ3M2Q1MmU4NWJmMzU4Iiwic291cmNlV29ya3RyZWVJZCI6ImMwYjBkZWY1LTcyZjItNDFjYy04MWMzLTIwZWZjMDA2OWNkNyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "028960af-9aa1-4f32-924a-c048e68e2354",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "staleWriterErrorCode": "WRITER_STALE",
@@ -335,8 +353,8 @@
       "receiverClient": "copilot-cli",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiMmIwMzczMzgtMWE0NS00NzM4LTkzMTgtNjNmNjEyYzE2OWZjIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJmMzEyNDIxZjY5NjNhYWUyOGM3MTYxOWYwZTZjZWQ5ODgxYTk2MjliNWFjNDI5ODM2NWEyYmZlMDkyNTY5ODk1Iiwic291cmNlV29ya3RyZWVJZCI6IjJjZjNjMWI2LTk0MmItNDUyMi05YzMzLTRlNTAzNGJlNWVhZSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "11e5f368-d1d7-44b8-a4b3-4c5366a6b499",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiMjA2NzVkMzUtODM5Yy00ZmUxLTg5Y2QtNDY2YjNmN2FmZGRiIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJhN2I3NjNhMTk1OWRjYjIwYzFjYjc0YWQ0Yzg0OWRiOTZmYWNjZjM4Y2Q2YzBiOGY3Njk4NjA1ZWIyYzg1YzQzIiwic291cmNlV29ya3RyZWVJZCI6ImVkNDdkNDk5LWQ4Y2EtNDYzNy05YTM0LWZiMzg0NTc4ZGY3MCIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "aba10491-f27e-4097-bfda-9c468db7006e",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "staleWriterErrorCode": "WRITER_STALE",
@@ -349,8 +367,8 @@
       "receiverClient": "chatgpt-desktop",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiMWViMTRjOTItNDBmMC00NmQzLWE3ZTQtMDhmOGMxY2I2NTljIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJiZmRlZGJkMWUyODg4MTAzMjE4ZWQxZDI2MjgyM2RmNzFkYTYwYjA5OTViMWY3YzZmNzE2MDc4ZTNkYzhiYjMzIiwic291cmNlV29ya3RyZWVJZCI6IjNkYjJhZmNmLTFiMmQtNGQwMC05Yzc1LTI1YWQzYTc3NjI2NSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "438f7533-1989-4074-8058-d90029a9ecef",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiOGRiMWJiMzEtNzI1Zi00NmQ3LThlMzAtNjYyOGNhY2IyMWU2IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJkNDM1ZmFiOThhYWM3NWJhNTQ2YTFmNDUwZjFkNjk4ZGI0Nzk1NTUzZGVjOWExYjU0ZGRlMTVjZDM5NzI2YTc1Iiwic291cmNlV29ya3RyZWVJZCI6IjlhMGZmZTAxLWYyOTUtNGEwYy05ODFhLWZlYTlhOTg1Zjc0ZCIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "60641ec1-6ce2-4532-b584-9f7cc7011362",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "staleWriterErrorCode": "WRITER_STALE",
@@ -363,8 +381,8 @@
       "receiverClient": "codex-cli",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiM2VlMmY2ZDgtMTU1Yy00NDRiLTg2ZmEtMTk1YmM5OWU4Mjk2IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI0ZjMxODE0ZWE1YzA2OGE1YTk2YzgwYWNlZTdiOWVjMzliMWZiMTIyODYwYzM0OGYxODBhZmY4YzUxYmZiZGYzIiwic291cmNlV29ya3RyZWVJZCI6Ijk5ZTY0YWU4LWYxZWUtNDFlMC05ZTNmLTNhZjlmYjQ4YTc5NSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "938ae55a-85fb-4c6d-bac0-a567ae64828e",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZTkyZmI3NDAtODk1ZC00Zjg5LWE1N2ItZjA2MzI4ZjZlMDIwIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJiMmZjMjA0MjAyM2NmOTllYjE3NWEwMDNlMDFmZWJjYzVkOGIxZTFiNTNkNDUyOTJkYjBkNDVkZmIyMzRjNmU0Iiwic291cmNlV29ya3RyZWVJZCI6IjFlOTI3YTczLTdlMTktNDU3YS04ZWEyLTA3N2FiOWM5NDYwNyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "2b6fa2f3-682c-431c-8863-bdda05859a41",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "staleWriterErrorCode": "WRITER_STALE",
@@ -377,8 +395,8 @@
       "receiverClient": "copilot-app",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiOTE0NmJmNjItOTZjZi00MzY2LWFmM2QtYjVlZTk0MTg1NDQ4IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIzMGViNDk5NTE2ZDRhOGYwMTExZDg5ODFkNmM5NDNhYmI2OGJmY2VjMDkwMTE3YjM0YTlmM2NlZmViOTFkNGRlIiwic291cmNlV29ya3RyZWVJZCI6IjAwZDZmNjVjLThhYWYtNDkyZi05MzNlLWRmMjhlY2UxZjAyZiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "708d2482-133a-4ac8-b4a8-eda7b026ac1c",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZjY3ODQ3NjgtMDQ1Yi00OTk3LWI5NjYtMzk2NTI3MTY2MGVhIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIyZDk5YWVmOTI3N2Q0NDk1MDYyMzYyMTE5MTY3ZTkyODg1ZWE2ZWIyYWRiMGM2NzNkMDEyYzdmM2Q3Njk3MDZmIiwic291cmNlV29ya3RyZWVJZCI6IjkzMTJhNTVlLTc4ZGEtNDQzMC05ZjIzLTMyYTZiNzRkZjg2YiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "2822bd8d-6255-4126-a008-76e1eb7097f3",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "staleWriterErrorCode": "WRITER_STALE",
@@ -391,8 +409,8 @@
       "receiverClient": "claude-desktop",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiODY3YWI2YTQtZWYyYS00MDNmLTgyZmUtMzYxZmY2MTZkN2MyIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI2YzlmYzE1ODQ0MGRiMTVjMWIwOTkxNTU2YzU5NGRhZjk2OTk5NDJkMWIxZGMyYWI1N2EzOGVlMzY1MWRmNDRhIiwic291cmNlV29ya3RyZWVJZCI6IjZjZWNmNmFiLTFkOWMtNGZhNC05MDRmLTE5OThlY2YzZjBmNSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "e189bb6e-c72e-456e-bc7f-b0190f2e33f2",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiOTQ1ODBmYzktMzMwZC00YjhkLTk1NWUtZjUxNWFiZDBhZjdlIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI1M2VkZmE2OTk3N2RlMzA0MTYzMThiZWE2YzRiNGEwMWI2NTEwMmI5MGZiNzM2YzhmMjEzMjFkNTMwY2JlNzk4Iiwic291cmNlV29ya3RyZWVJZCI6IjlmZGQ0NmQyLWFjODQtNDU5Yi1hOWVmLTk1ZGM0NjYwMTk4NiIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "7c944ebd-b028-4913-9a2b-04d1f88e6dbc",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "staleWriterErrorCode": "WRITER_STALE",
@@ -405,8 +423,8 @@
       "receiverClient": "copilot-app",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiN2M5N2UyMTUtOGY0YS00NDkyLTkyNjAtODhiNmM3NDNhMmY3IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJkMTIyYmU4YjFhMWY0NzRmYzBiYTk0OTYyNDIwMjliZWQwMjk1MGJmMWZhOWRkZjkwMDhhNzcxY2I4MzRhMWU3Iiwic291cmNlV29ya3RyZWVJZCI6IjZhN2E1MDRmLTYxZDItNDI5NC1hMDFkLWIzNGQwZTcwNjQ4MyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "ec33415d-d9af-4860-a9af-7ef1b6e37115",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZmJkN2YwN2QtMDMwNS00Y2FjLWFmM2EtYjAzNDIxODgzOWUwIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI2YzZiOGViZTRlYjZjZjc0YTQ4MDJjYjE1ZWJmZDRiNDhiOTc2OWRhNTQzYmU1ZmQ2ODkzMmI5YWFhMDY5YmIzIiwic291cmNlV29ya3RyZWVJZCI6IjdjMTNlMTVlLTk2ZmUtNGUyYy1iMzEzLWY2ZTU3OTAxNGYyOSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "3f499967-5130-40b1-bd50-b7f3979166e0",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "staleWriterErrorCode": "WRITER_STALE",
@@ -419,8 +437,8 @@
       "receiverClient": "claude-desktop",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiZWE2YmI2MmQtMDU4Zi00NmI0LTg4ODEtOWNjMzE3N2EwOTc0IiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIyODViNDBjNmFhNzdiMWJhNTQ0MmRkODdiMGI4MDhkNGYwZDkwMDE4M2JjMDhhY2NjNzRhMmQ4MWU1YzU2ZWQyIiwic291cmNlV29ya3RyZWVJZCI6ImU3N2IwOWQ2LWNjMjYtNDhkOS1iZDY0LTAwMWU4Y2FmZDRkNSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "02950cab-d32a-4778-9614-cbad57ffef64",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiNDdmMGQ4ZmMtYjU5ZS00ZTJkLTg5N2UtZjhjZDFjZWYyMjYwIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiJjNjRlMjI3OTgyYTM2NjZmMGU3MDczYTMzYWM5MDAxZDQzNWFkZGM4MmRkYTQ0Yjg0NTc1ZWYzMzNmMDRlOTE5Iiwic291cmNlV29ya3RyZWVJZCI6IjkzYjk4ZjdjLTNiNjUtNGIxOC04YTM1LWYxN2ZlNTliODA1MyIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "de9fe6f1-9f84-4ab6-ad32-922dba89f148",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "staleWriterErrorCode": "WRITER_STALE",
@@ -433,8 +451,8 @@
       "receiverClient": "chatgpt-desktop",
       "senderGeneration": 1,
       "receiverGeneration": 2,
-      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiYWMxMDUzMDQtNjc1ZS00ODI3LWI3MzMtODZjNDQ0MzJlOWFiIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiIzMzJhMDI0NzE3MTgzNmRlNzQ5Yjk0MjA3ZDY4NTgyZDdlNjI3YTJkZWU0MjhlYzcyNzU5MGY4OTkwZTQxZDY3Iiwic291cmNlV29ya3RyZWVJZCI6ImIzYWUxMzRmLTEyZDktNDBhYy1hMmYwLTczYTY4ZDMxN2E1OSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
-      "shutdownReceiptId": "a81c7a9c-ebbc-4b8e-a823-214872f35044",
+      "handoffRef": "msref1.eyJjaGFuZ2VJZCI6InJlcGVhdC1pbml0IiwiY2hlY2twb2ludElkIjoiODllYjQ0NGMtZGYwNS00NzQ1LWE0MDctZTAzZmNhYTAyYzgzIiwiZm9ybWF0VmVyc2lvbiI6MSwicmV2aXNpb24iOiI2NjJmMmU2YTRiYjRmOTc3ZjJhMjUyYzgwZmJiMDI4NjUwMWY1NjMyNmIwNzBmZWJmZDhhNGU3ZTU5Yjc4MzRhIiwic291cmNlV29ya3RyZWVJZCI6ImRjMDg2NWQ1LThlM2MtNDYxMS05ZDU4LTg1OWNhNDgzMTI0YSIsIndyaXRlckdlbmVyYXRpb24iOjF9",
+      "shutdownReceiptId": "00ccc23f-219a-4b05-a537-256fd255a8b5",
       "indexLayerMatched": true,
       "workingLayerMatched": true,
       "staleWriterErrorCode": "WRITER_STALE",
@@ -473,8 +491,8 @@
     "executionMode": "cli-adapter-simulation",
     "outcome": "passed",
     "headlessApproveRejected": true,
-    "initialRevision": "f079830e4c33942a6bafa8ea4124cdaecaf8cd88020f685f9a4c672abceed041",
-    "reapprovedRevision": "88387ac1efe62de6c6a917a17038de306aa8886880952b5c601be3b921599abe",
+    "initialRevision": "2b6b73dbb2d9d28864d039254a4c901fda8f71494922dbf73f2a65f48bee0a9f",
+    "reapprovedRevision": "aa855977a42462b941c2d34c197d783a837b4c9d349e7793528619786a9caae9",
     "staleRevisionRejected": true,
     "historyPreserved": true,
     "interruptedArchiveRecovered": true,
@@ -485,7 +503,18 @@
     "kind": "branch",
     "ref": "refs/heads/voyager163-missionspec-design-plan"
   },
-  "headOid": "9277f1103c219b43b04638a2651eb6886df42a1a",
+  "headOid": "fe9b79da6d73bc65c12e4bbfd2fe1d3e9caf9373",
   "packageJsonSha256": "6bf7b8640c71b9eb964dfdaf315047c631095d453a53d3fda05eeae72cfbfb25",
-  "qualificationAttestation": {"schemaVersion":1,"packageName":"@msn-control/missionspec","packageVersion":"0.1.0","packageTarballSha256":"c62117bbbc3465bc111de0f6025666bd3478d00821167000e0f987ae731a6de9","harnessScriptSha256":"b6aec8595742c203e82908e766081fb4137c0d5dca42d4bbc4af1ea17696dc52","interactiveTerminalVerified":true,"payloadSha256":"82e875c0d46d4d7d6401048a5a2d19054add832daacb36c938c3f9edf1fd0f1c","attestationDigest":"6388e6f5c14c30813416012044234cd62f133cf5a0e26b1c3a2c76c7a6b0212d","publicKeyPem":"-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA3LWTmF6ZEPCe9rismFxn0LnUuaKT3beiz60jTzSrlwg=\n-----END PUBLIC KEY-----\n","signatureBase64":"q569fozCWCvLCLXsHJlPRmZ3bid26cpROG77E8gfiSm67pe2P5/siJ5TjFIdvHd++jZL8vsq45HpnzWRQEZdDA=="}
+  "qualificationAttestation": {
+    "schemaVersion": 1,
+    "packageName": "@msn-control/missionspec",
+    "packageVersion": "0.1.0",
+    "packageTarballSha256": "21a275889af082205047834ab6c07e66acf97542cd1b24b81c0755138fe82453",
+    "harnessScriptSha256": "b6aec8595742c203e82908e766081fb4137c0d5dca42d4bbc4af1ea17696dc52",
+    "interactiveTerminalVerified": true,
+    "payloadSha256": "a336ae6827e3dd9bbbe4029e9e70013329be7baf8fcd451a15a057f4157d6825",
+    "attestationDigest": "6aa2ee41c539d0a3a5b80238e95d6fb14aa05280994d6024172d41811e3a8c77",
+    "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA3LWTmF6ZEPCe9rismFxn0LnUuaKT3beiz60jTzSrlwg=\n-----END PUBLIC KEY-----\n",
+    "signatureBase64": "qFE6qV6/jF1GJSudI9HLDkcjXKvpU3RQl/globd0j57JnPP9bvJdB1XpncJM0qxrkKaXKgR1kUC9Pw5IOuZGCA=="
+  }
 }
