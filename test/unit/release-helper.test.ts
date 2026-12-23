@@ -1038,6 +1038,79 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
     );
   });
 
+  it('retains a published journal and its staged directory when temporary journal unlink fails', async () => {
+    for (const mode of ['pack', 'download'] as const)
+      for (const existing of [F, T])
+        for (const removeTmp of [F, T]) {
+          const r = getRepo(),
+            sd = aTmp(`${mode}-journal-unlink-${existing}-${removeTmp}`),
+            journal = `${sd}${JSFX}`,
+            sibling = `${sd}-unrelated`,
+            failure = fsError('EIO');
+          if (existing) mk7(sd);
+          const original = existing ? inoOf(sd) : '';
+          mk7(sibling);
+          w6(pj(sibling, 'keep'), 'unrelated');
+          let linked = F,
+            failed = F,
+            next = '',
+            tmp = '';
+          await isolatedRelease(
+            {
+              linkSync: (old: S, dest: S) => {
+                const result = fs.linkSync(old, dest);
+                if (path.resolve(dest) === journal) {
+                  be(bn(old).startsWith(`${bn(journal)}.tmp-`), T);
+                  isHere(journal);
+                  linked = T;
+                }
+                return result;
+              },
+              unlinkSync: (p: S) => {
+                if (linked && !failed && dn(path.resolve(p)) === dn(journal) && bn(p).startsWith(`${bn(journal)}.tmp-`)) {
+                  failed = T;
+                  tmp = path.resolve(p);
+                  isHere(journal);
+                  be(inoOf(tmp), inoOf(journal));
+                  if (removeTmp) fs.unlinkSync(p);
+                  throw failure;
+                }
+                return fs.unlinkSync(p);
+              },
+            },
+            async (h) => {
+              await expect(stageCheckout(h, r, mode, sd, r.mEx(), {
+                onAfterJournalTmpWrite: (event: Opts) => (next = pj(dn(sd), event[K_NL])),
+              })).rejects.toBe(failure);
+              be(linked, T);
+              be(failed, T);
+              isHere(journal);
+              isHere(next);
+              isGone(`${sd}.lock`);
+              if (existing) be(inoOf(sd), original);
+              else isGone(sd);
+              const staged = inoOf(next),
+                j = rJson(journal);
+              eq(lsDir(next).sort(), [MF, ...SNS].sort());
+              eq([j.oldDirDev, j.oldDirIno], existing ? [devOf(sd), original] : [null, null]);
+              if (existing) match(j.backupLeaf, /^\.missionspec-stage-prev-/);
+              else be(j.backupLeaf, null);
+              eq([j.nextDirDev, j.nextDirIno, j.finalLeaf], [devOf(next), staged, bn(sd)]);
+              be(j.expectedManifestSha256, sha(rFile(pj(next, MF))));
+              be(rText(pj(sibling, 'keep')), 'unrelated');
+              const retry = await stageCheckout(h, r, mode, sd, r.mEx());
+              be(typeof retry === 'string' ? retry : retry.stageDir, rp(sd));
+              if (existing) ne(inoOf(sd), original);
+              else be(inoOf(sd), staged);
+              be(sha(rFile(pj(sd, TGZ))), r.digests.sha256);
+              be(rText(pj(sibling, 'keep')), 'unrelated');
+              goneAll([journal, next, tmp, `${sd}.lock`]);
+              be(lsDir(dn(sd)).some(stageDescriptor), F);
+            },
+          );
+        }
+  });
+
   it('recovers an interrupted first install on every platform', async () => {
     for (const mode of ['pack', 'download'] as const) {
       const r = getRepo(),

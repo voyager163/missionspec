@@ -31,13 +31,14 @@ export interface LockFilePayload {
 
 type HeldLockEntry = { kind: LockKind; rank: number; key: string; active: boolean };
 type HeldLockMap = Map<string, HeldLockEntry[]>;
+type LockContext = { parent?: LockContext; held: HeldLockMap };
 
-const lockContextStorage = new AsyncLocalStorage<HeldLockMap>();
+const lockContextStorage = new AsyncLocalStorage<LockContext>();
 
-function getActiveLocksMap(): HeldLockMap {
-  const map = lockContextStorage.getStore();
-  if (!map) throw new MissionSpecError('OPERATION_FAILED', 'Standalone locks require an ordered lock context.');
-  return map;
+function getLockContext(): LockContext {
+  const context = lockContextStorage.getStore();
+  if (!context) throw new MissionSpecError('OPERATION_FAILED', 'Standalone locks require an ordered lock context.');
+  return context;
 }
 
 function isPidAlive(pid: number): boolean {
@@ -104,13 +105,16 @@ export async function acquireSingleLock(
   const reclaimDeadPid = options.reclaimDeadPid ?? true;
 
   // Enforce lock acquisition order within the current async execution context
-  const activeLocksPerDir = getActiveLocksMap();
+  const lockContext = getLockContext();
+  const activeLocksPerDir = lockContext.held;
   const reqRank = LOCK_RANK[req.kind];
   const reqKey = `${req.kind}:${req.targetId ?? ''}`;
   const assertOrder = () => {
-    for (const h of activeLocksPerDir.get(missionSpecGitDir) ?? []) {
-      if (h.active && (h.rank > reqRank || (h.rank === reqRank && h.key >= reqKey))) {
-        throw new MissionSpecError('OPERATION_FAILED', `Lock hierarchy violation: cannot acquire ${reqKey} (rank ${reqRank}) while holding ${h.key} (rank ${h.rank}). Required order: archive -> writer -> change -> transaction.`);
+    for (let scope: LockContext | undefined = lockContext; scope; scope = scope.parent) {
+      for (const h of scope.held.get(missionSpecGitDir) ?? []) {
+        if (h.active && (h.rank > reqRank || (h.rank === reqRank && h.key >= reqKey))) {
+          throw new MissionSpecError('OPERATION_FAILED', `Lock hierarchy violation: cannot acquire ${reqKey} (rank ${reqRank}) while holding ${h.key} (rank ${h.rank}). Required order: archive -> writer -> change -> transaction.`);
+        }
       }
     }
   };
@@ -229,13 +233,10 @@ export async function withOrderedLocks<T>(
     }
   }
 
-  const inherited = lockContextStorage.getStore() ?? new Map();
-  const scopedMap: HeldLockMap = new Map();
-  for (const [dir, entries] of inherited) {
-    scopedMap.set(dir, [...entries]);
-  }
+  // Keep ancestor scopes live so nested acquisitions see later parent changes.
+  const scopedContext: LockContext = { parent: lockContextStorage.getStore(), held: new Map() };
 
-  return await lockContextStorage.run(scopedMap, async () => {
+  return await lockContextStorage.run(scopedContext, async () => {
     const handles: HeldLockHandle[] = [];
     try {
       for (const req of requests) {

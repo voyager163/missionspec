@@ -105,6 +105,65 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
     });
   });
 
+  it('rechecks a parent acquisition after a contended nested operation resumes', async () => {
+    const dir = makeTempDir();
+    const archive = path.join(dir, 'locks', 'archive.lock');
+    fs.mkdirSync(path.dirname(archive), { recursive: true });
+    fs.writeFileSync(archive, JSON.stringify({ pid: process.pid }));
+
+    await withOrderedLocks(dir, [], async () => {
+      let nestedEntered = false;
+      const pending = withOrderedLocks(
+        dir,
+        [{ kind: 'archive' }],
+        async () => { nestedEntered = true; },
+        { timeoutMs: 1000, pollIntervalMs: 25 },
+      );
+      const rejection = expect(pending).rejects.toThrow(/hierarchy.*archive:.*writer:/);
+      expect(nestedEntered).toBe(false);
+
+      const writer = await acquireSingleLock(dir, { kind: 'writer' });
+      try {
+        fs.unlinkSync(archive);
+        await rejection;
+        expect(nestedEntered).toBe(false);
+        expect(fs.existsSync(archive)).toBe(false);
+      } finally {
+        writer.release();
+      }
+    });
+  });
+
+  it('observes active locks across ancestor scopes without sharing local acquisitions', async () => {
+    const dir = makeTempDir();
+    await withOrderedLocks(dir, [{ kind: 'writer' }], async () => {
+      await withOrderedLocks(dir, [], async () => {
+        await expect(
+          withOrderedLocks(dir, [{ kind: 'archive' }], async () => {}),
+        ).rejects.toThrow(/hierarchy.*archive:.*writer:/);
+      });
+    });
+
+    await withOrderedLocks(dir, [], async () => {
+      let release!: () => void, started!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const ready = new Promise<void>((resolve) => { started = resolve; });
+      const child = withOrderedLocks(dir, [{ kind: 'writer' }], async () => {
+        started();
+        await gate;
+      });
+      await ready;
+      try {
+        await expect(withOrderedLocks(dir, [{ kind: 'archive' }], async () => {})).resolves.toBeUndefined();
+        const archive = await acquireSingleLock(dir, { kind: 'archive' });
+        archive.release();
+      } finally {
+        release();
+        await child;
+      }
+    });
+  });
+
   it('supports fault injection crash points and async barriers', async () => {
     faultInjector.armCrash('test_point', 1);
     await expect(faultInjector.hit('test_point')).rejects.toThrowError(SimulatedCrashError);

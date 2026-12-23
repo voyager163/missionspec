@@ -23,6 +23,7 @@ interface GitObservationScope {
 }
 const observationScopes = new AsyncLocalStorage<GitObservationScope>();
 const driftOperations = new AsyncLocalStorage<{ root: string; started: number }>();
+const dirtyPathVerifications = new AsyncLocalStorage<Map<string, () => void>>();
 
 function objectStoreStamp(absPath: string): ObjectStoreStamp {
   const stat = fs.lstatSync(absPath, { bigint: true });
@@ -126,6 +127,18 @@ export async function withGitObservationScope<T>(operation: () => Promise<T>, dr
     for (const gitCommonDir of scope.objectStores.keys()) verifyObjectStoreSync(gitCommonDir, true);
     return result;
   });
+}
+
+export function withGitDirtyPathObservations<T>(operation: () => Promise<T>): Promise<T> {
+  return dirtyPathVerifications.run(new Map(), operation);
+}
+
+function registerGitObservation(key: string, verification: () => void): void {
+  dirtyPathVerifications.getStore()?.set(key, verification);
+}
+
+export function verifyGitDirtyPathObservationsSync(): void {
+  for (const verify of dirtyPathVerifications.getStore()?.values() ?? []) verify();
 }
 
 export interface GitExecResult {
@@ -602,8 +615,7 @@ function gitAdminLayoutIssueSync(gitAdminDir: string, gitCommonDir: string): str
   const parsed = parseGitHeadRecord(head!.bytes);
   if (typeof parsed === 'string') return parsed;
   return gitAdminEntryIssueSync(gitCommonDir, 'objects') ??
-    gitAdminEntryIssueSync(gitCommonDir, 'refs') ??
-    gitAdminEntryIssueSync(gitCommonDir, 'config');
+    gitAdminEntryIssueSync(gitCommonDir, 'refs');
 }
 
 function verifyGitAdminLayoutSync(gitAdminDir: string, gitCommonDir: string): void {
@@ -1380,7 +1392,7 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
     }
   };
 
-  inspectConfigAt(gitCommonDir, 'config', true, 0, new Set(), true, gitAdminDir !== gitCommonDir);
+  inspectConfigAt(gitCommonDir, 'config', false, 0, new Set(), true, gitAdminDir !== gitCommonDir);
   if (gitAdminDir !== gitCommonDir) inspectConfigAt(gitAdminDir, 'config', false, 0, new Set(), false);
   inspectConfigAt(gitAdminDir, 'config.worktree', false, 0, new Set(), worktreeConfigEnabled);
 
@@ -1710,6 +1722,7 @@ async function streamNulGitlinkRecords(
   subArgs: readonly string[],
   disallowedRoots: readonly string[],
   allowExitFailure = false,
+  trackedPaths?: Set<string>,
 ): Promise<Array<{ oid: string; stage: number; relPath: string; skipWorktree: boolean }>> {
   verifyGitAdminAndObjectStoreSync(state);
   const trustedGit = resolveTrustedGitExecutableSync(disallowedRoots);
@@ -1739,11 +1752,11 @@ async function streamNulGitlinkRecords(
       const tagged = /^[HSMRCK?] /.test(raw);
       const skipWorktree = raw.startsWith('S ');
       const rec = tagged ? raw.slice(2) : raw;
-      if (!rec.startsWith('160000 ')) return;
       const tabIdx = rec.indexOf('\t');
       if (tabIdx <= 0) return;
       const meta = rec.slice(0, tabIdx).trim().split(/\s+/);
       const subRelPath = rec.slice(tabIdx + 1);
+      if (trackedPaths && subRelPath) trackedPaths.add(subRelPath);
       if (meta[0] === '160000' && subRelPath) {
         const isLsTree = meta[1] === 'commit';
         const oid = (isLsTree ? meta[2] : meta[1])?.toLowerCase() ?? '';
@@ -1837,12 +1850,19 @@ async function detectSubmoduleGitlinkDriftWithinScope(
   disallowed: readonly string[],
 ): Promise<SubmoduleGitlinkDrift> {
   const headSha = await resolveHeadSha(state.worktreeRoot, disallowed);
+  const operation = driftOperations.getStore();
+  const nested = !!operation && !sameGitWorktreeRoot(state.worktreeRoot, operation.root);
+  const trackedPaths = nested && dirtyPathVerifications.getStore() ? new Set<string>() : undefined;
   const [indexGitlinks, headGitlinks] = await Promise.all([
-    streamNulGitlinkRecords(state, ['ls-files', '--stage', '-t', '-z'], disallowed),
+    streamNulGitlinkRecords(state, ['ls-files', '--stage', '-t', '-z'], disallowed, false, trackedPaths),
     headSha
       ? streamNulGitlinkRecords(state, ['ls-tree', '-r', '-z', 'HEAD'], disallowed)
       : Promise.resolve([]),
   ]);
+  if (trackedPaths) {
+    registerGitAdminObservations(state);
+    registerTrackedWorkingPaths(state.worktreeRoot, trackedPaths);
+  }
   if (indexGitlinks.length === 0 && headGitlinks.length === 0) return { stagedPaths: [], workingPaths: [], dirtyPaths: [], gitPaths: [], skipWorktreePaths: [] };
 
   const staged = new Set<string>(), working = new Set<string>(), gitPaths = new Set<string>();
@@ -2047,6 +2067,72 @@ export function workingPathStamp(absPath: string): string | null {
   } catch (err: unknown) {
     if (err && typeof err === 'object' && 'code' in err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
     throw err;
+  }
+}
+
+function registerGitAdminObservations(state: InspectedRepoGitState): void {
+  const index = gitIndexStampSync(state.gitAdminDir);
+  registerGitObservation(`index:${state.gitAdminDir}`, () => {
+    if (gitIndexStampSync(state.gitAdminDir) !== index) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule index changed during dirty-path observation.');
+  });
+  const registerPath = (abs: string): void => {
+    const stamp = workingPathStamp(abs);
+    registerGitObservation(`admin:${abs}`, () => {
+      if (workingPathStamp(abs) !== stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule checkout changed during dirty-path observation.');
+    });
+  };
+  registerPath(path.join(state.gitAdminDir, 'HEAD'));
+  for (const gitDir of new Set([state.gitAdminDir, state.gitCommonDir])) {
+    registerPath(path.join(gitDir, 'packed-refs'));
+    const walkRefs = (dir: string): void => {
+      registerPath(dir);
+      let entries: fs.Dirent[];
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); }
+      catch (err: unknown) {
+        if (err && typeof err === 'object' && 'code' in err && err.code === 'ENOENT') return;
+        throw err;
+      }
+      for (const entry of entries) {
+        const abs = path.join(dir, entry.name);
+        if (entry.isDirectory()) walkRefs(abs);
+        else registerPath(abs);
+      }
+    };
+    walkRefs(path.join(gitDir, 'refs'));
+  }
+  registerGitObservation(`config:${state.gitAdminDir}`, () => verifyConfigStampsUnchangedSync(state.configStamps));
+}
+
+function directoryIdentityStamp(abs: string): string | null {
+  try {
+    const stat = fs.lstatSync(abs, { bigint: true });
+    return `${stat.dev}:${stat.ino}:${stat.mode}`;
+  } catch (err: unknown) {
+    if (err && typeof err === 'object' && 'code' in err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
+    throw err;
+  }
+}
+
+function registerDirectoryIdentity(abs: string): void {
+  const stamp = directoryIdentityStamp(abs);
+  registerGitObservation(`directory:${abs}`, () => {
+    if (directoryIdentityStamp(abs) !== stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule directory changed during dirty-path observation.');
+  });
+}
+
+function registerTrackedWorkingPaths(worktreeRoot: string, paths: Set<string>): void {
+  registerDirectoryIdentity(worktreeRoot);
+  for (const rel of paths) {
+    if (rel === '.missionspec' || rel.startsWith('.missionspec/')) continue;
+    const abs = resolveWorktreeObservationPath(worktreeRoot, rel);
+    if (!abs) continue;
+    const parts = rel.split('/');
+    for (let i = 1; i < parts.length; i++) registerDirectoryIdentity(path.join(worktreeRoot, ...parts.slice(0, i)));
+    const stamp = workingPathStamp(abs);
+    registerGitObservation(`working:${worktreeRoot}:${rel}`, () => {
+      const current = resolveWorktreeObservationPath(worktreeRoot, rel);
+      if (!current || workingPathStamp(current) !== stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule working tree changed during dirty-path observation.');
+    });
   }
 }
 

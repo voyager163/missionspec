@@ -61,6 +61,19 @@ describe('Git worktree discovery', () => {
     expect(fs.existsSync(path.join(repo, '.git', 'refs', 'heads', 'main'))).toBe(false);
   });
 
+  it('accepts standalone and nested repositories without local config like Git', async () => {
+    const outer = makeTempDir();
+    initRepo(outer);
+    const nested = path.join(outer, 'nested');
+    initRepo(nested);
+    for (const repo of [outer, nested]) {
+      fs.unlinkSync(path.join(repo, '.git', 'config'));
+      expect(git(repo, ['rev-parse', '--show-toplevel'])).toBe(repo);
+      await expect(resolveGitWorktreeDirs(repo)).resolves.toEqual({ worktreeRoot: repo, gitAdminDir: path.join(repo, '.git') });
+      await expect(resolveSourceCheckout(repo)).resolves.toEqual({ kind: 'branch', ref: 'refs/heads/main' });
+    }
+  });
+
   it.each(['objects', 'refs'] as const)('rejects a standalone Git directory missing %s without repairing it', async (entry) => {
     const repo = makeTempDir();
     initRepo(repo);
