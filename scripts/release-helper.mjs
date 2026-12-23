@@ -813,6 +813,7 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
       o.afterTmp?.(tmp);
       must(optF(tmp, tSt), `Atomic "${l}"`);
       lnkS(tmp, l);
+      o.afterLink?.();
       ulS(tmp);
       lv = false;
       return optF(l, tSt) ? lSt(l) : fail(`Atomic "${l}"`);
@@ -1733,16 +1734,17 @@ ithub.com repository',
         const bk = f0 ? `${PF_P}${PID}-${rHex()}` : null,
           jL = jNm(fL),
           ev = { finalDir: rF, backupLeaf: bk, journalLeaf: jL, nextLeaf: tL };
-        let journalWritten = false;
+        let journalPublished = false;
         try {
           wrAtom(jL, jLn(fromEnt(J_KEYS.map((k, i) => [k, [1, pSt.dev, pSt.ino, f0?.dev ?? null, f0?.ino ?? null, tb.dd, tb.di, fL, bk, tL, mR.sha256][i]]))), 384, {
             keepTmp: !!hk?.skipRollback,
             afterTmp: (t) => hk?.onAfterJournalTmpWrite?.({ ...ev, tmpJournalLeaf: t }),
+            afterLink: () => (journalPublished = true),
           });
-          journalWritten = true;
           fsyJrn(pFd, jL);
         } catch (e) {
-          if (!f0 && journalWritten) unT();
+          // A published journal owns the stage even if temporary cleanup or flushing fails.
+          if (journalPublished) unT();
           throw e;
         }
         if (f0) {
