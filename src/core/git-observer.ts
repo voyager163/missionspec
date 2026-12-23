@@ -165,6 +165,39 @@ function gitSymbolicRef(text: string): string | null {
   return text.startsWith('ref:') ? text.slice(4).replace(/^[ \t]+/, '') : null;
 }
 
+function isValidGitSymbolicRef(ref: string): boolean {
+  return ref.startsWith('refs/') &&
+    !/[\\~^:?*]/.test(ref) &&
+    !ref.includes('[') &&
+    !Array.from(ref).some((ch) => ch.charCodeAt(0) <= 0x20 || ch.charCodeAt(0) === 0x7f) &&
+    !ref.includes('..') &&
+    !ref.includes('@{') &&
+    !ref.endsWith('.') &&
+    ref.split('/').every((part) => part !== '' && !part.startsWith('.') && !part.endsWith('.lock'));
+}
+
+function parseGitHeadRecord(
+  bytes: Buffer,
+): { headRef: string | null; headOid: string | null } | string {
+  let text: string;
+  try {
+    text = gitRecordText(bytes);
+  } catch (err: unknown) {
+    if (err instanceof MissionSpecError && err.message === 'Unsupported non-UTF-8 Git pathname.') {
+      return 'Malformed Git HEAD content: invalid UTF-8.';
+    }
+    throw err;
+  }
+  if (/[\r\n]/.test(text)) return 'Malformed Git HEAD content.';
+  const ref = gitSymbolicRef(text);
+  if (ref !== null) {
+    if (!isValidGitSymbolicRef(ref)) return `Malformed Git HEAD content. Invalid symbolic ref "${ref}" in HEAD.`;
+    return { headRef: ref, headOid: null };
+  }
+  if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(text)) return 'Malformed Git HEAD content.';
+  return { headRef: null, headOid: text.toLowerCase() };
+}
+
 function gitOutputText(value: unknown, fatal = false): string {
   if (Buffer.isBuffer(value)) {
     if (!fatal) return value.toString('utf8');
@@ -543,6 +576,47 @@ function isRegisteredSubmoduleAdmin(enclosing: { gitAdminDir: string; gitCommonD
   return false;
 }
 
+function gitAdminEntryIssueSync(gitDir: string, name: 'HEAD' | 'config' | 'objects' | 'refs'): string | null {
+  const directory = name === 'objects' || name === 'refs';
+  const target = path.join(gitDir, name);
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(target);
+  } catch (err: unknown) {
+    const code = err && typeof err === 'object' && 'code' in err ? err.code : '';
+    if (code === 'ENOENT') return `Missing Git ${name} ${directory ? 'directory' : 'file'} in "${gitDir}".`;
+    throw new MissionSpecError('OPERATION_FAILED', `Unable to inspect Git ${name} in "${gitDir}".`);
+  }
+  if (stat.isSymbolicLink()) throw new MissionSpecError('OPERATION_FAILED', `Symbolic link not permitted for Git ${name} in "${gitDir}".`);
+  if (directory ? !stat.isDirectory() : !stat.isFile()) {
+    return `Invalid Git ${name} ${directory ? 'directory' : 'file'} in "${gitDir}".`;
+  }
+  return null;
+}
+
+function gitAdminLayoutIssueSync(gitAdminDir: string, gitCommonDir: string): string | null {
+  const headIssue = gitAdminEntryIssueSync(gitAdminDir, 'HEAD');
+  if (headIssue) return headIssue;
+  const head = readPinnedRegularFileInRootSync(gitAdminDir, 'HEAD', { required: true, label: 'HEAD' });
+  const parsed = parseGitHeadRecord(head!.bytes);
+  if (typeof parsed === 'string') return parsed;
+  return gitAdminEntryIssueSync(gitCommonDir, 'objects') ??
+    gitAdminEntryIssueSync(gitCommonDir, 'refs') ??
+    gitAdminEntryIssueSync(gitCommonDir, 'config');
+}
+
+function verifyGitAdminLayoutSync(gitAdminDir: string, gitCommonDir: string): void {
+  const issue = gitAdminLayoutIssueSync(gitAdminDir, gitCommonDir);
+  if (issue) throw new MissionSpecError('OPERATION_FAILED', issue);
+}
+
+function readGitHeadSync(gitAdminDir: string): { headRef: string | null; headOid: string | null } {
+  const head = readPinnedRegularFileInRootSync(gitAdminDir, 'HEAD', { required: true, label: 'HEAD' });
+  const parsed = parseGitHeadRecord(head!.bytes);
+  if (typeof parsed === 'string') throw new MissionSpecError('OPERATION_FAILED', parsed);
+  return parsed;
+}
+
 const verifiedGitBinaries = new Set<string>();
 
 function assertTrustedGitPathSync(target: string, directory = false): void {
@@ -863,6 +937,7 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
   }
 
   let worktreeRoot: string | null = null;
+  let invalidStandalone: { candidate: string; issue: string } | null = null;
   for (;;) {
     const candidate = path.join(cur, '.git');
     let st: fs.Stats | null = null;
@@ -884,11 +959,22 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
           `Symbolic link .git entry is not permitted at "${candidate}".`,
         );
       }
+      if (st.isDirectory()) {
+        const issue = gitAdminLayoutIssueSync(candidate, candidate);
+        if (issue) {
+          invalidStandalone ??= { candidate, issue };
+        } else {
+          worktreeRoot = cur;
+          break;
+        }
+      }
       if (!st.isDirectory() && !st.isFile()) {
         throw new MissionSpecError('OPERATION_FAILED', `Invalid .git entry at "${candidate}".`);
       }
-      worktreeRoot = cur;
-      break;
+      if (st.isFile()) {
+        worktreeRoot = cur;
+        break;
+      }
     }
     const parent = path.dirname(cur);
     if (parent === cur) {
@@ -898,6 +984,9 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
   }
 
   if (!worktreeRoot) {
+    if (invalidStandalone) {
+      throw new MissionSpecError('OPERATION_FAILED', `Invalid Git worktree marker at "${invalidStandalone.candidate}": ${invalidStandalone.issue}`);
+    }
     throw new MissionSpecError(
       'NOT_INITIALIZED',
       'Current directory is not inside a Git worktree. MissionSpec v1 requires Git.',
@@ -944,8 +1033,9 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
     label: '.git',
   });
   const dotGitText = dotGitRead?.bytes.toString('utf8') ?? '';
-  const gitdirMatch = /^gitdir:\s*(.+)$/m.exec(dotGitText);
-  if (!gitdirMatch?.[1] || gitdirMatch[1].includes('\0')) {
+  const dotGitLines = dotGitText.split(/\r?\n/);
+  const gitdirMatch = /^gitdir:[ \t]*(.+)$/.exec(dotGitLines[0] ?? '');
+  if (!gitdirMatch?.[1] || gitdirMatch[1].includes('\0') || dotGitLines.slice(1).some((line) => line !== '')) {
     throw new MissionSpecError('OPERATION_FAILED', 'Malformed linked-worktree .git file.');
   }
   const rawAdminDir = resolveRawMarkerPathNoSymlinkSync(
@@ -960,17 +1050,17 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
 
   const adminParent = path.dirname(gitAdminDir);
   const commonCandidate = path.dirname(adminParent);
+  const commonDirRead = readPinnedRegularFileInRootSync(gitAdminDir, 'commondir', {
+    required: false,
+    label: 'commondir',
+  });
   const isCommonLayout = (): boolean => {
     if (path.basename(adminParent) !== 'worktrees') return false;
     if (path.basename(commonCandidate).endsWith('.git')) return true;
-    try {
-      const head = fs.lstatSync(path.join(commonCandidate, 'HEAD'));
-      const objects = fs.lstatSync(path.join(commonCandidate, 'objects'));
-      const refs = fs.lstatSync(path.join(commonCandidate, 'refs'));
-      return head.isFile() && !head.isSymbolicLink() && objects.isDirectory() && !objects.isSymbolicLink() && refs.isDirectory() && !refs.isSymbolicLink();
-    } catch {
-      return false;
-    }
+    if (commonDirRead) return true;
+    return gitAdminEntryIssueSync(commonCandidate, 'HEAD') === null &&
+      gitAdminEntryIssueSync(commonCandidate, 'objects') === null &&
+      gitAdminEntryIssueSync(commonCandidate, 'refs') === null;
   };
   if (!isCommonLayout()) {
     const parentWorktree = path.dirname(worktreeRoot);
@@ -983,10 +1073,6 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
     }
   }
 
-  const commonDirRead = readPinnedRegularFileInRootSync(gitAdminDir, 'commondir', {
-    required: false,
-    label: 'commondir',
-  });
   if (!commonDirRead) {
     const parentWorktree = path.dirname(worktreeRoot);
     if (parentWorktree === worktreeRoot) {
@@ -999,6 +1085,7 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
         'Gitfile without commondir is not registered under enclosing .git/modules.',
       );
     }
+    verifyGitAdminLayoutSync(gitAdminDir, gitAdminDir);
     return { worktreeRoot, gitAdminDir, gitCommonDir: gitAdminDir };
   }
   const rawCommonDir = resolveRawMarkerPathNoSymlinkSync(
@@ -1042,6 +1129,7 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
     );
   }
 
+  verifyGitAdminLayoutSync(gitAdminDir, gitCommonDir);
   return { worktreeRoot, gitAdminDir, gitCommonDir };
 }
 
@@ -1402,10 +1490,7 @@ function verifyGitAdminSync(state: InspectedRepoGitState): {
   headRef: string | null;
   headOid: string | null;
 } {
-  const headRead = readPinnedRegularFileInRootSync(state.gitAdminDir, 'HEAD', {
-    required: true,
-    label: 'HEAD',
-  });
+  const head = readGitHeadSync(state.gitAdminDir);
   verifyNoSymlinkUnderRefsSync(state.gitCommonDir);
   if (state.gitAdminDir !== state.gitCommonDir) {
     verifyNoSymlinkUnderRefsSync(state.gitAdminDir);
@@ -1415,18 +1500,12 @@ function verifyGitAdminSync(state: InspectedRepoGitState): {
       readPinnedRegularFileInRootSync(gitDir, name, { required: false, label: name });
     }
   }
-  const headText = gitRecordText(headRead!.bytes);
-  let headRef = null as string | null;
-  let headOid = null as string | null;
-  const startRef = gitSymbolicRef(headText);
-  if (startRef !== null) {
-    const resolved = resolvePinnedRefOidSync(state.gitAdminDir, state.gitCommonDir, startRef);
+  let headRef = head.headRef;
+  let headOid = head.headOid;
+  if (headRef !== null) {
+    const resolved = resolvePinnedRefOidSync(state.gitAdminDir, state.gitCommonDir, headRef);
     headRef = resolved.leafRef;
     headOid = resolved.oid;
-  } else if (/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(headText)) {
-    headOid = headText.toLowerCase();
-  } else {
-    throw new MissionSpecError('OPERATION_FAILED', 'Malformed Git HEAD content.');
   }
 
   const indexRead = readPinnedRegularFileInRootSync(state.gitAdminDir, 'index', {
@@ -1503,7 +1582,7 @@ function resolvePinnedRefOidSync(
     return null;
   };
   for (let depth = 0; depth < 5; depth++) {
-    if (!curRef.startsWith('refs/') || curRef.includes('\0') || curRef.includes('\\') || curRef.includes('..') || curRef.split('/').some((s) => !s || s === '.')) {
+    if (!isValidGitSymbolicRef(curRef)) {
       throw new MissionSpecError('OPERATION_FAILED', `Invalid symbolic ref "${curRef}" in HEAD.`);
     }
     const adminRef = readPinnedRegularFileInRootSync(gitAdminDir, curRef, { required: false });
@@ -2097,7 +2176,7 @@ export async function resolveGitWorktreeDirs(
   startCwd: string,
 ): Promise<{ worktreeRoot: string; gitAdminDir: string }> {
   const state = inspectRepositoryGitConfigSync(startCwd);
-  readPinnedRegularFileInRootSync(state.gitAdminDir, 'HEAD', { required: true, label: 'HEAD' });
+  readGitHeadSync(state.gitAdminDir);
   return { worktreeRoot: state.worktreeRoot, gitAdminDir: state.gitAdminDir };
 }
 
