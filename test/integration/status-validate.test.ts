@@ -35,6 +35,7 @@ import {
   runGit,
   withGitObservationScope,
 } from '../../src/core/git-observer.js';
+import { relevantStatus } from '../../src/core/git-snapshot.js';
 import type { CanonicalRequirement } from '../../src/core/types.js';
 
 const tempDirs: string[] = [];
@@ -1751,6 +1752,46 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       expect(changed).toBe(true);
     } finally { spy.mockRestore(); syncBuiltinESMExports(); }
     expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
+  });
+
+  it('revalidates empty submodule directory membership without treating ignored files as dirty', async () => {
+    const origin = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(origin, '.gitignore'), '*.log\n');
+    fs.writeFileSync(resolveSafeWorktreePath(origin, 'seed.txt'), 'seed\n');
+    execFileSync('git', ['add', '.'], { cwd: origin });
+    execFileSync('git', ['commit', '-m', 'submodule seed'], { cwd: origin });
+    const parent = makeInitializedRepo();
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub'], { cwd: parent });
+    execFileSync('git', ['commit', '-m', 'register submodule'], { cwd: parent });
+    const empty = resolveSafeWorktreePath(parent, 'vendor/sub/empty');
+    fs.mkdirSync(empty);
+    for (const name of ['new.txt', 'ignored.log']) {
+      const real = realExecFile;
+      let statuses = 0, changed = false;
+      const spy = vi.spyOn(childProcessDefault, 'execFile').mockImplementation((...args) => {
+        if (samePath(args[2]?.cwd, parent) && Array.isArray(args[1]) && args[1].includes('status') && ++statuses === 2 && !changed) {
+          changed = true;
+          fs.writeFileSync(path.join(empty, name), 'new\n');
+        }
+        return Reflect.apply(real, childProcessDefault, args);
+      });
+      syncBuiltinESMExports();
+      try {
+        if (name === 'new.txt') await expect(getDirtyApplicationPaths(parent)).rejects.toThrow(/submodule.*changed/i);
+        else expect(await getDirtyApplicationPaths(parent)).toEqual([]);
+        expect(changed).toBe(true);
+      } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+      if (name === 'new.txt') expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
+      fs.unlinkSync(path.join(empty, name));
+    }
+  });
+
+  it('retains snapshot renames across the MissionSpec metadata boundary in both directions', () => {
+    const oid = 'a'.repeat(40);
+    const rename = (current: string, original: string) => `2 R. N... 100644 100644 100644 ${oid} ${oid} R100 ${current}\0${original}\0`;
+    expect(relevantStatus(rename('app.txt', '.missionspec/old.txt'))).toContain('app.txt');
+    expect(relevantStatus(rename('.missionspec/new.txt', 'app.txt'))).toContain('app.txt');
+    expect(relevantStatus(rename('.missionspec/new.txt', '.missionspec/old.txt'))).toBe('');
   });
 
   it('revalidates managed skill contents and manifests for dirty paths and snapshots', async () => {

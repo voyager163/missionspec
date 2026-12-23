@@ -23,7 +23,7 @@ interface GitObservationScope {
 }
 const observationScopes = new AsyncLocalStorage<GitObservationScope>();
 const driftOperations = new AsyncLocalStorage<{ root: string; started: number }>();
-const dirtyPathVerifications = new AsyncLocalStorage<Map<string, () => void>>();
+const dirtyPathVerifications = new AsyncLocalStorage<Map<string, () => void | Promise<void>>>();
 
 function objectStoreStamp(absPath: string): ObjectStoreStamp {
   const stat = fs.lstatSync(absPath, { bigint: true });
@@ -133,12 +133,15 @@ export function withGitDirtyPathObservations<T>(operation: () => Promise<T>): Pr
   return dirtyPathVerifications.run(new Map(), operation);
 }
 
-function registerGitObservation(key: string, verification: () => void): void {
+function registerGitObservation(key: string, verification: () => void | Promise<void>): void {
   dirtyPathVerifications.getStore()?.set(key, verification);
 }
 
-export function verifyGitDirtyPathObservationsSync(): void {
-  for (const verify of dirtyPathVerifications.getStore()?.values() ?? []) verify();
+export async function verifyGitDirtyPathObservations(): Promise<void> {
+  const verifications = dirtyPathVerifications.getStore();
+  if (!verifications) return;
+  for (const verify of verifications.values()) await verify();
+  for (const verify of verifications.values()) await verify();
 }
 
 export interface GitExecResult {
@@ -1942,11 +1945,13 @@ async function detectSubmoduleGitlinkDriftWithinScope(
     }
 
     const managed = observeManagedSkills(subDir), managedObservations = new Map<string, ManagedPathObservation>();
+    const membership = dirtyPathVerifications.getStore() ? directoryMembership(subDir) : null;
     const subStatus = await runGit(
       subDir,
       ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all'],
       { disallowedRoots: subDisallowed },
     );
+    if (membership) registerDirectoryMembership(subDir, membership, subStatus.stdout, subDisallowed);
     const metadata = (rel: string): boolean => rel === '.missionspec' || rel.startsWith('.missionspec/');
     const records = parseGitStatusV1(subStatus.stdout).filter((record) =>
       !metadata(record.path) || !!record.original && !metadata(record.original),
@@ -2134,6 +2139,47 @@ function registerTrackedWorkingPaths(worktreeRoot: string, paths: Set<string>): 
       if (!current || workingPathStamp(current) !== stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule working tree changed during dirty-path observation.');
     });
   }
+}
+
+function directoryMembership(worktreeRoot: string): Map<string, string[]> {
+  const result = new Map<string, string[]>();
+  const walk = (rel: string): void => {
+    const abs = rel ? resolveSafeWorktreePath(worktreeRoot, rel) : worktreeRoot;
+    const entries = fs.readdirSync(abs, { withFileTypes: true, encoding: 'buffer' })
+      .map((entry) => ({ name: decodeGitPathname(entry.name), kind: entry.isSymbolicLink() ? 'l' : entry.isDirectory() ? 'd' : 'f' }))
+      .filter((entry) => entry.name !== '.git' && entry.name !== '.missionspec')
+      .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    result.set(rel, entries.map((entry) => `${entry.kind}:${entry.name}`));
+    for (const entry of entries) if (entry.kind === 'd') walk(rel ? `${rel}/${entry.name}` : entry.name);
+  };
+  walk('');
+  return result;
+}
+
+function sameDirectoryMembership(a: Map<string, string[]>, b: Map<string, string[]>): boolean {
+  return a.size === b.size && [...a].every(([rel, names]) => {
+    const other = b.get(rel);
+    return !!other && names.length === other.length && names.every((name, index) => name === other[index]);
+  });
+}
+
+export function relevantGitStatusV1(stdout: string): string {
+  return parseGitStatusV1(stdout)
+    .filter((record) => (!record.path || record.path !== '.missionspec' && !record.path.startsWith('.missionspec/')) ||
+      !!record.original && record.original !== '.missionspec' && !record.original.startsWith('.missionspec/'))
+    .map((record) => JSON.stringify([record.xy, record.path, record.original ?? null]))
+    .sort()
+    .join('\0');
+}
+
+function registerDirectoryMembership(worktreeRoot: string, baseline: Map<string, string[]>, baselineStatus: string, disallowed: readonly string[]): void {
+  registerGitObservation(`membership:${worktreeRoot}`, async () => {
+    const current = directoryMembership(worktreeRoot);
+    if (sameDirectoryMembership(baseline, current)) return;
+    const final = await runGit(worktreeRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all'], { disallowedRoots: disallowed });
+    if (relevantGitStatusV1(baselineStatus) !== relevantGitStatusV1(final.stdout)) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule working tree changed during dirty-path observation.');
+    baseline = current;
+  });
 }
 
 export interface ManagedPathObservation { stamp: string; sha256: string }

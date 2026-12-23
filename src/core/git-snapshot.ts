@@ -70,14 +70,14 @@ function isExcludedMissionSpecPath(relPosixPath: string): boolean {
   );
 }
 
-function relevantStatus(stdout: string): string {
+export function relevantStatus(stdout: string): string {
   const tokens = stdout.split('\0'), kept: string[] = [];
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!;
     if (!token) continue;
     const fields = token.split(' '), p = token.startsWith('? ') ? token.slice(2) : token.startsWith('1 ') ? fields.slice(8).join(' ') : token.startsWith('2 ') ? fields.slice(9).join(' ') : token.startsWith('u ') ? fields.slice(10).join(' ') : '';
     const original = token.startsWith('2 ') ? tokens[++i] ?? '' : '';
-    if (!isExcludedMissionSpecPath(p) && !isExcludedMissionSpecPath(original)) { kept.push(token); if (original) kept.push(original); }
+    if (!isExcludedMissionSpecPath(p) || !!original && !isExcludedMissionSpecPath(original)) { kept.push(token); if (original) kept.push(original); }
   }
   return kept.join('\0');
 }
