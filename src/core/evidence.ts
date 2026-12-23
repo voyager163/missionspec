@@ -11,7 +11,6 @@ import {
   findCleanLfsWorkingPathObservations,
   gitIndexStampSync,
   parseGitStatusV1,
-  readPinnedRegularFileInRootSync,
   resolveGitWorktreeDirs,
   resolveGitUserName,
   resolveHeadSha,
@@ -23,6 +22,7 @@ import {
 import { parseStrictJson } from './json-strict.js';
 import { listTransactionJournals } from './journal.js';
 import { withOrderedLocks } from './locks.js';
+import { type ManagedPathObservation, observeManagedPath, observeManagedSkills, verifyManagedSkills } from './managed-skills.js';
 import { validateChangeDirectory } from './planner.js';
 import {
   assertWriteCompatibility,
@@ -30,7 +30,7 @@ import {
   sha256Hex,
   writeJsonAtomicSync,
 } from './record-store.js';
-import { type ResolvedWorkspace, resolveSafeWorktreePath, resolveWorkspace, resolveWorktreeObservationPath } from './root-resolver.js';
+import { type ResolvedWorkspace, resolveWorkspace, resolveWorktreeObservationPath } from './root-resolver.js';
 import { parseAndValidateJson } from './schemas.js';
 import type {
   ApprovalRecord,
@@ -44,42 +44,6 @@ import type {
   TasksFile,
   WriterRecord,
 } from './types.js';
-
-interface ManagedPathObservation { stamp: string; sha256: string }
-interface ManagedSkillState { hashes: Map<string, string>; stamp: string | null; sha256: string | null }
-
-function observeManagedSkills(worktreeRoot: string): ManagedSkillState {
-  const hashes = new Map<string, string>();
-  const rel = '.missionspec/managed-skills.json', abs = resolveSafeWorktreePath(worktreeRoot, rel);
-  const before = workingPathStamp(abs);
-  if (!before) return { hashes, stamp: null, sha256: null };
-  if (!fs.lstatSync(abs).isFile()) return { hashes, stamp: before, sha256: null };
-  const read = readPinnedRegularFileInRootSync(worktreeRoot, rel, { required: false, label: rel });
-  const stamp = workingPathStamp(abs);
-  if (stamp !== before || !read) throw new MissionSpecError('OPERATION_FAILED', 'Managed skill manifest changed during dirty-path observation.');
-  const sha256 = sha256Hex(read.bytes);
-  try {
-    const parsed = parseStrictJson<{ files?: Array<{ path: string; sha256: string }> }>(read.bytes.toString('utf8'), abs);
-    if (Array.isArray(parsed?.files)) for (const f of parsed.files) {
-      if (f && typeof f.path === 'string' && typeof f.sha256 === 'string') hashes.set(f.path, f.sha256);
-    }
-  } catch (err: unknown) {
-    if (!(err instanceof MissionSpecError) || (err.code !== 'SCHEMA_VALIDATION_FAILED' && err.code !== 'DUPLICATE_JSON_KEY')) throw err;
-  }
-  return { hashes, stamp, sha256 };
-}
-
-function observeManagedPath(worktreeRoot: string, relPath: string): ManagedPathObservation | null {
-  const abs = resolveWorktreeObservationPath(worktreeRoot, relPath);
-  if (!abs) return null;
-  const before = workingPathStamp(abs);
-  if (!before) return null;
-  if (!fs.lstatSync(abs).isFile()) return null;
-  const read = readPinnedRegularFileInRootSync(worktreeRoot, relPath, { required: false, label: `managed:${relPath}`, hashOnly: true });
-  const stamp = workingPathStamp(abs);
-  if (stamp !== before || !read?.sha256) throw new MissionSpecError('OPERATION_FAILED', 'Managed working path changed during dirty-path observation.');
-  return { stamp, sha256: read.sha256 };
-}
 
 function isCleanMissionSpecPath(
   worktreeRoot: string,
@@ -146,11 +110,6 @@ async function getDirtyApplicationPathsWithinScope(worktreeRoot: string): Promis
     if (record.original && !cleanManaged(record.original)) dirtyPaths.push(record.original);
   }
 
-  const finalStatus = await runGit(worktreeRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all']);
-  const [endHead, endCheckout] = await Promise.all([resolveHeadSha(worktreeRoot), resolveSourceCheckout(worktreeRoot)]);
-  if (relevantDirtyStatus(res.stdout) !== relevantDirtyStatus(finalStatus.stdout) || gitIndexStampSync(dirs.gitAdminDir) !== beforeIndex || endHead !== headSha || JSON.stringify(endCheckout) !== JSON.stringify(sourceCheckout)) {
-    throw new MissionSpecError('OPERATION_FAILED', 'Git index or working tree changed during dirty-path observation.');
-  }
   const finalSubmoduleDrift = await detectSubmoduleGitlinkDrift(worktreeRoot);
   const relevantSubmodules = (paths: readonly string[]): string[] => paths.filter((p) => !isMissionSpecMetadata(p)).sort();
   if (JSON.stringify({
@@ -168,11 +127,15 @@ async function getDirtyApplicationPathsWithinScope(worktreeRoot: string): Promis
   })) {
     throw new MissionSpecError('OPERATION_FAILED', 'Git submodule state changed during dirty-path observation.');
   }
-  const finalManaged = observeManagedSkills(worktreeRoot);
-  if (finalManaged.stamp !== managed.stamp || finalManaged.sha256 !== managed.sha256) throw new MissionSpecError('OPERATION_FAILED', 'Managed skill manifest changed during dirty-path observation.');
+  const finalStatus = await runGit(worktreeRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all']);
+  const [endHead, endCheckout] = await Promise.all([resolveHeadSha(worktreeRoot), resolveSourceCheckout(worktreeRoot)]);
+  if (relevantDirtyStatus(res.stdout) !== relevantDirtyStatus(finalStatus.stdout) || gitIndexStampSync(dirs.gitAdminDir) !== beforeIndex || endHead !== headSha || JSON.stringify(endCheckout) !== JSON.stringify(sourceCheckout)) {
+    throw new MissionSpecError('OPERATION_FAILED', 'Git index or working tree changed during dirty-path observation.');
+  }
+  verifyManagedSkills(worktreeRoot, managed);
   for (const [p, observation] of managedObservations) {
     const current = observeManagedPath(worktreeRoot, p);
-    if (!current || current.stamp !== observation.stamp || current.sha256 !== observation.sha256) throw new MissionSpecError('OPERATION_FAILED', 'Managed working path changed during dirty-path observation.');
+    if (!current || current.stamp !== observation.stamp || current.sha256 !== observation.sha256) throw new MissionSpecError('OPERATION_FAILED', 'Managed working path changed during Git observation.');
   }
   for (const [p, observation] of cleanLfs) {
     const abs = resolveWorktreeObservationPath(worktreeRoot, p);

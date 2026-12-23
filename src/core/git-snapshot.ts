@@ -15,13 +15,13 @@ import {
   withGitObservationScope,
   workingPathStamp,
 } from './git-observer.js';
-import { readJsonSync, sha256Hex } from './record-store.js';
+import { observeManagedSkills, verifyManagedSkills } from './managed-skills.js';
+import { sha256Hex } from './record-store.js';
 import { resolveSafeWorktreePath, resolveWorktreeObservationPath } from './root-resolver.js';
 import type {
   CheckoutIdentity,
   IndexPathObservation,
   IndexStageEntry,
-  ManagedSkillsManifest,
   WorkingPathObservation,
 } from './types.js';
 
@@ -63,23 +63,6 @@ function isExcludedMissionSpecPath(relPosixPath: string): boolean {
     relPosixPath === '.missionspec' ||
     relPosixPath.startsWith('.missionspec/')
   );
-}
-
-function loadManagedSkillHashes(worktreeRoot: string): Map<string, string> {
-  const map = new Map<string, string>();
-  const manifestPath = path.join(worktreeRoot, '.missionspec', 'managed-skills.json');
-  if (!fs.existsSync(manifestPath)) {
-    return map;
-  }
-  try {
-    const manifest = readJsonSync<ManagedSkillsManifest>('managed-skills', manifestPath);
-    for (const entry of manifest.files) {
-      map.set(entry.path, entry.sha256);
-    }
-  } catch {
-    // Ignore unreadable manifest during snapshot
-  }
-  return map;
 }
 
 function relevantStatus(stdout: string): string {
@@ -176,7 +159,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
     detectSubmoduleGitlinkDrift(worktreeRoot, disallowedRoots, true),
   ]);
 
-  const managedSkillHashes = loadManagedSkillHashes(worktreeRoot);
+  const managed = observeManagedSkills(worktreeRoot);
 
   // Parse `git ls-files -z --stage`
   const stageEntriesByPath = new Map<string, IndexStageEntry[]>();
@@ -272,9 +255,9 @@ async function captureGitTwoLayerSnapshotWithinScope(
   // Filter untracked candidates: ignore unmodified managed skill files if uncommitted
   const untrackedPaths = new Set<string>();
   for (const p of untrackedCandidatePaths) {
-    if (!stageEntriesByPath.has(p) && managedSkillHashes.has(p)) {
+    if (!stageEntriesByPath.has(p) && managed.hashes.has(p)) {
       const obs = inspectWorkingPath(worktreeRoot, p, stamps);
-      if (obs.kind === 'regular' && obs.sha256 === managedSkillHashes.get(p)) {
+      if (obs.kind === 'regular' && obs.sha256 === managed.hashes.get(p)) {
         continue;
       }
     }
@@ -435,6 +418,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
     if (endHead !== headSha || JSON.stringify(endCheckout) !== JSON.stringify(sourceCheckout) || indexStamp() !== beforeIndex) {
       throw new MissionSpecError('OPERATION_FAILED', 'Git checkout or index changed during snapshot.');
     }
+    verifyManagedSkills(worktreeRoot, managed);
   };
   if (!verify) await verifyRepository();
   verifications.push(verifyRepository);

@@ -39,6 +39,7 @@ import type { CanonicalRequirement } from '../../src/core/types.js';
 
 const tempDirs: string[] = [];
 const realSpawn = childProcessDefault.spawn;
+const realExecFile = childProcessDefault.execFile;
 const samePath = (a: unknown, b: string) => {
   if (typeof a !== 'string') return false;
   try { return process.platform === 'win32' ? fs.realpathSync.native(a).toLowerCase() === fs.realpathSync.native(b).toLowerCase() : fs.realpathSync.native(a) === fs.realpathSync.native(b); }
@@ -1678,15 +1679,14 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub'], { cwd: parent });
     execFileSync('git', ['commit', '-m', 'register submodule'], { cwd: parent });
     execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '--recursive'], { cwd: parent });
-    const sub = resolveSafeWorktreePath(parent, 'vendor/sub'), index = resolveSafeWorktreePath(parent, '.git/index', '.git');
-    const real = fsDefault.lstatSync;
-    let indexStamps = 0, changed = false;
-    const spy = vi.spyOn(fsDefault, 'lstatSync').mockImplementation((...args) => {
-      if (samePath(args[0], index) && (new Error().stack ?? '').includes('gitIndexStampSync') && ++indexStamps === 2 && !changed) {
+    const sub = resolveSafeWorktreePath(parent, 'vendor/sub'), real = realExecFile;
+    let traversals = 0, changed = false;
+    const spy = vi.spyOn(childProcessDefault, 'execFile').mockImplementation((...args) => {
+      if (samePath(args[2]?.cwd, sub) && Array.isArray(args[1]) && args[1].includes('status') && ++traversals === 2 && !changed) {
         changed = true;
         fs.writeFileSync(path.join(sub, 'vendor/deep/seed.txt'), 'dirty\n');
       }
-      return Reflect.apply(real, fsDefault, args);
+      return Reflect.apply(real, childProcessDefault, args);
     });
     syncBuiltinESMExports();
     try {
@@ -1696,8 +1696,36 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
   });
 
-  it('revalidates managed skill contents and their manifest after the final dirty-path status', async () => {
-    for (const target of ['skill', 'manifest']) {
+  it('detects parent application drift during the final submodule traversal', async () => {
+    const origin = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(origin, 'seed.txt'), 'seed\n');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: origin });
+    execFileSync('git', ['commit', '-m', 'submodule seed'], { cwd: origin });
+    const parent = makeInitializedRepo();
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub'], { cwd: parent });
+    const file = resolveSafeWorktreePath(parent, 'seed.txt');
+    fs.writeFileSync(file, 'seed\n');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: parent });
+    execFileSync('git', ['commit', '-m', 'register submodule'], { cwd: parent });
+    const sub = resolveSafeWorktreePath(parent, 'vendor/sub'), real = realExecFile;
+    let traversals = 0, changed = false;
+    const spy = vi.spyOn(childProcessDefault, 'execFile').mockImplementation((...args) => {
+      if (samePath(args[2]?.cwd, sub) && Array.isArray(args[1]) && args[1].includes('status') && ++traversals === 2 && !changed) {
+        changed = true;
+        fs.writeFileSync(file, 'dirty\n');
+      }
+      return Reflect.apply(real, childProcessDefault, args);
+    });
+    syncBuiltinESMExports();
+    try {
+      await expect(getDirtyApplicationPaths(parent)).rejects.toThrow(/index or working tree changed/);
+      expect(changed).toBe(true);
+    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    expect(await getDirtyApplicationPaths(parent)).toEqual(['seed.txt']);
+  });
+
+  it('revalidates managed skill contents and manifests for dirty paths and snapshots', async () => {
+    for (const operation of ['dirty', 'snapshot']) for (const target of ['skill', 'manifest']) {
       const repo = makeInitializedRepo();
       fs.writeFileSync(resolveSafeWorktreePath(repo, 'seed.txt'), 'seed\n');
       execFileSync('git', ['add', 'seed.txt'], { cwd: repo });
@@ -1709,7 +1737,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       const manifest = resolveSafeWorktreePath(repo, '.missionspec/managed-skills.json');
       const writeManifest = (files: Array<{ path: string; sha256: string }>) => writeJsonAtomicSync('managed-skills', manifest, { schemaVersion: 1, packageVersion: '1.0.0', files });
       writeManifest([{ path: skill, sha256: hash }]);
-      expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+      const dirty = async () => operation === 'dirty' ? getDirtyApplicationPaths(repo) : (await captureGitTwoLayerSnapshot(repo)).dirtyPaths;
+      expect(await dirty()).toEqual([]);
       const index = resolveSafeWorktreePath(repo, '.git/index', '.git'), real = fsDefault.lstatSync;
       let indexStamps = 0, changed = false;
       const spy = vi.spyOn(fsDefault, 'lstatSync').mockImplementation((...args) => {
@@ -1722,11 +1751,44 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       });
       syncBuiltinESMExports();
       try {
-        await expect(getDirtyApplicationPaths(repo)).rejects.toThrow(/managed.*changed/i);
+        await expect(dirty()).rejects.toThrow(operation === 'snapshot' && target === 'skill' ? /working tree changed/i : /managed.*changed/i);
         expect(changed).toBe(true);
       } finally { spy.mockRestore(); syncBuiltinESMExports(); }
-      expect(await getDirtyApplicationPaths(repo)).toEqual([skill]);
+      expect(await dirty()).toEqual([skill]);
     }
+  });
+
+  it('revalidates nested managed manifests at final snapshot verification', async () => {
+    const origin = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(origin, 'seed.txt'), 'seed\n');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: origin });
+    execFileSync('git', ['commit', '-m', 'submodule seed'], { cwd: origin });
+    const parent = makeInitializedRepo();
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub'], { cwd: parent });
+    const file = resolveSafeWorktreePath(parent, 'z.txt');
+    fs.writeFileSync(file, 'parent\n');
+    execFileSync('git', ['add', 'z.txt'], { cwd: parent });
+    execFileSync('git', ['commit', '-m', 'register submodule'], { cwd: parent });
+    const sub = resolveSafeWorktreePath(parent, 'vendor/sub'), skill = '.github/skills/missionspec/SKILL.md';
+    fs.mkdirSync(path.dirname(resolveSafeWorktreePath(sub, skill)), { recursive: true });
+    fs.writeFileSync(resolveSafeWorktreePath(sub, skill), 'one\n');
+    const hash = (await import('node:crypto')).createHash('sha256').update('one\n').digest('hex');
+    const manifest = resolveSafeWorktreePath(sub, '.missionspec/managed-skills.json');
+    const writeManifest = (files: Array<{ path: string; sha256: string }>) => writeJsonAtomicSync('managed-skills', manifest, { schemaVersion: 1, packageVersion: '1.0.0', files });
+    writeManifest([{ path: skill, sha256: hash }]);
+    expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual([]);
+    const real = fsDefault.openSync;
+    let changed = false;
+    const spy = vi.spyOn(fsDefault, 'openSync').mockImplementation((...args) => {
+      if (!changed && samePath(args[0], file)) { changed = true; writeManifest([]); }
+      return Reflect.apply(real, fsDefault, args);
+    });
+    syncBuiltinESMExports();
+    try {
+      await expect(captureGitTwoLayerSnapshot(parent)).rejects.toThrow(/managed.*changed/i);
+      expect(changed).toBe(true);
+    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual(['vendor/sub']);
   });
 
   it('bounds Windows Git path batches including executable and configuration arguments', () => {
