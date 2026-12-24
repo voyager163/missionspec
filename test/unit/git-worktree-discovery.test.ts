@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
+import fsDefault from 'node:fs';
 import * as fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveGitWorktreeDirs, resolveHeadSha, resolveSourceCheckout } from '../../src/core/git-observer.js';
 import { resolveWorkspace } from '../../src/core/root-resolver.js';
 
@@ -42,6 +44,8 @@ function writeGitMarker(root: string): void {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
+  syncBuiltinESMExports();
   for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -72,6 +76,34 @@ describe('Git worktree discovery', () => {
       await expect(resolveGitWorktreeDirs(repo)).resolves.toEqual({ worktreeRoot: repo, gitAdminDir: path.join(repo, '.git') });
       await expect(resolveSourceCheckout(repo)).resolves.toEqual({ kind: 'branch', ref: 'refs/heads/main' });
     }
+  });
+
+  it('bounds enclosing repository resolution for nested registered submodules', async () => {
+    let outer = makeTempDir();
+    initRepo(outer);
+    commit(outer);
+    for (let depth = 0; depth < 3; depth++) {
+      const parent = makeTempDir();
+      initRepo(parent);
+      git(parent, ['-c', 'protocol.file.allow=always', 'submodule', 'add', outer, 'vendor/sub']);
+      git(parent, ['commit', '-m', `level ${depth}`]);
+      outer = parent;
+    }
+    git(outer, ['-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '--recursive']);
+    let deep = outer;
+    for (let depth = 0; depth < 3; depth++) deep = path.join(deep, 'vendor', 'sub');
+    const marker = path.join(outer, '.git'), real = fsDefault.lstatSync;
+    let resolutions = 0;
+    const spy = vi.spyOn(fsDefault, 'lstatSync').mockImplementation((...args) => {
+      if (typeof args[0] === 'string' && path.resolve(args[0]) === marker && (new Error().stack ?? '').includes('resolveVerifiedGitConfigRootsSync')) resolutions++;
+      return Reflect.apply(real, fsDefault, args);
+    });
+    syncBuiltinESMExports();
+    try {
+      await expect(resolveGitWorktreeDirs(deep)).resolves.toMatchObject({ worktreeRoot: deep });
+      expect(resolutions).toBeGreaterThan(0);
+      expect(resolutions).toBeLessThanOrEqual(20);
+    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
   });
 
   it.each(['objects', 'refs'] as const)('rejects a standalone Git directory missing %s without repairing it', async (entry) => {

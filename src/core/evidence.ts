@@ -120,18 +120,25 @@ async function getDirtyApplicationPathsWithinScope(worktreeRoot: string): Promis
   })) {
     throw new MissionSpecError('OPERATION_FAILED', 'Git submodule state changed during dirty-path observation.');
   }
-  const finalStatus = await runGit(worktreeRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all']);
-  const [endHead, endCheckout] = await Promise.all([resolveHeadSha(worktreeRoot), resolveSourceCheckout(worktreeRoot)]);
-  if (relevantGitStatusV1(res.stdout) !== relevantGitStatusV1(finalStatus.stdout) || gitIndexStampSync(dirs.gitAdminDir) !== beforeIndex || endHead !== headSha || JSON.stringify(endCheckout) !== JSON.stringify(sourceCheckout)) {
-    throw new MissionSpecError('OPERATION_FAILED', 'Git index or working tree changed during dirty-path observation.');
-  }
-  verifyManagedSkills(worktreeRoot, managed);
-  verifyManagedPaths(worktreeRoot, managedObservations);
-  for (const [p, observation] of cleanLfs) {
-    const abs = resolveWorktreeObservationPath(worktreeRoot, p);
-    if (!abs || workingPathStamp(abs) !== observation.stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git LFS working tree changed during dirty-path observation.');
-  }
+  const verifyParent = async (): Promise<void> => {
+    const finalStatus = await runGit(worktreeRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all']);
+    const [endHead, endCheckout] = await Promise.all([resolveHeadSha(worktreeRoot), resolveSourceCheckout(worktreeRoot)]);
+    if (relevantGitStatusV1(res.stdout) !== relevantGitStatusV1(finalStatus.stdout) || gitIndexStampSync(dirs.gitAdminDir) !== beforeIndex || endHead !== headSha || JSON.stringify(endCheckout) !== JSON.stringify(sourceCheckout)) {
+      throw new MissionSpecError('OPERATION_FAILED', 'Git index or working tree changed during dirty-path observation.');
+    }
+    verifyManagedSkills(worktreeRoot, managed);
+    verifyManagedPaths(worktreeRoot, managedObservations);
+    for (const [p, observation] of cleanLfs) {
+      const abs = resolveWorktreeObservationPath(worktreeRoot, p);
+      if (!abs || workingPathStamp(abs) !== observation.stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git LFS working tree changed during dirty-path observation.');
+    }
+  };
   await verifyGitDirtyPathObservations();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await verifyParent();
+    if (!await verifyGitDirtyPathObservations()) break;
+    if (attempt === 2) throw new MissionSpecError('OPERATION_FAILED', 'Git working tree kept changing during dirty-path observation.');
+  }
   return Array.from(new Set(dirtyPaths)).sort();
 }
 

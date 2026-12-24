@@ -169,9 +169,10 @@ async function captureGitTwoLayerSnapshotWithinScope(
     new Set([...inheritedDisallowedRoots, dirs.worktreeRoot, dirs.gitAdminDir]),
   );
   const managed = observeManagedSkills(worktreeRoot), managedObservations = new Map<string, ManagedPathObservation>();
-  const ignored = expectedWorktreeRoot ? await listIgnoredGitDirectories(dirs.worktreeRoot, disallowedRoots) : new Set<string>();
-  const membership = expectedWorktreeRoot ? directoryMembership(dirs.worktreeRoot, ignored) : null;
-  const admin = expectedWorktreeRoot ? captureGitAdminObservationsSync(dirs.worktreeRoot) : null;
+  const observeMembership = !!expectedWorktreeRoot || verify;
+  const ignored = observeMembership ? await listIgnoredGitDirectories(dirs.worktreeRoot, disallowedRoots) : new Set<string>();
+  const membership = observeMembership ? directoryMembership(dirs.worktreeRoot, ignored) : null;
+  const admin = observeMembership ? captureGitAdminObservationsSync(dirs.worktreeRoot) : null;
   const [headSha, sourceCheckout] = await Promise.all([
     resolveHeadSha(worktreeRoot, disallowedRoots),
     resolveSourceCheckout(worktreeRoot, disallowedRoots),
@@ -467,12 +468,14 @@ async function captureGitTwoLayerSnapshotWithinScope(
       observation.baseline = current;
     };
     for (const observation of memberships.values()) await verifyMembership(observation);
+    await verifyRepository();
     for (const observation of memberships.values()) {
       observation.admin();
       verifyManagedSkills(observation.worktreeRoot, observation.managed);
       verifyManagedPaths(observation.worktreeRoot, observation.managedPaths);
     }
     for (const observation of memberships.values()) await verifyMembership(observation);
+    await verifyRepository();
     for (const [abs, observation] of directories) {
       if (workingPathStamp(abs) !== observation.stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule directory changed during snapshot.');
       if (observation.stamp !== null) {

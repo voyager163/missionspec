@@ -134,14 +134,19 @@ export function withGitDirtyPathObservations<T>(operation: () => Promise<T>): Pr
 }
 
 function registerGitObservation(key: string, verification: () => void | Promise<void>): void {
-  dirtyPathVerifications.getStore()?.set(key, verification);
+  const verifications = dirtyPathVerifications.getStore();
+  if (verifications && !verifications.has(key)) verifications.set(key, verification);
 }
 
-export async function verifyGitDirtyPathObservations(): Promise<void> {
+export async function verifyGitDirtyPathObservations(): Promise<boolean> {
   const verifications = dirtyPathVerifications.getStore();
-  if (!verifications) return;
-  for (const verify of verifications.values()) await verify();
-  for (const verify of verifications.values()) await verify();
+  if (!verifications) return false;
+  let asynchronous = false;
+  for (const verify of verifications.values()) {
+    const result = verify();
+    if (result) { asynchronous = true; await result; }
+  }
+  return asynchronous;
 }
 
 export interface GitExecResult {
@@ -1078,24 +1083,22 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
       gitAdminEntryIssueSync(commonCandidate, 'objects') === null &&
       gitAdminEntryIssueSync(commonCandidate, 'refs') === null;
   };
-  if (!isCommonLayout()) {
+  let enclosing: ReturnType<typeof resolveVerifiedGitConfigRootsSync> | null = null;
+  const resolveEnclosing = (message: string): ReturnType<typeof resolveVerifiedGitConfigRootsSync> => {
+    if (enclosing) return enclosing;
     const parentWorktree = path.dirname(worktreeRoot);
-    if (parentWorktree === worktreeRoot) {
-      throw new MissionSpecError('OPERATION_FAILED', 'Gitfile target is not an authorized administrative directory.');
-    }
-    const enclosing = resolveVerifiedGitConfigRootsSync(parentWorktree);
-    if (!isRegisteredSubmoduleAdmin(enclosing, gitAdminDir)) {
+    if (parentWorktree === worktreeRoot) throw new MissionSpecError('OPERATION_FAILED', message);
+    enclosing = resolveVerifiedGitConfigRootsSync(parentWorktree);
+    return enclosing;
+  };
+  if (!isCommonLayout()) {
+    if (!isRegisteredSubmoduleAdmin(resolveEnclosing('Gitfile target is not an authorized administrative directory.'), gitAdminDir)) {
       throw new MissionSpecError('OPERATION_FAILED', 'Gitfile target is not registered under an enclosing .git/modules directory.');
     }
   }
 
   if (!commonDirRead) {
-    const parentWorktree = path.dirname(worktreeRoot);
-    if (parentWorktree === worktreeRoot) {
-      throw new MissionSpecError('OPERATION_FAILED', 'Missing commondir in linked worktree.');
-    }
-    const enclosing = resolveVerifiedGitConfigRootsSync(parentWorktree);
-    if (!isRegisteredSubmoduleAdmin(enclosing, gitAdminDir)) {
+    if (!isRegisteredSubmoduleAdmin(resolveEnclosing('Missing commondir in linked worktree.'), gitAdminDir)) {
       throw new MissionSpecError(
         'OPERATION_FAILED',
         'Gitfile without commondir is not registered under enclosing .git/modules.',
@@ -1949,12 +1952,17 @@ async function detectSubmoduleGitlinkDriftWithinScope(
     const managed = observeManagedSkills(subDir), managedObservations = new Map<string, ManagedPathObservation>();
     const ignored = dirtyPathVerifications.getStore() ? await listIgnoredGitDirectories(subDir, subDisallowed) : new Set<string>();
     const membership = dirtyPathVerifications.getStore() ? directoryMembership(subDir, ignored) : null;
+    if (dirtyPathVerifications.getStore()) {
+      registerGitObservation(`managed:${subDir}`, () => verifyManagedSkills(subDir, managed));
+      registerGitObservation(`managed-paths:${subDir}`, () => verifyManagedPaths(subDir, managedObservations));
+    }
+    const nestedDrift = await detectSubmoduleGitlinkDrift(subDir, subDisallowed, true);
     const subStatus = await runGit(
       subDir,
       ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all'],
       { disallowedRoots: subDisallowed },
     );
-    if (membership) registerDirectoryMembership(subDir, membership, subStatus.stdout, subDisallowed);
+    if (membership) registerDirectoryMembership(subDir, membership, subStatus.stdout, subDisallowed, ignored);
     const metadata = (rel: string): boolean => rel === '.missionspec' || rel.startsWith('.missionspec/');
     const records = parseGitStatusV1(subStatus.stdout).filter((record) =>
       !metadata(record.path) || !!record.original && !metadata(record.original),
@@ -1968,13 +1976,9 @@ async function detectSubmoduleGitlinkDriftWithinScope(
       if (cleanLfs.has(record.path) || record.xy === '??' && isCleanManagedSkillPath(subDir, record.path, managed.hashes, managedObservations)) continue;
       dirty = true;
     }
-    const nested = dirty ? [] : (await detectSubmoduleGitlinkDrift(subDir, subDisallowed, true)).dirtyPaths.filter((p) => !metadata(p));
+    const nested = nestedDrift.dirtyPaths.filter((p) => !metadata(p));
     verifyManagedSkills(subDir, managed);
     verifyManagedPaths(subDir, managedObservations);
-    if (dirtyPathVerifications.getStore()) {
-      registerGitObservation(`managed:${subDir}`, () => verifyManagedSkills(subDir, managed));
-      registerGitObservation(`managed-paths:${subDir}`, () => verifyManagedPaths(subDir, managedObservations));
-    }
     if (dirty || nested.length > 0) working.add(subRelPath);
   }
   return { stagedPaths: [...staged], workingPaths: [...working], dirtyPaths: [...new Set([...staged, ...working])], gitPaths: [...gitPaths], skipWorktreePaths: [...skipWorktreePaths] };
@@ -2166,6 +2170,13 @@ export async function listIgnoredGitDirectories(worktreeRoot: string, disallowed
 
 export function directoryMembership(worktreeRoot: string, ignored = new Set<string>()): Map<string, string[]> {
   const result = new Map<string, string[]>();
+  const hasGitMarker = (abs: string): boolean => {
+    try { fs.lstatSync(path.join(abs, '.git')); return true; }
+    catch (err: unknown) {
+      if (err && typeof err === 'object' && 'code' in err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return false;
+      throw err;
+    }
+  };
   const walk = (rel: string): void => {
     const abs = rel ? resolveSafeWorktreePath(worktreeRoot, rel) : worktreeRoot;
     const entries = fs.readdirSync(abs, { withFileTypes: true, encoding: 'buffer' })
@@ -2174,7 +2185,10 @@ export function directoryMembership(worktreeRoot: string, ignored = new Set<stri
         !(entry.kind === 'd' && ignored.has(rel ? `${rel}/${entry.name}` : entry.name)))
       .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     result.set(rel, entries.map((entry) => `${entry.kind}:${entry.name}`));
-    for (const entry of entries) if (entry.kind === 'd') walk(rel ? `${rel}/${entry.name}` : entry.name);
+    for (const entry of entries) if (entry.kind === 'd') {
+      const child = rel ? `${rel}/${entry.name}` : entry.name;
+      if (!hasGitMarker(path.join(abs, entry.name))) walk(child);
+    }
   };
   walk('');
   return result;
@@ -2196,14 +2210,19 @@ export function relevantGitStatusV1(stdout: string): string {
     .join('\0');
 }
 
-function registerDirectoryMembership(worktreeRoot: string, baseline: Map<string, string[]>, baselineStatus: string, disallowed: readonly string[]): void {
-  registerGitObservation(`membership:${worktreeRoot}`, async () => {
-    const ignored = await listIgnoredGitDirectories(worktreeRoot, disallowed);
+function registerDirectoryMembership(worktreeRoot: string, baseline: Map<string, string[]>, baselineStatus: string, disallowed: readonly string[], ignored: Set<string>): void {
+  registerGitObservation(`membership:${worktreeRoot}`, () => {
     const current = directoryMembership(worktreeRoot, ignored);
     if (sameDirectoryMembership(baseline, current)) return;
-    const final = await runGit(worktreeRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all'], { disallowedRoots: disallowed });
-    if (relevantGitStatusV1(baselineStatus) !== relevantGitStatusV1(final.stdout)) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule working tree changed during dirty-path observation.');
-    baseline = current;
+    return (async () => {
+      const refreshed = await listIgnoredGitDirectories(worktreeRoot, disallowed);
+      const finalMembership = directoryMembership(worktreeRoot, refreshed);
+      if (sameDirectoryMembership(baseline, finalMembership)) return;
+      const final = await runGit(worktreeRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all'], { disallowedRoots: disallowed });
+      if (relevantGitStatusV1(baselineStatus) !== relevantGitStatusV1(final.stdout)) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule working tree changed during dirty-path observation.');
+      baseline = finalMembership;
+      ignored = refreshed;
+    })();
   });
 }
 

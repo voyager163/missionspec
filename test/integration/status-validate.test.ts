@@ -1691,7 +1691,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     });
     syncBuiltinESMExports();
     try {
-      await expect(getDirtyApplicationPaths(parent)).rejects.toThrow(/submodule state changed/);
+      await expect(getDirtyApplicationPaths(parent)).rejects.toThrow(/submodule (state|working tree) changed/);
       expect(changed).toBe(true);
     } finally { spy.mockRestore(); syncBuiltinESMExports(); }
     expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
@@ -1754,6 +1754,64 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
   });
 
+  it('rechecks parent application state after asynchronous nested membership verification', async () => {
+    const origin = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(origin, '.gitignore'), '*.log\n');
+    fs.writeFileSync(resolveSafeWorktreePath(origin, 'seed.txt'), 'seed\n');
+    execFileSync('git', ['add', '.'], { cwd: origin });
+    execFileSync('git', ['commit', '-m', 'submodule seed'], { cwd: origin });
+    const parent = makeInitializedRepo();
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub'], { cwd: parent });
+    const file = resolveSafeWorktreePath(parent, 'seed.txt');
+    fs.writeFileSync(file, 'seed\n');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: parent });
+    execFileSync('git', ['commit', '-m', 'register submodule'], { cwd: parent });
+    const sub = resolveSafeWorktreePath(parent, 'vendor/sub'), real = realExecFile;
+    let parentStatuses = 0, ignoredQueries = 0, changed = false;
+    const spy = vi.spyOn(childProcessDefault, 'execFile').mockImplementation((...args) => {
+      if (samePath(args[2]?.cwd, parent) && Array.isArray(args[1]) && args[1].includes('status') && ++parentStatuses === 2) {
+        fs.writeFileSync(path.join(sub, 'ignored.log'), 'ignored\n');
+      }
+      if (samePath(args[2]?.cwd, sub) && Array.isArray(args[1]) && args[1].includes('--ignored') && ++ignoredQueries === 3 && !changed) {
+        changed = true;
+        fs.writeFileSync(file, 'dirty\n');
+      }
+      return Reflect.apply(real, childProcessDefault, args);
+    });
+    syncBuiltinESMExports();
+    try {
+      await expect(getDirtyApplicationPaths(parent)).rejects.toThrow(/index or working tree changed/);
+      expect(changed).toBe(true);
+    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+  });
+
+  it('retains the earliest nested tracked-path baseline across repeated registrations', async () => {
+    const origin = makeInitializedRepo();
+    fs.writeFileSync(resolveSafeWorktreePath(origin, 'seed.txt'), 'seed\n');
+    execFileSync('git', ['add', 'seed.txt'], { cwd: origin });
+    execFileSync('git', ['commit', '-m', 'submodule seed'], { cwd: origin });
+    const parent = makeInitializedRepo();
+    execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub'], { cwd: parent });
+    execFileSync('git', ['commit', '-m', 'register submodule'], { cwd: parent });
+    const sub = resolveSafeWorktreePath(parent, 'vendor/sub'), file = path.join(sub, 'seed.txt'), real = realExecFile;
+    let statuses = 0, changed = false;
+    const spy = vi.spyOn(childProcessDefault, 'execFile').mockImplementation((...args) => {
+      if (samePath(args[2]?.cwd, sub) && Array.isArray(args[1]) && args[1].includes('status') && ++statuses === 2 && typeof args[3] === 'function') {
+        const callback = args[3];
+        args[3] = (...values: unknown[]) => {
+          if (!changed) { changed = true; fs.writeFileSync(file, 'dirty\n'); }
+          return Reflect.apply(callback, undefined, values);
+        };
+      }
+      return Reflect.apply(real, childProcessDefault, args);
+    });
+    syncBuiltinESMExports();
+    try {
+      await expect(getDirtyApplicationPaths(parent)).rejects.toThrow(/submodule.*changed/i);
+      expect(changed).toBe(true);
+    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+  });
+
   it('revalidates empty submodule directory membership without treating ignored files as dirty', async () => {
     const origin = makeInitializedRepo();
     fs.writeFileSync(resolveSafeWorktreePath(origin, '.gitignore'), '*.log\n');
@@ -1812,7 +1870,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       const index = resolveSafeWorktreePath(repo, '.git/index', '.git'), real = fsDefault.lstatSync;
       let indexStamps = 0, changed = false;
       const spy = vi.spyOn(fsDefault, 'lstatSync').mockImplementation((...args) => {
-        if (samePath(args[0], index) && (new Error().stack ?? '').includes('gitIndexStampSync') && ++indexStamps === 2 && !changed) {
+        if (samePath(args[0], index) && (new Error().stack ?? '').includes('gitIndexStampSync') && ++indexStamps === (operation === 'snapshot' ? 3 : 2) && !changed) {
           changed = true;
           if (target === 'skill') fs.writeFileSync(resolveSafeWorktreePath(repo, skill), 'two\n');
           else writeManifest([]);
@@ -1973,6 +2031,36 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       expect(changed).toBe(true);
     } finally { spy.mockRestore(); syncBuiltinESMExports(); }
     expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual(['vendor/sub']);
+  });
+
+  it('rechecks parent index and untracked membership after nested snapshot verification', async () => {
+    for (const target of ['index', 'untracked']) {
+      const origin = makeInitializedRepo();
+      fs.writeFileSync(resolveSafeWorktreePath(origin, 'seed.txt'), 'seed\n');
+      execFileSync('git', ['add', 'seed.txt'], { cwd: origin });
+      execFileSync('git', ['commit', '-m', 'submodule seed'], { cwd: origin });
+      const parent = makeInitializedRepo();
+      execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub'], { cwd: parent });
+      const file = resolveSafeWorktreePath(parent, 'seed.txt');
+      fs.writeFileSync(file, 'seed\n');
+      execFileSync('git', ['add', 'seed.txt'], { cwd: parent });
+      execFileSync('git', ['commit', '-m', 'register submodule'], { cwd: parent });
+      const sub = resolveSafeWorktreePath(parent, 'vendor/sub'), real = realExecFile;
+      let ignoredQueries = 0, changed = false;
+      const spy = vi.spyOn(childProcessDefault, 'execFile').mockImplementation((...args) => {
+        if (samePath(args[2]?.cwd, sub) && Array.isArray(args[1]) && args[1].includes('--ignored') && ++ignoredQueries === 2 && !changed) {
+          changed = true;
+          if (target === 'index') execFileSync('git', ['update-index', '--assume-unchanged', 'seed.txt'], { cwd: parent });
+          else fs.writeFileSync(resolveSafeWorktreePath(parent, 'new.txt'), 'new\n');
+        }
+        return Reflect.apply(real, childProcessDefault, args);
+      });
+      syncBuiltinESMExports();
+      try {
+        await expect(captureGitTwoLayerSnapshot(parent)).rejects.toThrow(/checkout or index|working tree changed/i);
+        expect(changed).toBe(true);
+      } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    }
   });
 
   it('does not enumerate ignored submodule directory contents', async () => {

@@ -437,14 +437,14 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
     mode === 'pack'
       ? h.packAndStageReleaseArtifacts({ realRoot: r.root, env: r.tagEnv, stageDir: sd, packageVersion: VER, execFileImpl: ex, hooks })
       : h.prepareDownloadedStageDirSync(downloadFixture(r), sd, r.root, r.tagEnv, hooks, ex);
-  const checkoutMutation = (r: Repo, kind: 'checkout' | 'package') => {
-    const pkg = wt(r.root, PJ),
-      original = rFile(pkg),
+  const checkoutMutation = (r: Repo, kind: 'checkout' | 'package' | 'harness') => {
+    const file = wt(r.root, kind === 'harness' ? HREL : PJ),
+      original = rFile(file),
       branch = gitIn(r.root, 'symbolic-ref', '--short', 'HEAD'),
       tip = kind === 'checkout' ? gitIn(r.root, 'commit-tree', 'HEAD^{tree}', '-p', r.head, '-m', 'checkout drift') : '';
     return {
-      change: () => kind === 'checkout' ? co(r.root, '-f', '--detach', tip) : wFile(pkg, bCat([original, bufOf('\n')])),
-      restore: () => kind === 'checkout' ? co(r.root, '-f', branch) : wFile(pkg, original),
+      change: () => kind === 'checkout' ? co(r.root, '-f', '--detach', tip) : wFile(file, bCat([original, bufOf('\n')])),
+      restore: () => kind === 'checkout' ? co(r.root, '-f', branch) : wFile(file, original),
     };
   };
   const gitRefPath = (r: Repo, ref: S) => wt(r.root, `.git/${ref}`, '.git');
@@ -479,10 +479,10 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
     return { backup, nextIno };
   };
 
-  it('rejects checkout and package drift during final staging child processes', async () => {
+  it('rejects checkout, package and harness drift during final staging child processes', async () => {
     for (const mode of ['pack', 'download'] as const)
       for (const child of ['merge-base', 'HEAD'] as const)
-        for (const kind of ['checkout', 'package'] as const) {
+        for (const kind of ['checkout', 'package', 'harness'] as const) {
           const r = mkRepo(),
             sd = aTmp(`${mode}-${child}-${kind}`),
             mutation = checkoutMutation(r, kind),
@@ -510,11 +510,11 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
         }
   });
 
-  it('rejects artifact-time package drift even if the final HEAD child restores it', async () => {
-    for (const mode of ['pack', 'download'] as const) {
+  it('rejects artifact-time package and harness drift even if the final HEAD child restores it', async () => {
+    for (const [mode, kind] of [['pack', 'package'], ['pack', 'harness'], ['download', 'package'], ['download', 'harness']] as const) {
       const r = mkRepo(),
-        sd = aTmp(`${mode}-transient-package`),
-        mutation = checkoutMutation(r, 'package'),
+        sd = aTmp(`${mode}-transient-${kind}`),
+        mutation = checkoutMutation(r, kind),
         ex = r.mEx(),
         targetMerges = mode === 'pack' ? 3 : 1,
         targetHeads = mode === 'pack' ? 3 : 2;
@@ -544,10 +544,10 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
   it('rejects checkout drift during recovered-stage ancestry and HEAD verification without disturbing recovered artifacts', async () => {
     for (const mode of ['pack', 'download'] as const)
       for (const hook of [H_ABK, H_ACM])
-        for (const child of ['merge-base', 'HEAD'] as const) {
+        for (const [child, kind] of [['merge-base', 'checkout'], ['merge-base', 'harness'], ['HEAD', 'checkout'], ['HEAD', 'harness']] as const) {
           const r = mkRepo(),
-            sd = aTmp(`${mode}-${hook}-${child}`),
-            mutation = checkoutMutation(r, 'checkout'),
+            sd = aTmp(`${mode}-${hook}-${child}-${kind}`),
+            mutation = checkoutMutation(r, kind),
             ex = r.mEx(),
             { backup, nextIno } = await interruptedStage(r, mode, sd, hook),
             target = child === 'HEAD' || mode === 'pack' ? 2 : 1;
@@ -564,7 +564,7 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
             }
             return out;
           });
-          await rj(stageCheckout(rh, r, mode, sd, drift), mode === 'pack' && child === 'merge-base' ? /headCommit!=HEAD/ : /Drifted/);
+          await rj(stageCheckout(rh, r, mode, sd, drift), mode === 'pack' && child === 'merge-base' && kind === 'checkout' ? /headCommit!=HEAD/ : /Drifted/);
           be(changed, T);
           be(calls, target);
           be(packs, 0);
@@ -580,10 +580,10 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
   });
 
   it('rejects recovered-stage artifact drift even if the final HEAD subprocess restores it', async () => {
-    for (const mode of ['pack', 'download'] as const) {
+    for (const [mode, kind] of [['pack', 'package'], ['pack', 'harness'], ['download', 'package'], ['download', 'harness']] as const) {
       const r = mkRepo(),
-        sd = aTmp(`${mode}-recovered-transient-package`),
-        mutation = checkoutMutation(r, 'package'),
+        sd = aTmp(`${mode}-recovered-transient-${kind}`),
+        mutation = checkoutMutation(r, kind),
         ex = r.mEx(),
         { backup, nextIno } = await interruptedStage(r, mode, sd, H_ACM);
       let merges = 0,
@@ -615,7 +615,7 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
 
   it('rechecks the original checkout stamp under the staging lock', async () => {
     for (const mode of ['pack', 'download'] as const)
-      for (const kind of ['checkout', 'package'] as const) {
+      for (const kind of ['checkout', 'package', 'harness'] as const) {
         const r = mkRepo(),
           sd = aTmp(`${mode}-locked-${kind}`),
           mutation = checkoutMutation(r, kind),
@@ -644,6 +644,27 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
           },
         );
       }
+  });
+
+  it('fingerprints the descriptor-verified qualification harness in the checkout stamp', () => {
+    const r = mkRepo(),
+      harness = wt(r.root, HREL),
+      original = rh.checkoutStamp(r.root),
+      changed = `${H_SRC}// checkout drift\n`;
+    be(JSON.parse(original).at(-1), H_SHA);
+    wFile(harness, changed);
+    const drifted = rh.checkoutStamp(r.root);
+    ne(drifted, original);
+    be(JSON.parse(drifted).at(-1), sha(changed));
+    wFile(harness, H_SRC);
+    be(rh.checkoutStamp(r.root), original);
+    if (IS_POSIX) {
+      const outside = aTmp('outside-harness');
+      wFile(outside, H_SRC);
+      unlink(harness);
+      symlink(outside, harness);
+      th(() => rh.checkoutStamp(r.root), /Symlink is not permitted/);
+    }
   });
 
   it('tracks every symbolic ref and the terminal loose or packed OID', () => {
@@ -1663,6 +1684,7 @@ const rh = await import(RH),
   QD = 'docs/qualification',
   BF = 'v1-qualification-bundle.json',
   BREL = `${QD}/${BF}`,
+  HREL = 'scripts/run-qualification.mjs',
   SLUG = 'voyager163/missionspec',
   ORIGIN = `https://github.com/${SLUG}.git`,
   PKG_URL = `git+${ORIGIN}`,
@@ -1830,7 +1852,7 @@ const GIT_CFG = '\n[core]\nhooksPath=.git/h\n[commit]\ngpgsign=false\n[user]\nem
       digests = rh.computeArtifactDigests(tgz),
       cs = rh.formatSha256ChecksumLine(digests.sha256, TGZ);
     for (const d of sp('scripts docs/qualification .git/h')) mkDir(wt(root, d), REC);
-    wFile(wt(root, 'scripts/run-qualification.mjs'), H_SRC);
+    wFile(wt(root, HREL), H_SRC);
     wFile(wt(root, PJ), pkgJson);
     gitIn(root, 'init');
     fs.appendFileSync(wt(root, '.git/config'), GIT_CFG);
