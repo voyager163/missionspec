@@ -72,7 +72,7 @@ describe('Git worktree discovery', () => {
     initRepo(nested);
     for (const repo of [outer, nested]) {
       fs.unlinkSync(path.join(repo, '.git', 'config'));
-      expect(git(repo, ['rev-parse', '--show-toplevel'])).toBe(repo);
+      expect(path.resolve(git(repo, ['rev-parse', '--show-toplevel']))).toBe(path.resolve(repo));
       await expect(resolveGitWorktreeDirs(repo)).resolves.toEqual({ worktreeRoot: repo, gitAdminDir: path.join(repo, '.git') });
       await expect(resolveSourceCheckout(repo)).resolves.toEqual({ kind: 'branch', ref: 'refs/heads/main' });
     }

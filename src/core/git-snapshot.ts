@@ -458,7 +458,6 @@ async function captureGitTwoLayerSnapshotWithinScope(
   if (!verify) await verifyRepository();
   verifications.push(verifyRepository);
   if (verify) {
-    for (const check of verifications) await check();
     const verifyMembership = async (observation: SnapshotMembershipObservation): Promise<void> => {
       observation.ignored = await listIgnoredGitDirectories(observation.worktreeRoot, observation.disallowed);
       const current = directoryMembership(observation.worktreeRoot, observation.ignored);
@@ -467,26 +466,43 @@ async function captureGitTwoLayerSnapshotWithinScope(
       if (relevantStatus(observation.status) !== relevantStatus(final.stdout)) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule working tree changed during snapshot.');
       observation.baseline = current;
     };
-    for (const observation of memberships.values()) await verifyMembership(observation);
-    await verifyRepository();
-    for (const observation of memberships.values()) {
-      observation.admin();
-      verifyManagedSkills(observation.worktreeRoot, observation.managed);
-      verifyManagedPaths(observation.worktreeRoot, observation.managedPaths);
-    }
-    for (const observation of memberships.values()) await verifyMembership(observation);
-    await verifyRepository();
-    for (const [abs, observation] of directories) {
-      if (workingPathStamp(abs) !== observation.stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule directory changed during snapshot.');
-      if (observation.stamp !== null) {
-        const names = readSnapshotDirectory(abs).map((entry) => entry.name);
-        if (names.length !== observation.names.length || names.some((name, index) => name !== observation.names[index])) {
-          throw new MissionSpecError('OPERATION_FAILED', 'Git submodule directory changed during snapshot.');
-        }
-        if (workingPathStamp(abs) !== observation.stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule directory changed during snapshot.');
+    const verifyAdminAndManaged = (): void => {
+      for (const observation of memberships.values()) {
+        observation.admin();
+        verifyManagedSkills(observation.worktreeRoot, observation.managed);
+        verifyManagedPaths(observation.worktreeRoot, observation.managedPaths);
       }
+    };
+    for (let attempt = 0; attempt < 3; attempt++) {
+      for (const check of verifications) await check();
+      for (const observation of memberships.values()) await verifyMembership(observation);
+      await verifyRepository();
+      verifyAdminAndManaged();
+      for (const observation of memberships.values()) await verifyMembership(observation);
+      await verifyRepository();
+      verifyAdminAndManaged();
+      // Membership drift during the final parent Git command needs another full pass to classify ignored entries.
+      let membershipStable = true;
+      for (const observation of memberships.values()) {
+        if (!sameDirectoryMembership(observation.baseline, directoryMembership(observation.worktreeRoot, observation.ignored))) membershipStable = false;
+      }
+      if (!membershipStable) {
+        if (attempt === 2) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule working tree changed during snapshot.');
+        continue;
+      }
+      for (const [abs, observation] of directories) {
+        if (workingPathStamp(abs) !== observation.stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule directory changed during snapshot.');
+        if (observation.stamp !== null) {
+          const names = readSnapshotDirectory(abs).map((entry) => entry.name);
+          if (names.length !== observation.names.length || names.some((name, index) => name !== observation.names[index])) {
+            throw new MissionSpecError('OPERATION_FAILED', 'Git submodule directory changed during snapshot.');
+          }
+          if (workingPathStamp(abs) !== observation.stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule directory changed during snapshot.');
+        }
+      }
+      for (const [abs, stamp] of stamps) if (workingPathStamp(abs) !== stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git working tree changed during snapshot.');
+      break;
     }
-    for (const [abs, stamp] of stamps) if (workingPathStamp(abs) !== stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git working tree changed during snapshot.');
   }
 
   return {

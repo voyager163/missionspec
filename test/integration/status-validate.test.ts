@@ -1393,7 +1393,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.writeFileSync(resolveSafeWorktreePath(sub, 'seed.txt'), 'dirty\n');
     expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
     expect(compareGitTwoLayerSnapshot(second, await captureGitTwoLayerSnapshot(parent)).workingDriftPaths).toContain('vendor/sub');
-  });
+  }, 120000);
 
   it('snapshots untracked embedded Git repositories without trailing directory markers', async () => {
     const repo = makeInitializedRepo();
@@ -2032,6 +2032,55 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     } finally { spy.mockRestore(); syncBuiltinESMExports(); }
     expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual(['vendor/sub']);
   });
+
+  it('rechecks nested administration, managed paths, and membership after the final parent snapshot status', async () => {
+    for (const target of ['index', 'checkout', 'untracked', 'ignored', 'ignored-repeated', 'managed', 'managed-file']) {
+      const origin = makeInitializedRepo();
+      fs.writeFileSync(resolveSafeWorktreePath(origin, '.gitignore'), '*.log\n');
+      fs.writeFileSync(resolveSafeWorktreePath(origin, 'seed.txt'), 'seed\n');
+      execFileSync('git', ['add', '.'], { cwd: origin });
+      execFileSync('git', ['commit', '-m', 'submodule seed'], { cwd: origin });
+      const parent = makeInitializedRepo();
+      execFileSync('git', ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub'], { cwd: parent });
+      execFileSync('git', ['commit', '-m', 'register submodule'], { cwd: parent });
+      const sub = resolveSafeWorktreePath(parent, 'vendor/sub'), skill = '.github/skills/missionspec/SKILL.md';
+      const manifest = resolveSafeWorktreePath(sub, '.missionspec/managed-skills.json');
+      if (target === 'checkout') execFileSync('git', ['branch', 'sibling'], { cwd: sub });
+      if (target.startsWith('managed')) {
+        fs.mkdirSync(path.dirname(resolveSafeWorktreePath(sub, skill)), { recursive: true });
+        fs.writeFileSync(resolveSafeWorktreePath(sub, skill), 'one\n');
+        const hash = (await import('node:crypto')).createHash('sha256').update('one\n').digest('hex');
+        writeJsonAtomicSync('managed-skills', manifest, { schemaVersion: 1, packageVersion: '1.0.0', files: [{ path: skill, sha256: hash }] });
+      }
+      expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual([]);
+      const real = realExecFile;
+      let ignoredQueries = 0, changed = false, lastMutationQuery = 0;
+      const spy = vi.spyOn(childProcessDefault, 'execFile').mockImplementation((...args) => {
+        if (samePath(args[2]?.cwd, sub) && Array.isArray(args[1]) && args[1].includes('--ignored')) ignoredQueries++;
+        if (samePath(args[2]?.cwd, parent) && Array.isArray(args[1]) && args[1].includes('status') && ignoredQueries >= 3 &&
+          (target === 'ignored-repeated' ? ignoredQueries % 2 === 1 && lastMutationQuery !== ignoredQueries : !changed)) {
+          changed = true;
+          lastMutationQuery = ignoredQueries;
+          if (target === 'index') execFileSync('git', ['update-index', '--assume-unchanged', 'seed.txt'], { cwd: sub });
+          if (target === 'checkout') execFileSync('git', ['switch', 'sibling'], { cwd: sub });
+          if (target === 'untracked') fs.writeFileSync(path.join(sub, 'new.txt'), 'new\n');
+          if (target === 'ignored') fs.writeFileSync(path.join(sub, 'ignored.log'), 'ignored\n');
+          if (target === 'ignored-repeated') fs.writeFileSync(path.join(sub, `ignored-${ignoredQueries}.log`), 'ignored\n');
+          if (target === 'managed') writeJsonAtomicSync('managed-skills', manifest, { schemaVersion: 1, packageVersion: '1.0.0', files: [] });
+          if (target === 'managed-file') fs.writeFileSync(resolveSafeWorktreePath(sub, skill), 'two\n');
+        }
+        return Reflect.apply(real, childProcessDefault, args);
+      });
+      syncBuiltinESMExports();
+      try {
+        if (target === 'ignored') expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual([]);
+        else await expect(captureGitTwoLayerSnapshot(parent)).rejects.toThrow(/submodule.*changed|checkout or index|working tree changed|managed.*changed/i);
+        expect(changed).toBe(true);
+        if (target === 'ignored-repeated') expect(lastMutationQuery).toBe(7);
+      } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+      if (target === 'untracked') expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual(['vendor/sub']);
+    }
+  }, 120000);
 
   it('rechecks parent index and untracked membership after nested snapshot verification', async () => {
     for (const target of ['index', 'untracked']) {
