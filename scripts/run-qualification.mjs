@@ -186,7 +186,7 @@ const completedRequestBytes = (root, sha) => {
 const rememberQualificationRecord = (root, rel, bytes, validate) => {
   if (!hRl(root, rel, RTD)) wBf(root, rel, bytes, RTD, 384, false, true);
   else validate(rBy(root, rel, RTD));
-  flushQualificationTarget(root, rel, RTD);
+  flushJournalTarget(root, rel, RTD);
   /*! The record directory entry lives in the runtime parent. */
   pnD(root, RTD, RTD, (fd) => fsJ(fd, '.'));
 };
@@ -212,7 +212,7 @@ const finalizeQualificationSignature = (root, requestSha, canonicalSha, bundleSh
   if (completed !== null) rememberQualificationRequest(root, requestSha, completed);
   rememberQualificationReceipt(root, requestSha, canonicalSha, bundleSha);
   /*! An interrupted unlink may already be absent; its parent must still be flushed. */
-  if (!rmR(root, RQF, RTD, true)) flushQualificationTarget(root, RQF, RTD);
+  if (!rmR(root, RQF, RTD, true)) flushJournalTarget(root, RQF, RTD);
 };
 const signatureRequestRawMatches = (request, rawSha, harnessSha) => {
   const reconstructed = canonicalSignatureRequest(request, harnessSha),
@@ -2064,6 +2064,23 @@ ee=',
       if (durable) fsJ(fd, '.'); else fsF(fd);
       return true;
     }, durable),
+  flushJournalTarget = (r, rel, pfx, flushParent = true) => {
+    const found = wPP(r, rel, pfx, 2, (fd, leaf) => {
+      const st = ls0(leaf);
+      if (st) {
+        fIo(st, null);
+        const file = fs.openSync(leaf, O_RDWR | O_NOFOLLOW);
+        try { fs.fsyncSync(file); } finally { cl0(file); }
+      }
+      if (flushParent) fsJ(fd, st ? leaf : '.');
+      return true;
+    });
+    if (found || !flushParent) return;
+    // A missing parent may itself have been removed; flush its nearest existing ancestor without recreating it.
+    for (let parent = px.dirname(px.dirname(rel)); parent !== '.'; parent = px.dirname(parent))
+      if (pnD(r, parent, void 0, (fd) => (fsJ(fd, '.'), true), true)) return;
+    pnD(r, '', void 0, (fd) => fsJ(fd, '.'));
+  },
   cGD = (wtR) => {
     const rt0 = rlD(wtR),
       gitAbs = wtP(rt0, '.git', '.git'),
@@ -2508,7 +2525,7 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
     jr0.retire(fault);
     return lastSha;
   },
-  recEntries = (r, sg0, j, txId, expP, pfx, chkN = null, chkP = null, chkAll = null, durable = false, durableRemoval = false) => {
+  recEntries = (r, sg0, j, txId, expP, pfx, chkN = null, chkP = null, chkAll = null) => {
     const tgts = j.entries,
       isPrep = j.phase === 'prepared';
     must(
@@ -2565,13 +2582,19 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
     }
     chkAll?.(fMap, j.phase);
     for (const o of ops)
-      if (o.rm) rmR(r, o.p, pfx, durableRemoval);
+      if (o.rm) rmR(r, o.p, pfx, true);
       else {
-        wBf(r, o.p, o.b, pfx, 420, false, durable);
+        wBf(r, o.p, o.b, pfx, 420, false, true);
         must(shF(o.abs) === o.h);
       }
+    const flushed = new Set();
+    for (const { t } of sts) {
+      const parent = px.dirname(t.path);
+      flushJournalTarget(r, t.path, pfx, !flushed.has(parent));
+      flushed.add(parent);
+    }
   },
-  journalWriteForTest = async (r, ws, txId, op, tid, pairs, pfx, options) => {
+  qualificationTestRoot = (r, ws) => {
     const root = rlD(r),
       bound = TMM.get(root);
     must(!!bound && bound.outRoot === WTR && dn(root) === bound.pPath && bn(root) === bound.leaf, 'Test journal writes require a harness-allocated disposable Git repository.');
@@ -2579,6 +2602,10 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
     vDr(root, bound.dExp);
     const { gitAbs } = cGD(root);
     must(ws?.worktreeRoot === root && ws.gitAdminDir === gitAbs && mGt(ws) === pj_(gitAbs, 'missionspec'), 'Test journal workspace mismatch.');
+    return root;
+  },
+  journalWriteForTest = async (r, ws, txId, op, tid, pairs, pfx, options) => {
+    const root = qualificationTestRoot(r, ws);
     const target = qualificationTarget(op);
     must(pfx === void 0 || pfx === target.pfx, `Invalid test journal prefix for ${op}.`);
     journalTargetPrefix(op, tid, pairs, target.pfx);
@@ -2596,6 +2623,11 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
       nJC(lw, tid, txId);
       return journalWrite(root, lw, txId, op, tid, pairs, target.pfx, testOptions);
     });
+  },
+  recoverPlanJournalForTest = (r, ws, op, id) => {
+    const root = qualificationTestRoot(r, ws);
+    must([OP_POP, OP_AMEND, OP_SEED].includes(op), 'Unsupported plan recovery operation.');
+    return (op === OP_POP ? rcP : op === OP_AMEND ? rcA : rcD)(root, id);
   },
   iQO = (op) => op === OP_REQ || op === OP_SIG,
   rGJs = (mG0) =>
@@ -2820,7 +2852,6 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
         },
       );
       if (j.phase !== 'prepared') okC(ws, id);
-      fsD(wtP(r, p.dir));
     }),
   rAP = (r, ws, id, eRev, eOwn, eGen, pTxt0 = null) => {
     const p = cgP(id),
@@ -2892,7 +2923,6 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
       });
       must(cDg(r, id).revision === (j.phase === 'prepared' ? j.approvedRev : expRev));
       okC(ws, id);
-      fsD(b.changeAbs);
     }),
   dmF = (id, mode) => {
     const p = cgP(id),
@@ -5065,22 +5095,13 @@ tion package identity mismatch.',
     must(res.valid, res.errors.join('; '));
     return parsed;
   },
-  flushQualificationTarget = (r, rel, pfx) => wPP(r, rel, pfx, 0, (fd, leaf) => {
-    const st = ls0(leaf);
-    if (st) {
-      fIo(st, null);
-      const file = fs.openSync(leaf, O_RDWR | O_NOFOLLOW);
-      try { fs.fsyncSync(file); } finally { cl0(file); }
-    }
-    fsJ(fd, st ? leaf : '.');
-  }),
   cQS = (r, ws, txId, op, next, ex0 = {}, onDone = null) => {
     const { rel, pfx } = qualificationTarget(op);
     return journalWrite(r, ws, txId, op, QID, [[rel, next]], pfx, {
       extra: ([e]) => ({ priorSha256: e.priorSha256, nextSha256: e.nextSha256, ...ex0 }),
       onDone: (_stg, [s], wSha) => {
         must(wSha === s.entry.nextSha256 && sRl(r, rel) === s.entry.nextSha256);
-        if (rel === BDF) flushQualificationTarget(r, BDF, QDR);
+        if (rel === BDF) flushJournalTarget(r, BDF, QDR);
         onDone?.();
       },
     });
@@ -5092,7 +5113,7 @@ tion package identity mismatch.',
     must(isO(e) && e.priorSha256 === j.priorSha256 && e.nextSha256 === j.nextSha256);
     return { txId, entry: e };
   },
-  rQT = (r, sg0, j, rel, pfx, chkN = null, chkP = null, durable = false) => recEntries(r, sg0, j, qJE(j).txId, [rel], pfx, chkN, chkP, null, durable, durable && iQO(j.operation)),
+  rQT = (r, sg0, j, rel, pfx, chkN = null, chkP = null) => recEntries(r, sg0, j, qJE(j).txId, [rel], pfx, chkN, chkP),
   iPr = (bytes, kPm) => {
     const obj = pJs(utf8(bytes), BDF);
     must(isO(obj));
@@ -5134,8 +5155,7 @@ tion package identity mismatch.',
               att = qAt(req);
             cLP(r, lws(), req, j);
             must(sSC(req, j, j.packageJsonSha256) && ok6(hSha2) && att?.harnessScriptSha256 === j.harnessScriptSha256 && att.harnessScriptSha256 === hSha2 && jcs(att) === jcs(qAt(mSR(req, { harnessScriptSha256: hSha2 }))));
-          }, null, true);
-          flushQualificationTarget(r, RQF, RTD);
+          });
           return;
         }
         const fmt = j.priorBundleFormat ?? (j.priorSha256 === null ? 'none' : 'signed'),
@@ -5144,8 +5164,7 @@ tion package identity mismatch.',
           hSha = rHS(r);
         must(sp0(`none ${FLG} signed`).includes(fmt) && (pSha === null ? fmt === 'none' && pH === null : h6P(pSha) && (fmt === FLG ? pH === null : fmt === 'signed' && ok6(pH))));
         validateSignatureRequest(r, lws(), j, hSha, kPm);
-        rQT(r, sg0, j, BDF, QDR, (b) => cLP(r, lws(), cSg(b, hSha, kPm), j), pSha === null ? null : fmt === FLG ? (b) => must(sh2(b) === pSha && iPr(b, kPm).fmt === FLG) : (b) => cSg(b, pH, kPm), true);
-        if (j.phase === 'committing' || hRl(r, QDR)) flushQualificationTarget(r, BDF, QDR);
+        rQT(r, sg0, j, BDF, QDR, (b) => cLP(r, lws(), cSg(b, hSha, kPm), j), pSha === null ? null : fmt === FLG ? (b) => must(sh2(b) === pSha && iPr(b, kPm).fmt === FLG) : (b) => cSg(b, pH, kPm));
         if (j.phase === 'committing') {
           validateSignatureRequest(r, lws(), j, hSha, kPm);
           finalizeQualificationSignature(r, j.requestSha256, j.requestCanonicalSha256 ?? signatureRequestCanonicalSha(cSg(rBy(r, BDF, QDR), hSha, kPm), hSha), j.nextSha256, hRl(r, RQF, RTD) ? rBy(r, RQF, RTD) : null);
@@ -5244,6 +5263,7 @@ export {
   readPinnedFdFileSync,
   readQualificationFd3Manifest,
   rBy as readRegularFileNoFollowSync,
+  recoverPlanJournalForTest,
   recoverQualificationSignature as recoverQualificationSignatureWithTestKey,
   rEI as resolveLaunchedExecutableIdentitySync,
   resolveQualificationNpm,
