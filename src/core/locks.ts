@@ -32,7 +32,7 @@ export interface LockFilePayload {
 type HeldLockEntry = { kind: LockKind; rank: number; key: string; active: boolean };
 type HeldLockMap = Map<string, HeldLockEntry[]>;
 type LockContext = {
-  parent?: LockContext;
+  ancestors: readonly LockContext[];
   held: HeldLockMap;
   handles: Set<HeldLockHandle>;
   closed: boolean;
@@ -114,11 +114,12 @@ export async function acquireSingleLock(
   const activeLocksPerDir = lockContext.held;
   const reqRank = LOCK_RANK[req.kind];
   const reqKey = `${req.kind}:${req.targetId ?? ''}`;
+  const scopes = [lockContext, ...lockContext.ancestors];
   const assertOrder = () => {
-    if (lockContext.closed) {
+    if (scopes.some((scope) => scope.closed)) {
       throw new MissionSpecError('OPERATION_FAILED', 'Cannot acquire locks from an ordered lock context that has exited.');
     }
-    for (let scope: LockContext | undefined = lockContext; scope; scope = scope.parent) {
+    for (const scope of scopes) {
       for (const h of scope.held.get(missionSpecGitDir) ?? []) {
         if (h.active && (h.rank > reqRank || (h.rank === reqRank && h.key >= reqKey))) {
           throw new MissionSpecError('OPERATION_FAILED', `Lock hierarchy violation: cannot acquire ${reqKey} (rank ${reqRank}) while holding ${h.key} (rank ${h.rank}). Required order: archive -> writer -> change -> transaction.`);
@@ -244,9 +245,10 @@ export async function withOrderedLocks<T>(
     }
   }
 
-  // Keep ancestor scopes live so nested acquisitions see later parent changes.
+  // Capture live ancestors so nested acquisitions see later parent changes, but not scopes that already exited.
+  const parent = lockContextStorage.getStore();
   const scopedContext: LockContext = {
-    parent: lockContextStorage.getStore(),
+    ancestors: parent ? [parent, ...parent.ancestors].filter((scope) => !scope.closed) : [],
     held: new Map(),
     handles: new Set(),
     closed: false,
