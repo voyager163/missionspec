@@ -1835,6 +1835,7 @@ mmon-dir|--show-toplevel|--path-format=absolute --show-toplevel --git-dir'
       ...'--quiet --short|-q'.split('|').map((s) => `symbolic-ref ${s} HEAD`),
       'ls-files --stage -z',
       'ls-files -z --stage',
+      'ls-files --others --ignored --exclude-standard --directory -z',
       ...'--stage -t -z|--stage -z -t|-t --stage -z|-t -z --stage|-z --stage -t|-z -t --stage'.split('|').map((s) => `ls-files ${s}`),
       'ls-tree -r -z HEAD',
       'cat-file --batch-check',

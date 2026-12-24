@@ -1896,6 +1896,7 @@ async function detectSubmoduleGitlinkDriftWithinScope(
     } catch (err: unknown) {
       const code = err && typeof err === 'object' && 'code' in err ? err.code : '';
       if (code === 'ENOENT') {
+        registerUninitializedGitlink(subDir);
         if (!skipWorktreePaths.has(subRelPath)) working.add(subRelPath);
         continue;
       }
@@ -1916,6 +1917,7 @@ async function detectSubmoduleGitlinkDriftWithinScope(
       }
     }
     if (!subDotGitStat) {
+      registerUninitializedGitlink(subDir);
       if (fs.readdirSync(subDir).length > 0) working.add(subRelPath);
       continue;
     }
@@ -1945,7 +1947,8 @@ async function detectSubmoduleGitlinkDriftWithinScope(
     }
 
     const managed = observeManagedSkills(subDir), managedObservations = new Map<string, ManagedPathObservation>();
-    const membership = dirtyPathVerifications.getStore() ? directoryMembership(subDir) : null;
+    const ignored = dirtyPathVerifications.getStore() ? await listIgnoredGitDirectories(subDir, subDisallowed) : new Set<string>();
+    const membership = dirtyPathVerifications.getStore() ? directoryMembership(subDir, ignored) : null;
     const subStatus = await runGit(
       subDir,
       ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all'],
@@ -1968,6 +1971,10 @@ async function detectSubmoduleGitlinkDriftWithinScope(
     const nested = dirty ? [] : (await detectSubmoduleGitlinkDrift(subDir, subDisallowed, true)).dirtyPaths.filter((p) => !metadata(p));
     verifyManagedSkills(subDir, managed);
     verifyManagedPaths(subDir, managedObservations);
+    if (dirtyPathVerifications.getStore()) {
+      registerGitObservation(`managed:${subDir}`, () => verifyManagedSkills(subDir, managed));
+      registerGitObservation(`managed-paths:${subDir}`, () => verifyManagedPaths(subDir, managedObservations));
+    }
     if (dirty || nested.length > 0) working.add(subRelPath);
   }
   return { stagedPaths: [...staged], workingPaths: [...working], dirtyPaths: [...new Set([...staged, ...working])], gitPaths: [...gitPaths], skipWorktreePaths: [...skipWorktreePaths] };
@@ -2075,15 +2082,16 @@ export function workingPathStamp(absPath: string): string | null {
   }
 }
 
-function registerGitAdminObservations(state: InspectedRepoGitState): void {
+function gitAdminObservationChecks(state: InspectedRepoGitState): Map<string, () => void> {
+  const checks = new Map<string, () => void>();
   const index = gitIndexStampSync(state.gitAdminDir);
-  registerGitObservation(`index:${state.gitAdminDir}`, () => {
-    if (gitIndexStampSync(state.gitAdminDir) !== index) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule index changed during dirty-path observation.');
+  checks.set(`index:${state.gitAdminDir}`, () => {
+    if (gitIndexStampSync(state.gitAdminDir) !== index) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule index changed during Git observation.');
   });
   const registerPath = (abs: string): void => {
     const stamp = workingPathStamp(abs);
-    registerGitObservation(`admin:${abs}`, () => {
-      if (workingPathStamp(abs) !== stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule checkout changed during dirty-path observation.');
+    checks.set(`admin:${abs}`, () => {
+      if (workingPathStamp(abs) !== stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule checkout changed during Git observation.');
     });
   };
   registerPath(path.join(state.gitAdminDir, 'HEAD'));
@@ -2105,7 +2113,17 @@ function registerGitAdminObservations(state: InspectedRepoGitState): void {
     };
     walkRefs(path.join(gitDir, 'refs'));
   }
-  registerGitObservation(`config:${state.gitAdminDir}`, () => verifyConfigStampsUnchangedSync(state.configStamps));
+  checks.set(`config:${state.gitAdminDir}`, () => verifyConfigStampsUnchangedSync(state.configStamps));
+  return checks;
+}
+
+function registerGitAdminObservations(state: InspectedRepoGitState): void {
+  for (const [key, check] of gitAdminObservationChecks(state)) registerGitObservation(key, check);
+}
+
+export function captureGitAdminObservationsSync(worktreeRoot: string): () => void {
+  const checks = gitAdminObservationChecks(inspectRepositoryGitConfigSync(worktreeRoot));
+  return () => { for (const check of checks.values()) check(); };
 }
 
 function directoryIdentityStamp(abs: string): string | null {
@@ -2141,13 +2159,19 @@ function registerTrackedWorkingPaths(worktreeRoot: string, paths: Set<string>): 
   }
 }
 
-function directoryMembership(worktreeRoot: string): Map<string, string[]> {
+export async function listIgnoredGitDirectories(worktreeRoot: string, disallowed: readonly string[] = []): Promise<Set<string>> {
+  const result = await runGit(worktreeRoot, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], { disallowedRoots: disallowed });
+  return new Set(result.stdout.split('\0').filter((p) => p.endsWith('/')).map((p) => p.slice(0, -1)));
+}
+
+export function directoryMembership(worktreeRoot: string, ignored = new Set<string>()): Map<string, string[]> {
   const result = new Map<string, string[]>();
   const walk = (rel: string): void => {
     const abs = rel ? resolveSafeWorktreePath(worktreeRoot, rel) : worktreeRoot;
     const entries = fs.readdirSync(abs, { withFileTypes: true, encoding: 'buffer' })
       .map((entry) => ({ name: decodeGitPathname(entry.name), kind: entry.isSymbolicLink() ? 'l' : entry.isDirectory() ? 'd' : 'f' }))
-      .filter((entry) => entry.name !== '.git' && entry.name !== '.missionspec')
+      .filter((entry) => entry.name !== '.git' && entry.name !== '.missionspec' &&
+        !(entry.kind === 'd' && ignored.has(rel ? `${rel}/${entry.name}` : entry.name)))
       .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     result.set(rel, entries.map((entry) => `${entry.kind}:${entry.name}`));
     for (const entry of entries) if (entry.kind === 'd') walk(rel ? `${rel}/${entry.name}` : entry.name);
@@ -2156,7 +2180,7 @@ function directoryMembership(worktreeRoot: string): Map<string, string[]> {
   return result;
 }
 
-function sameDirectoryMembership(a: Map<string, string[]>, b: Map<string, string[]>): boolean {
+export function sameDirectoryMembership(a: Map<string, string[]>, b: Map<string, string[]>): boolean {
   return a.size === b.size && [...a].every(([rel, names]) => {
     const other = b.get(rel);
     return !!other && names.length === other.length && names.every((name, index) => name === other[index]);
@@ -2174,11 +2198,30 @@ export function relevantGitStatusV1(stdout: string): string {
 
 function registerDirectoryMembership(worktreeRoot: string, baseline: Map<string, string[]>, baselineStatus: string, disallowed: readonly string[]): void {
   registerGitObservation(`membership:${worktreeRoot}`, async () => {
-    const current = directoryMembership(worktreeRoot);
+    const ignored = await listIgnoredGitDirectories(worktreeRoot, disallowed);
+    const current = directoryMembership(worktreeRoot, ignored);
     if (sameDirectoryMembership(baseline, current)) return;
     const final = await runGit(worktreeRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all'], { disallowedRoots: disallowed });
     if (relevantGitStatusV1(baselineStatus) !== relevantGitStatusV1(final.stdout)) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule working tree changed during dirty-path observation.');
     baseline = current;
+  });
+}
+
+function registerUninitializedGitlink(subDir: string): void {
+  if (!dirtyPathVerifications.getStore()) return;
+  const membership = (): string | null => {
+    try {
+      const stat = fs.lstatSync(subDir);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) return `type:${stat.mode}`;
+      return `dir:${fs.readdirSync(subDir, { encoding: 'buffer' }).map(decodeGitPathname).sort().join('\0')}`;
+    } catch (err: unknown) {
+      if (err && typeof err === 'object' && 'code' in err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
+      throw err;
+    }
+  };
+  const baseline = membership();
+  registerGitObservation(`uninitialized:${subDir}`, () => {
+    if (membership() !== baseline) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule directory changed during dirty-path observation.');
   });
 }
 
