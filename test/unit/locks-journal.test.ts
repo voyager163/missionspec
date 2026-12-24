@@ -262,6 +262,168 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
     expect(fs.existsSync(changePath)).toBe(false);
   });
 
+  it('keeps ancestor locks for an entered child after an early parent rejection', async () => {
+    const dir = makeTempDir();
+    const writerPath = path.join(dir, 'locks', 'writer.lock');
+    const changePath = path.join(dir, 'locks', 'changes', 'nested.lock');
+    const transactionPath = path.join(dir, 'locks', 'transactions', 'nested.lock');
+    const childEntered = createBarrier();
+    const failParent = createBarrier();
+    const finishChild = createBarrier();
+    const failure = new Error('parent failed');
+    let child!: Promise<string>;
+
+    const parent = withOrderedLocks(dir, [{ kind: 'writer' }], async () => {
+      child = withOrderedLocks(dir, [{ kind: 'change', targetId: 'nested' }], async () => {
+        childEntered.release();
+        await finishChild.reached;
+        expect(fs.existsSync(writerPath)).toBe(true);
+        await withOrderedLocks(dir, [{ kind: 'transaction', targetId: 'nested' }], async () => {
+          expect(fs.existsSync(writerPath)).toBe(true);
+          expect(fs.existsSync(changePath)).toBe(true);
+          expect(fs.existsSync(transactionPath)).toBe(true);
+        });
+        return 'child';
+      });
+      await Promise.all([child, failParent.reached.then(() => { throw failure; })]);
+    });
+    const rejection = expect(parent).rejects.toBe(failure);
+
+    try {
+      await childEntered.reached;
+      failParent.release();
+      await rejection;
+      expect(fs.existsSync(writerPath)).toBe(true);
+      expect(fs.existsSync(changePath)).toBe(true);
+      await expect(withOrderedLocks(dir, [{ kind: 'writer' }], async () => {}, {
+        timeoutMs: 50, pollIntervalMs: 5,
+      })).rejects.toMatchObject({ code: 'RECOVERY_REQUIRED' });
+
+      finishChild.release();
+      await expect(child).resolves.toBe('child');
+      expect(fs.existsSync(writerPath)).toBe(false);
+      expect(fs.existsSync(changePath)).toBe(false);
+      expect(fs.existsSync(transactionPath)).toBe(false);
+    } finally {
+      failParent.release();
+      finishChild.release();
+      await Promise.allSettled([parent, child]);
+    }
+  });
+
+  it('retains ancestor locks for multiple active siblings and cancels a still-pending acquisition', async () => {
+    const dir = makeTempDir();
+    const writerPath = path.join(dir, 'locks', 'writer.lock');
+    const firstPath = path.join(dir, 'locks', 'changes', 'first.lock');
+    const secondPath = path.join(dir, 'locks', 'changes', 'second.lock');
+    const pendingPath = path.join(dir, 'locks', 'changes', 'pending.lock');
+    fs.mkdirSync(path.dirname(pendingPath), { recursive: true });
+    fs.writeFileSync(pendingPath, JSON.stringify({ pid: process.pid }));
+    const firstEntered = createBarrier();
+    const secondEntered = createBarrier();
+    const finishFirst = createBarrier();
+    const finishSecond = createBarrier();
+    const finishParent = createBarrier();
+    const failure = new Error('second child failed');
+    let first!: Promise<void>, second!: Promise<void>, pending!: Promise<void>;
+    let pendingEntered = false;
+
+    const parent = withOrderedLocks(dir, [{ kind: 'writer' }], async () => {
+      first = withOrderedLocks(dir, [{ kind: 'change', targetId: 'first' }], async () => {
+        firstEntered.release();
+        await finishFirst.reached;
+      });
+      second = withOrderedLocks(dir, [{ kind: 'change', targetId: 'second' }], async () => {
+        secondEntered.release();
+        await finishSecond.reached;
+        throw failure;
+      });
+      pending = withOrderedLocks(dir, [{ kind: 'change', targetId: 'pending' }], async () => {
+        pendingEntered = true;
+      }, { timeoutMs: 2000, pollIntervalMs: 5 });
+      await finishParent.reached;
+    });
+
+    try {
+      await Promise.all([firstEntered.reached, secondEntered.reached]);
+      const rejection = expect(pending).rejects.toMatchObject({
+        code: 'OPERATION_FAILED',
+        message: expect.stringMatching(/ordered lock context.*exited/i),
+      });
+      const secondRejection = expect(second).rejects.toBe(failure);
+      finishParent.release();
+      await parent;
+      await rejection;
+      expect(pendingEntered).toBe(false);
+      expect(fs.existsSync(writerPath)).toBe(true);
+
+      finishFirst.release();
+      await first;
+      expect(fs.existsSync(firstPath)).toBe(false);
+      expect(fs.existsSync(secondPath)).toBe(true);
+      expect(fs.existsSync(writerPath)).toBe(true);
+
+      finishSecond.release();
+      await secondRejection;
+      expect(fs.existsSync(secondPath)).toBe(false);
+      expect(fs.existsSync(writerPath)).toBe(false);
+    } finally {
+      finishParent.release();
+      finishFirst.release();
+      finishSecond.release();
+      await Promise.allSettled([parent, first, second, pending]);
+    }
+  });
+
+  it('retains multiple ancestor locks for an entered grandchild after intermediate scopes exit', async () => {
+    const dir = makeTempDir();
+    const archivePath = path.join(dir, 'locks', 'archive.lock');
+    const writerPath = path.join(dir, 'locks', 'writer.lock');
+    const changePath = path.join(dir, 'locks', 'changes', 'nested.lock');
+    const childEntered = createBarrier();
+    const finishChild = createBarrier();
+    const finishMiddle = createBarrier();
+    const finishOuter = createBarrier();
+    let middle!: Promise<void>, child!: Promise<void>;
+
+    const outer = withOrderedLocks(dir, [{ kind: 'archive' }], async () => {
+      middle = withOrderedLocks(dir, [{ kind: 'writer' }], async () => {
+        child = withOrderedLocks(dir, [], async () => {
+          await acquireSingleLock(dir, { kind: 'change', targetId: 'nested' });
+          childEntered.release();
+          await finishChild.reached;
+          expect(fs.existsSync(archivePath)).toBe(true);
+          expect(fs.existsSync(writerPath)).toBe(true);
+        });
+        await finishMiddle.reached;
+      });
+      await finishOuter.reached;
+    });
+
+    try {
+      await childEntered.reached;
+      finishMiddle.release();
+      await middle;
+      expect(fs.existsSync(writerPath)).toBe(true);
+      finishOuter.release();
+      await outer;
+      expect(fs.existsSync(archivePath)).toBe(true);
+      expect(fs.existsSync(writerPath)).toBe(true);
+      expect(fs.existsSync(changePath)).toBe(true);
+
+      finishChild.release();
+      await child;
+      expect(fs.existsSync(archivePath)).toBe(false);
+      expect(fs.existsSync(writerPath)).toBe(false);
+      expect(fs.existsSync(changePath)).toBe(false);
+    } finally {
+      finishMiddle.release();
+      finishOuter.release();
+      finishChild.release();
+      await Promise.allSettled([outer, middle, child]);
+    }
+  });
+
   it('tracks live grandparents without inheriting an intermediate scope that already exited', async () => {
     const dir = makeTempDir();
     const archivePath = path.join(dir, 'locks', 'archive.lock');
