@@ -267,6 +267,7 @@ const {
   BF = 'v1-qualification-bundle.json',
   QD = 'docs/qualification',
   BREL = `${QD}/${BF}`,
+  HREL = 'scripts/run-qualification.mjs',
   MF = 'release-stage-manifest.json',
   KPJ = 'package.json',
   KOWN = 'owner.json',
@@ -1082,7 +1083,7 @@ ithub.com repository',
         break;
       }
     }
-    return jcs([chain, packed?.sha256 ?? null, oid, rdFile(rt, KPJ).sha256, rdFile(rt, BREL, QD).sha256]);
+    return jcs([chain, packed?.sha256 ?? null, oid, rdFile(rt, KPJ).sha256, rdFile(rt, BREL, QD).sha256, rdFile(rt, HREL, 'scripts').sha256]);
   },
   checkoutDrifted = (rt, stamp) => {
     try {
