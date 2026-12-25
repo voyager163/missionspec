@@ -262,6 +262,88 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
     expect(fs.existsSync(changePath)).toBe(false);
   });
 
+  function nestedLocks() {
+    const dir = makeTempDir(), gates: ReturnType<typeof createBarrier>[] = [];
+    const kinds = { w: 'writer', a: 'archive', c: 'change', t: 'transaction' } as const;
+    const gate = () => { const b = createBarrier(); gates.push(b); return b; };
+    const file = (n: string) => path.join(dir, 'locks', n === 'w' ? 'writer.lock' : n === 'a' ? 'archive.lock' :
+      `${n[0] === 'c' ? 'changes' : 'transactions'}/${n.slice(2)}.lock`);
+    const state = (names: string) => {
+      for (const n of names.split(' ')) expect(fs.existsSync(file(n.replace(/^!/, '')))).toBe(!n.startsWith('!'));
+    };
+    const run = <T>(k: keyof typeof kinds | '', fn: () => Promise<T>, id?: string, timeout?: number) =>
+      withOrderedLocks(dir, k ? [{ kind: kinds[k], targetId: id }] : [], fn, timeout ? { timeoutMs: timeout, pollIntervalMs: 5 } : undefined);
+    const busy = (n: string) => {
+      fs.mkdirSync(path.dirname(file(n)), { recursive: true }); fs.writeFileSync(file(n), JSON.stringify({ pid: process.pid }));
+    };
+    const cleanup = (...jobs: (Promise<unknown> | undefined)[]) => {
+      for (const b of gates) b.release(); return Promise.allSettled(jobs);
+    };
+    return { dir, gate, state, run, busy, cleanup };
+  }
+
+  it('keeps ancestor locks for an entered child after an early parent rejection', async () => {
+    const { gate, state, run, cleanup } = nestedLocks();
+    const e = gate(), f = gate(), g = gate(), failure = new Error('parent failed');
+    let child!: Promise<string>;
+    const parent = run('w', async () => {
+      child = run('c', async () => {
+        e.release(); await g.reached; state('w');
+        await run('t', async () => { state('w c/n t/n'); }, 'n');
+        return 'child';
+      }, 'n');
+      await Promise.all([child, f.reached.then(() => { throw failure; })]);
+    });
+    try {
+      await e.reached; f.release(); await expect(parent).rejects.toBe(failure); state('w c/n');
+      await expect(run('w', async () => {}, '', 50)).rejects.toMatchObject({ code: 'RECOVERY_REQUIRED' });
+      g.release(); await expect(child).resolves.toBe('child'); state('!w !c/n !t/n');
+    } finally { await cleanup(parent, child); }
+  });
+
+  it('retains ancestor locks for active siblings and cancels a pending acquisition', async () => {
+    const { gate, state, run, busy, cleanup } = nestedLocks();
+    const e1 = gate(), e2 = gate(), f1 = gate(), f2 = gate(), fp = gate(), failure = new Error('second failed');
+    let first!: Promise<void>, second!: Promise<void>, pending!: Promise<void>, entered = false;
+    busy('c/p');
+    const parent = run('w', async () => {
+      first = run('c', async () => { e1.release(); await f1.reached; }, 'a');
+      second = run('c', async () => { e2.release(); await f2.reached; throw failure; }, 'b');
+      pending = run('c', async () => { entered = true; }, 'p', 2000);
+      await fp.reached;
+    });
+    try {
+      await Promise.all([e1.reached, e2.reached]);
+      const rejection = expect(pending).rejects.toMatchObject({
+        code: 'OPERATION_FAILED', message: expect.stringMatching(/ordered lock context.*exited/i),
+      });
+      fp.release(); await parent; await rejection; expect(entered).toBe(false); state('w');
+      f1.release(); await first; state('w c/b !c/a');
+      f2.release(); await expect(second).rejects.toBe(failure); state('!w !c/b');
+    } finally { await cleanup(parent, first, second, pending); }
+  });
+
+  it('retains ancestor locks for an entered grandchild after intermediate scopes exit', async () => {
+    const { dir, gate, state, run, cleanup } = nestedLocks();
+    const e = gate(), f = gate(), m = gate(), o = gate();
+    let middle!: Promise<void>, child!: Promise<void>;
+    const outer = run('a', async () => {
+      middle = run('w', async () => {
+        child = run('', async () => {
+          await acquireSingleLock(dir, { kind: 'change', targetId: 'n' });
+          e.release(); await f.reached; state('a w');
+        });
+        await m.reached;
+      });
+      await o.reached;
+    });
+    try {
+      await e.reached; m.release(); await middle; state('w');
+      o.release(); await outer; state('a w c/n');
+      f.release(); await child; state('!a !w !c/n');
+    } finally { await cleanup(outer, middle, child); }
+  });
+
   it('tracks live grandparents without inheriting an intermediate scope that already exited', async () => {
     const dir = makeTempDir();
     const archivePath = path.join(dir, 'locks', 'archive.lock');

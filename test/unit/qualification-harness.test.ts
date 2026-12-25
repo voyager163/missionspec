@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as qualificationHarness from '../../scripts/run-qualification.mjs';
 // @ts-expect-error -- qualification verifier is an ESM script without a declaration file
 import * as qualificationVerifier from '../../scripts/verify-qualification-bundle.mjs';
+import { canonicalizeJsonRfc8785, computeChangeDigests } from '../../src/core/digest.js';
 import { OBSERVATIONAL_GIT_CONFIG_ARGS, createObservationalGitEnv } from '../../src/core/git-observer.js';
 import { resolveSafeWorktreePath } from '../../src/core/root-resolver.js';
 
@@ -22,6 +23,7 @@ const {
   journalWriteForTest,
   compareQualificationSnapshotsForTest,
   readLockedWorkspaceIdentitySync,
+  recoverPlanJournalForTest,
   recoverQualificationSignatureWithTestKey,
   resolveQualificationNpm,
   resolveQualificationWorkspace,
@@ -36,6 +38,7 @@ const completedRequestRel = (requestSha: string) => `.missionspec/.runtime/compl
 const completedReceiptRel = (requestSha: string) => `.missionspec/.runtime/completed-qualification-signing-receipts/${requestSha}.json`;
 const harnessRel = 'scripts/run-qualification.mjs';
 const packageRel = 'package.json';
+const planId = 'demo', planDir = `.missionspec/changes/${planId}`, planNotes = '.missionspec/specs/notes.json', planProposal = `${planDir}/proposal.md`, planRequirements = `${planDir}/requirements.json`, planTasks = `${planDir}/tasks.json`;
 const worktreeId = '11111111-1111-4111-8111-111111111111';
 const tempDirs: string[] = [];
 const disposableRepos: string[] = [];
@@ -162,6 +165,57 @@ function stage(f: Awaited<ReturnType<typeof fixture>>, options: { raw?: string; 
   return { tx, journal, stagedRel, mirrorRel, journalPath, raw, next };
 }
 
+type PlanOperation = 'pop' | 'amend' | 'seed'; type PlanState = 'replacement' | 'installed' | 'installed-no-staging' | 'removal' | 'absent';
+function planFixture(f: Awaited<ReturnType<typeof fixture>>, operation: PlanOperation, phase: 'prepared' | 'committing', state: PlanState, target = operation === 'pop' ? planRequirements : operation === 'amend' ? planProposal : planNotes) {
+  const tx = crypto.randomUUID(), staging = `.missionspec/.runtime/populate-staging/${tx}`;
+  const change = (title: string) => pretty({ schemaVersion: 1, id: planId, title, createdAt: '2026-01-01T00:00:00.000Z' });
+  const req = { schemaVersion: 1, edits: [] }, requirements = pretty(req), tasks = pretty({ schemaVersion: 1, tasks: [], checks: [] });
+  const proposal = '# Recovery\n', nextProposal = '# Recovery\n\nUpdated.\n', changeRel = `${planDir}/change.json`;
+  const entries: Array<{ path: string; prior: string | null; next: string; live?: string }> = [], extra: Record<string, unknown> = {};
+  let owner: Record<string, unknown> | null = null;
+  if (operation !== 'seed') for (const [rel, bytes] of [[changeRel, change('Recovery')], [planProposal, proposal], [planRequirements, requirements], [planTasks, tasks]] as const) put(f.root, rel, bytes);
+  if (operation === 'pop') {
+    const prior = phase === 'committing' ? JSON.stringify(req) : null, live = phase === 'prepared' ? (state === 'removal' ? requirements : undefined) : state === 'replacement' ? prior ?? undefined : requirements;
+    entries.push({ path: planRequirements, prior, next: requirements, live }, { path: planTasks, prior: tasks, next: tasks, live: tasks });
+    extra.stateDigest = sha(canonicalizeJsonRfc8785([sha(change('Recovery')), null, sha(proposal)]));
+  } else if (operation === 'amend') {
+    const { revision, manifest } = computeChangeDigests(resolveSafeWorktreePath(f.root, planDir));
+    if (revision === null) throw Error('Incomplete amend fixture');
+    owner = { changeId: planId, sessionId: crypto.randomUUID(), host: 'copilot', revision, sourceCheckout: f.ws.sourceCheckout, editState: 'active', acquiredAt: '2026-01-01T00:00:00.000Z' };
+    put(f.root, `${planDir}/approval.json`, pretty({ schemaVersion: 1, changeId: planId, revision, approvedAt: '2026-01-01T00:00:00.000Z', actorLabel: 'Qualifier' }));
+    Object.assign(extra, { approvedRev: revision, owner, gen: 1, priorProposal: proposal, stateDigest: sha(canonicalizeJsonRfc8785([revision, null, owner, 1, null, manifest.filter((e) => e.path !== 'proposal.md')])) });
+    entries.push({ path: planProposal, prior: proposal, next: nextProposal, live: state === 'replacement' ? (phase === 'prepared' ? nextProposal : proposal) : (phase === 'prepared' ? proposal : nextProposal) });
+  } else {
+    extra.mode = 'aft';
+    const damagedTasks = pretty({ schemaVersion: 1, tasks: [{ id: 'T-bad', title: 'B', criteria: [], dependsOn: [] }], checks: [] });
+    const live = phase === 'prepared' ? state === 'removal' : state !== 'replacement';
+    for (const [rel, next] of [[planNotes, pretty({ schemaVersion: 1, capability: 'bad-cap', requirements: [] })], [changeRel, change('Damaged')], [planRequirements, requirements], [planTasks, damagedTasks]] as const) entries.push({ path: rel, prior: null, next, ...(live ? { live: next } : {}) });
+    if (state === 'absent') fs.mkdirSync(path.dirname(resolveSafeWorktreePath(f.root, target)), { recursive: true });
+  }
+  const writer = pretty({ schemaVersion: 1, sourceWorktreeId: f.ws.sourceWorktreeId, generation: owner === null ? 0 : 1, owner });
+  put(f.root, '.missionspec/.runtime/writer.json', writer); fs.writeFileSync(path.join(f.gitDir, 'missionspec', 'writer.json'), writer);
+  const journalEntries = entries.map(({ path: rel, prior, next, live }) => {
+    const name = path.posix.basename(rel), staged = `${staging}/next-${name}`, backup = prior === null ? null : `${staging}/backup-${name}`;
+    put(f.root, staged, next); if (backup !== null && prior !== null) put(f.root, backup, prior);
+    if (live === undefined) remove(f.root, rel); else put(f.root, rel, live);
+    if (state === 'installed-no-staging' && rel === target) remove(f.root, staged);
+    return { path: rel, priorSha256: prior === null ? null : sha(prior), nextSha256: sha(next), stagingRelPath: staged, backupRelPath: backup };
+  });
+  const journal = { schemaVersion: 1, transactionFormatVersion: 1, transactionId: tx, operation, changeId: planId, phase, sourceWorktreeId: f.ws.sourceWorktreeId, sourceCheckout: f.ws.sourceCheckout, headOid: f.ws.headOid, stagingRelDir: staging, ...extra, entries: journalEntries };
+  const journalPath = path.join(f.gitDir, 'missionspec', 'journals', `${tx}.json`), mirrorRel = `.missionspec/.runtime/journals/${tx}.json`;
+  fs.writeFileSync(journalPath, pretty(journal)); put(f.root, mirrorRel, pretty(journal));
+  const entry = entries.find((e) => e.path === target); if (!entry) throw Error(`Missing target ${target}`);
+  return { journal, journalPath, mirrorRel, staging, target: entry, staged: journalEntries.find((e) => e.path === target)!, recover: () => recoverPlanJournalForTest(f.root, f.ws, operation, planId) };
+}
+
+async function assertPlanRecovery(f: Awaited<ReturnType<typeof fixture>>, plan: ReturnType<typeof planFixture>, fault: ReturnType<typeof failFsync>, check = () => {}) {
+  try {
+    await expect(plan.recover()).rejects.toThrow(/EBADF/); expect(fault.failed()).toBe(true);
+    expect([fs.readFileSync(plan.journalPath, 'utf8'), read(f.root, plan.mirrorRel), exists(f.root, plan.staging)]).toEqual([pretty(plan.journal), pretty(plan.journal), true]);
+    check(); } finally { fault.restore(); }
+  await expect(plan.recover()).resolves.toBe(true); expect([fs.existsSync(plan.journalPath), exists(f.root, plan.mirrorRel), exists(f.root, plan.staging)]).toEqual([false, false, false]);
+}
+
 function qualificationReceipt(f: Awaited<ReturnType<typeof fixture>>, raw: string, next: string): string {
   return pretty({ schemaVersion: 1, requestSha256: sha(raw), requestCanonicalSha256: sha(canonicalizeJcs(f.request)), bundleSha256: sha(next) });
 }
@@ -193,6 +247,11 @@ function directoryFd(fd: number, directory: string): boolean {
   const stat = fs.fstatSync(fd);
   if (!stat.isDirectory() || !fs.existsSync(directory)) return false;
   const expected = fs.statSync(directory);
+  return stat.dev === expected.dev && stat.ino === expected.ino;
+}
+
+function fileFd(fd: number, file: string): boolean {
+  const stat = fs.fstatSync(fd); if (!stat.isFile() || !fs.existsSync(file)) return false; const expected = fs.statSync(file);
   return stat.dev === expected.dev && stat.ino === expected.ino;
 }
 
@@ -1142,6 +1201,43 @@ describe('qualification signature recovery', () => {
     expect(read(f.root, bundleRel)).toBe(staged.next);
     expect(exists(f.root, requestRel)).toBe(false);
     expect(fs.existsSync(staged.journalPath)).toBe(false);
+  });
+});
+
+describe('qualification plan recovery durability', () => {
+  it.each([
+    ...(['file', 'directory'] as const).flatMap((failure) => ([
+      ['pop', 'committing', 'replacement'], ['pop', 'committing', 'installed'], ['pop', 'committing', 'installed-no-staging'],
+      ['amend', 'committing', 'replacement'], ['amend', 'committing', 'installed'], ['amend', 'prepared', 'replacement'], ['amend', 'prepared', 'installed'],
+      ['seed', 'committing', 'replacement'], ['seed', 'committing', 'installed'], ['seed', 'committing', 'installed-no-staging'],
+    ] as const).map(([op, phase, state]) => [op, phase, state, failure] as const)),
+    ...(['pop', 'seed'] as const).flatMap((op) => (['removal', 'absent'] as const).map((state) => [op, 'prepared', state, 'directory'] as const)),
+  ] as const)('preserves %s %s recovery in the %s state when the target %s cannot be flushed', async (operation, phase, state, failure) => {
+    const f = await fixture(), plan = planFixture(f, operation, phase, state);
+    const target = resolveSafeWorktreePath(f.root, plan.target.path), parent = path.dirname(target), expected = phase === 'committing' ? plan.target.next : operation === 'amend' ? plan.target.prior : null;
+    const fault = failFsync((fd) => {
+      if (process.cwd() !== parent) return false;
+      if (failure === 'file') return fs.fstatSync(fd).isFile() && (state === 'replacement' ? !fileFd(fd, target) : fileFd(fd, target));
+      return directoryFd(fd, parent) && (fs.existsSync(target) ? fs.readFileSync(target, 'utf8') : null) === expected;
+    });
+    await assertPlanRecovery(f, plan, fault, () => {
+      expect(exists(f.root, plan.staged.stagingRelPath) ? read(f.root, plan.staged.stagingRelPath) : null).toBe(state === 'installed-no-staging' ? null : plan.target.next);
+      if (plan.staged.backupRelPath !== null) expect(read(f.root, plan.staged.backupRelPath)).toBe(plan.target.prior);
+      expect(exists(f.root, plan.target.path) ? read(f.root, plan.target.path) : null).toBe(state === 'replacement' && failure === 'file' ? plan.target.live ?? null : expected);
+    });
+    expect(exists(f.root, plan.target.path) ? read(f.root, plan.target.path) : null).toBe(expected);
+  });
+
+  it('strictly flushes the seed change directory as well as the specs directory', async () => {
+    const f = await fixture(), plan = planFixture(f, 'seed', 'committing', 'installed', `${planDir}/change.json`), parent = path.dirname(resolveSafeWorktreePath(f.root, plan.target.path));
+    await assertPlanRecovery(f, plan, failFsync((fd) => process.cwd() === parent && directoryFd(fd, parent)));
+  });
+
+  it('flushes the nearest existing ancestor when a prepared seed target parent is already absent', async () => {
+    const f = await fixture(), plan = planFixture(f, 'seed', 'prepared', 'absent');
+    fs.rmdirSync(resolveSafeWorktreePath(f.root, '.missionspec/specs')); const parent = resolveSafeWorktreePath(f.root, '.missionspec');
+    await assertPlanRecovery(f, plan, failFsync((fd) => process.cwd() === parent && directoryFd(fd, parent)), () => expect(exists(f.root, '.missionspec/specs')).toBe(false));
+    expect(exists(f.root, '.missionspec/specs')).toBe(false);
   });
 });
 
