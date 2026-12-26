@@ -14,8 +14,11 @@
 
 <p align="center">
   <a href="https://github.com/voyager163/missionspec/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/voyager163/missionspec/ci.yml?branch=develop&label=CI" alt="CI Status" /></a>
+  <a href="https://github.com/voyager163/missionspec/actions/workflows/ai-code-review.yml"><img src="https://img.shields.io/badge/Code_Review_Findings_Fixed-396%2F396_(0_dismissed)-047857" alt="Code Review Findings Fixed: 396/396 (0 dismissed)" /></a>
+  <a href="https://github.com/voyager163/missionspec/security/dependabot"><img src="https://img.shields.io/badge/Vulnerabilities_Fixed-6%2F6_(0_open)-047857" alt="Vulnerabilities Fixed: 6/6 (0 open)" /></a>
   <a href="https://www.npmjs.com/package/@msn-control/missionspec"><img src="https://img.shields.io/npm/v/@msn-control/missionspec?label=npm" alt="npm version" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D22.0.0-047857" alt="Node.js >= 22.0.0" />
+  <img src="https://img.shields.io/badge/git-%3E%3D2.46.0-047857" alt="Git >= 2.46.0" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue" alt="License: GPL-3.0-only" /></a>
 </p>
 
@@ -208,16 +211,16 @@ MissionSpec installs **eight first-party agent skills** into your configured hos
 
 ## Supported Clients
 
-MissionSpec supports three host installer families (`copilot`, `codex`, `claude`) across six target client surfaces. All six clients are qualified via `pnpm qualify` ([`docs/qualification/v1-qualification-bundle.json`](./docs/qualification/v1-qualification-bundle.json)):
+Run `pnpm build && pnpm qualify:test` for automated checks of six simulated adapters, not live clients. Reserve interactive `pnpm qualify` for a stable release candidate. Only that run can request a [signed bundle](./docs/qualification/v1-qualification-bundle.json).
 
 | Client Surface | Installer Family | Skill Installation Path | Modes Supported | v1 Qualification Status |
 |---|---|---|---|---|
-| **GitHub Copilot CLI** | `copilot` | `.github/skills/<skill>/SKILL.md` | Local Coding | Qualified (`1.0.124-3`) |
-| **Codex CLI** | `codex` | `.agents/skills/<skill>/SKILL.md` | Local Coding | Qualified (`0.177.4`) |
-| **Claude Code (CLI)** | `claude` | `.claude/skills/<skill>/SKILL.md` | Local Coding | Qualified (`2.1.332`) |
-| **GitHub Copilot app** | `copilot` | `.github/skills/<skill>/SKILL.md` + `MISSIONSPEC.md` | Local Coding & Spec Lookup | Qualified (`1.7.0`) |
-| **ChatGPT Desktop** | `codex` | `.agents/skills/<skill>/SKILL.md` + `MISSIONSPEC.md` | Local Coding (Codex) & Lookup (Work) | Qualified (`26.1209.41427`) |
-| **Claude Desktop** | `claude` | `.claude/skills/<skill>/SKILL.md` + `MISSIONSPEC.md` | Local Coding (Code) & Lookup (Cowork) | Qualified (`19.9903.1`) |
+| **GitHub Copilot CLI** | `copilot` | `.github/skills/<skill>/SKILL.md` | Local Coding | Simulated |
+| **Codex CLI** | `codex` | `.agents/skills/<skill>/SKILL.md` | Local Coding | Simulated |
+| **Claude Code (CLI)** | `claude` | `.claude/skills/<skill>/SKILL.md` | Local Coding | Simulated |
+| **GitHub Copilot app** | `copilot` | `.github/skills/<skill>/SKILL.md` + `MISSIONSPEC.md` | Local Coding & Spec Lookup | Simulated |
+| **ChatGPT Desktop** | `codex` | `.agents/skills/<skill>/SKILL.md` + `MISSIONSPEC.md` | Local Coding (Codex) & Lookup (Work) | Simulated |
+| **Claude Desktop** | `claude` | `.claude/skills/<skill>/SKILL.md` + `MISSIONSPEC.md` | Local Coding (Code) & Lookup (Cowork) | Simulated |
 
 ---
 

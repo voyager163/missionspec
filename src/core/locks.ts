@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -28,7 +29,84 @@ export interface LockFilePayload {
   acquiredAt: string;
 }
 
-const activeLocksPerDir = new Map<string, Array<{ kind: LockKind; rank: number; key: string }>>();
+type HeldLockEntry = { kind: LockKind; rank: number; key: string; active: boolean };
+type HeldLockMap = Map<string, HeldLockEntry[]>;
+type LockContext = {
+  ancestors: readonly LockContext[];
+  inheritedClosed: Map<string, Set<LockContext>>;
+  protectedAncestors: Map<string, Set<LockContext>>;
+  dependents: Map<string, Set<LockContext>>;
+  held: HeldLockMap;
+  handles: Map<HeldLockHandle, string>;
+  deferred: Set<HeldLockHandle>;
+  entered: boolean;
+  // Callback exit cancels pending acquisitions immediately; retained handles can outlive it.
+  closed: boolean;
+};
+
+const lockContextStorage = new AsyncLocalStorage<LockContext>();
+
+function closedContextError(): MissionSpecError {
+  return new MissionSpecError('OPERATION_FAILED', 'Cannot acquire locks from an ordered lock context that has exited.');
+}
+
+function getLockContext(): LockContext {
+  const context = lockContextStorage.getStore();
+  if (!context) throw new MissionSpecError('OPERATION_FAILED', 'Standalone locks require an ordered lock context.');
+  return context;
+}
+
+function addContext(map: Map<string, Set<LockContext>>, directory: string, context: LockContext): void {
+  const contexts = map.get(directory) ?? new Set<LockContext>();
+  contexts.add(context);
+  map.set(directory, contexts);
+}
+
+function protectedClosedAncestors(parent: LockContext): Map<string, Set<LockContext>> {
+  const inherited = new Map<string, Set<LockContext>>();
+  for (const sources of [parent.protectedAncestors, parent.inheritedClosed]) {
+    for (const [directory, ancestors] of sources) {
+      for (const ancestor of ancestors) {
+        if (ancestor.closed) addContext(inherited, directory, ancestor);
+      }
+    }
+  }
+  return inherited;
+}
+
+function isProtected(context: LockContext, directory: string, ancestor: LockContext): boolean {
+  return context.protectedAncestors.get(directory)?.has(ancestor) === true
+    || context.inheritedClosed.get(directory)?.has(ancestor) === true;
+}
+
+function registerDependents(context: LockContext, directory: string): void {
+  for (const ancestor of context.ancestors) {
+    if (ancestor.closed && !isProtected(context, directory, ancestor)) continue;
+    if (context.protectedAncestors.get(directory)?.has(ancestor)) continue;
+    addContext(context.protectedAncestors, directory, ancestor);
+    addContext(ancestor.dependents, directory, context);
+  }
+}
+
+function unregisterDependents(context: LockContext): void {
+  for (const [directory, ancestors] of context.protectedAncestors) {
+    for (const ancestor of ancestors) {
+      const dependents = ancestor.dependents.get(directory);
+      dependents?.delete(context);
+      if (dependents?.size === 0) {
+        ancestor.dependents.delete(directory);
+        releaseAvailableHandles(ancestor, directory);
+      }
+    }
+  }
+}
+
+function releaseAvailableHandles(context: LockContext, directory?: string): void {
+  for (const [handle, handleDirectory] of Array.from(context.handles).reverse()) {
+    if (directory !== undefined && directory !== handleDirectory) continue;
+    if (context.closed || context.deferred.has(handle)) handle.release();
+  }
+}
 
 function isPidAlive(pid: number): boolean {
   if (pid <= 0) return false;
@@ -39,6 +117,15 @@ function isPidAlive(pid: number): boolean {
     const code = (err as { code?: string }).code;
     return code === 'EPERM';
   }
+}
+
+function lockRoot(dir: string): string {
+  const absolute = path.resolve(dir);
+  const root = path.join(fs.realpathSync.native(path.dirname(absolute)), path.basename(absolute));
+  const stat = fs.lstatSync(root, { throwIfNoEntry: false });
+  if (!stat) return root;
+  if (!stat.isDirectory()) throw new MissionSpecError('INVALID_PATH', 'Expected a non-symlink lock directory.');
+  return fs.realpathSync.native(root);
 }
 
 export function resolveLockFilePath(missionSpecGitDir: string, req: LockRequest): string {
@@ -85,7 +172,7 @@ export interface HeldLockHandle {
 }
 
 export async function acquireSingleLock(
-  missionSpecGitDir: string,
+  directory: string,
   req: LockRequest,
   options: AcquireLockOptions = {},
 ): Promise<HeldLockHandle> {
@@ -93,18 +180,30 @@ export async function acquireSingleLock(
   const pollIntervalMs = options.pollIntervalMs ?? 25;
   const reclaimDeadPid = options.reclaimDeadPid ?? true;
 
-  // Enforce lock acquisition order within the current process
-  const held = activeLocksPerDir.get(missionSpecGitDir) ?? [];
+  // Enforce lock acquisition order within the current async execution context
+  const lockContext = getLockContext();
+  const missionSpecGitDir = lockRoot(directory);
+  const activeLocksPerDir = lockContext.held;
   const reqRank = LOCK_RANK[req.kind];
   const reqKey = `${req.kind}:${req.targetId ?? ''}`;
-  for (const h of held) {
-    if (h.rank > reqRank || (h.rank === reqRank && h.key >= reqKey)) {
-      throw new MissionSpecError(
-        'OPERATION_FAILED',
-        `Lock hierarchy violation: cannot acquire ${reqKey} (rank ${reqRank}) while holding ${h.key} (rank ${h.rank}). Required order: archive -> writer -> change -> transaction.`,
-      );
+  const scopes = [lockContext, ...lockContext.ancestors];
+  // A scope that exits while this acquisition waits still cancels it, even if a different lock protects it.
+  const openAtStart = new Set(scopes.filter((scope) => !scope.closed));
+  const assertOrder = () => {
+    if (lockContext.closed || scopes.some((scope) => scope.closed && (
+      openAtStart.has(scope) || !isProtected(lockContext, missionSpecGitDir, scope)
+    ))) {
+      throw closedContextError();
     }
-  }
+    for (const scope of scopes) {
+      for (const h of scope.held.get(missionSpecGitDir) ?? []) {
+        if (h.active && (h.rank > reqRank || (h.rank === reqRank && h.key >= reqKey))) {
+          throw new MissionSpecError('OPERATION_FAILED', `Lock hierarchy violation: cannot acquire ${reqKey} (rank ${reqRank}) while holding ${h.key} (rank ${h.rank}). Required order: archive -> writer -> change -> transaction.`);
+        }
+      }
+    }
+  };
+  assertOrder();
 
   const lockPath = resolveLockFilePath(missionSpecGitDir, req);
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
@@ -121,6 +220,7 @@ export async function acquireSingleLock(
   const deadline = Date.now() + timeoutMs;
 
   while (true) {
+    assertOrder();
     try {
       const fd = fs.openSync(lockPath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o600);
       try {
@@ -130,20 +230,28 @@ export async function acquireSingleLock(
         fs.closeSync(fd);
       }
 
-      const nextHeld = [...(activeLocksPerDir.get(missionSpecGitDir) ?? []), { kind: req.kind, rank: reqRank, key: reqKey }];
+      const entry = { kind: req.kind, rank: reqRank, key: reqKey, active: true };
+      const nextHeld = [...(activeLocksPerDir.get(missionSpecGitDir) ?? []), entry];
       activeLocksPerDir.set(missionSpecGitDir, nextHeld);
 
       let released = false;
-      return {
+      const handle: HeldLockHandle = {
         lockPath,
         lockId,
         release: () => {
           if (released) return;
+          if (lockContext.dependents.get(missionSpecGitDir)?.size) {
+            lockContext.deferred.add(handle);
+            return;
+          }
+          lockContext.deferred.delete(handle);
           released = true;
+          entry.active = false;
+          lockContext.handles.delete(handle);
           const currentHeld = activeLocksPerDir.get(missionSpecGitDir) ?? [];
           activeLocksPerDir.set(
             missionSpecGitDir,
-            currentHeld.filter((item) => item.key !== reqKey),
+            currentHeld.filter((item) => item !== entry),
           );
           try {
             if (fs.existsSync(lockPath)) {
@@ -158,6 +266,9 @@ export async function acquireSingleLock(
           }
         },
       };
+      lockContext.handles.set(handle, missionSpecGitDir);
+      if (lockContext.entered) registerDependents(lockContext, missionSpecGitDir);
+      return handle;
     } catch (err: unknown) {
       const code = (err as { code?: string }).code;
       if (code !== 'EEXIST') {
@@ -195,7 +306,7 @@ export async function acquireSingleLock(
 }
 
 export async function withOrderedLocks<T>(
-  missionSpecGitDir: string,
+  directory: string,
   requests: readonly LockRequest[],
   fn: () => Promise<T>,
   options?: AcquireLockOptions,
@@ -216,18 +327,47 @@ export async function withOrderedLocks<T>(
     }
   }
 
-  const handles: HeldLockHandle[] = [];
-  try {
-    for (const req of requests) {
-      const h = await acquireSingleLock(missionSpecGitDir, req, options);
-      handles.push(h);
+  // Capture live ancestors and closed ancestors still protected by an active parent.
+  const missionSpecGitDir = lockRoot(directory);
+  const parent = lockContextStorage.getStore();
+  const inherited = parent && !parent.closed ? protectedClosedAncestors(parent) : new Map<string, Set<LockContext>>();
+  const inheritedScopes = new Set(Array.from(inherited.values()).flatMap((scopes) => Array.from(scopes)));
+  const scopedContext: LockContext = {
+    ancestors: parent ? [parent, ...parent.ancestors].filter((scope) => !scope.closed || inheritedScopes.has(scope)) : [],
+    inheritedClosed: inherited,
+    protectedAncestors: new Map(),
+    dependents: new Map(),
+    held: new Map(),
+    handles: new Map(),
+    deferred: new Set(),
+    entered: false,
+    closed: false,
+  };
+
+  return await lockContextStorage.run(scopedContext, async () => {
+    try {
+      for (const req of requests) {
+        await acquireSingleLock(missionSpecGitDir, req, options);
+      }
+      if (scopedContext.ancestors.some((scope) => scope.closed && !scopedContext.inheritedClosed.get(missionSpecGitDir)?.has(scope))) {
+        throw closedContextError();
+      }
+      // Acquiring requests alone must not protect ancestors: a pending child must still be cancelable.
+      scopedContext.entered = true;
+      for (const [directory, locks] of scopedContext.held) {
+        if (locks.some((lock) => lock.active)) registerDependents(scopedContext, directory);
+      }
+      return await fn();
+    } finally {
+      scopedContext.closed = true;
+      scopedContext.entered = false;
+      try {
+        releaseAvailableHandles(scopedContext);
+      } finally {
+        unregisterDependents(scopedContext);
+      }
     }
-    return await fn();
-  } finally {
-    for (let i = handles.length - 1; i >= 0; i--) {
-      handles[i]?.release();
-    }
-  }
+  });
 }
 
 /**

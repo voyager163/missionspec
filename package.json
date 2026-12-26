@@ -47,6 +47,7 @@
     "test:watch": "vitest",
     "test:pack": "node scripts/pack-smoke.mjs",
     "qualify": "node scripts/run-qualification.mjs",
+    "qualify:test": "node scripts/run-qualification.mjs --test-only",
     "qualify:verify": "node scripts/verify-qualification-bundle.mjs docs/qualification/v1-qualification-bundle.json",
     "assets:render": "node scripts/render-assets.mjs"
   },
@@ -68,7 +69,6 @@
   },
   "pnpm": {
     "overrides": {
-      "@vitest/mocker": ">=4.1.12",
       "tinypool": ">=2.1.2"
     }
   },

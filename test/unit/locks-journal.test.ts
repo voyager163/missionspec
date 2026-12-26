@@ -21,6 +21,12 @@ function makeTempDir(): string {
   return dir;
 }
 
+function createBarrier(): { reached: Promise<void>; release: () => void } {
+  let release!: () => void;
+  const reached = new Promise<void>((resolve) => { release = resolve; });
+  return { reached, release };
+}
+
 afterEach(() => {
   faultInjector.clearAll();
   while (tempDirs.length > 0) {
@@ -56,6 +62,436 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
         async () => {},
       ),
     ).rejects.toThrow(/Lock requests must be ordered/);
+  });
+
+  it('invalidates inherited locks in deferred nested async contexts', async () => {
+    const dir = makeTempDir();
+    let release!: () => void, deferred!: Promise<void>;
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+    await withOrderedLocks(dir, [{ kind: 'writer' }], async () => {
+      await withOrderedLocks(dir, [{ kind: 'change', targetId: 'nested' }], async () => {
+        deferred = barrier.then(() => withOrderedLocks(dir, [{ kind: 'archive' }], async () => {}));
+      });
+    });
+    release();
+    await expect(deferred).resolves.toBeUndefined();
+  });
+
+  it('isolates standalone locks from unrelated ordered operations but enforces nested order', async () => {
+    const dir = makeTempDir();
+    await expect(acquireSingleLock(dir, { kind: 'writer' })).rejects.toThrow(/ordered lock context/);
+    await withOrderedLocks(dir, [], async () => {
+      const held = await acquireSingleLock(dir, { kind: 'writer' });
+      await expect(acquireSingleLock(dir, { kind: 'archive' })).rejects.toThrow(/hierarchy/);
+      held.release();
+    });
+    await withOrderedLocks(dir, [{ kind: 'writer' }], async () => {
+      await expect(withOrderedLocks(dir, [{ kind: 'archive' }], async () => {})).rejects.toThrow(/hierarchy/);
+    });
+    let release!: () => void, started!: () => void;
+    const gate = new Promise<void>((r) => { release = r; }), ready = new Promise<void>((r) => { started = r; });
+    const held = withOrderedLocks(dir, [{ kind: 'writer' }], async () => { started(); await gate; });
+    await ready;
+    await expect(withOrderedLocks(dir, [{ kind: 'archive' }], async () => {})).resolves.toBeUndefined();
+    release(); await held;
+  });
+
+  it('releases manually acquired locks when an empty ordered context throws', async () => {
+    const dir = makeTempDir();
+    const lockPath = path.join(dir, 'locks', 'writer.lock');
+    const failure = new Error('callback failed');
+
+    await expect(withOrderedLocks(dir, [], async () => {
+      const writer = await acquireSingleLock(dir, { kind: 'writer' });
+      expect(writer.lockPath).toBe(fs.realpathSync.native(lockPath));
+      expect(fs.existsSync(lockPath)).toBe(true);
+      throw failure;
+    })).rejects.toBe(failure);
+
+    await expect(withOrderedLocks(dir, [{ kind: 'writer' }], async () => {
+      expect(fs.existsSync(lockPath)).toBe(true);
+    }, { timeoutMs: 100, pollIntervalMs: 5 })).resolves.toBeUndefined();
+    expect(fs.existsSync(lockPath)).toBe(false);
+  });
+
+  it('releases mixed locks in reverse acquisition order and skips explicit releases', async () => {
+    const dir = makeTempDir();
+    const archivePath = path.join(dir, 'locks', 'archive.lock');
+    const writerPath = path.join(dir, 'locks', 'writer.lock');
+    const firstPath = path.join(dir, 'locks', 'changes', 'a.lock');
+    const secondPath = path.join(dir, 'locks', 'changes', 'b.lock');
+    const releases: string[] = [];
+
+    await withOrderedLocks(dir, [{ kind: 'archive' }], async () => {
+      const writer = await acquireSingleLock(dir, { kind: 'writer' });
+      const first = await acquireSingleLock(dir, { kind: 'change', targetId: 'a' });
+      const second = await acquireSingleLock(dir, { kind: 'change', targetId: 'b' });
+      const releaseWriter = writer.release;
+      const releaseFirst = first.release;
+      const releaseSecond = second.release;
+      writer.release = () => {
+        releases.push('writer');
+        expect(fs.existsSync(archivePath)).toBe(true);
+        expect(fs.existsSync(secondPath)).toBe(false);
+        releaseWriter();
+      };
+      first.release = () => {
+        releases.push('first');
+        releaseFirst();
+      };
+      second.release = () => {
+        releases.push('second');
+        expect(fs.existsSync(writerPath)).toBe(true);
+        releaseSecond();
+      };
+
+      first.release();
+      expect(fs.existsSync(firstPath)).toBe(false);
+    });
+
+    expect(releases).toEqual(['first', 'second', 'writer']);
+    expect(fs.existsSync(archivePath)).toBe(false);
+    expect(fs.existsSync(writerPath)).toBe(false);
+    expect(fs.existsSync(secondPath)).toBe(false);
+  });
+
+  it('releases manual locks only in their owning nested context', async () => {
+    const dir = makeTempDir();
+    const archivePath = path.join(dir, 'locks', 'archive.lock');
+    const writerPath = path.join(dir, 'locks', 'writer.lock');
+    const failure = new Error('nested callback failed');
+
+    await withOrderedLocks(dir, [], async () => {
+      await acquireSingleLock(dir, { kind: 'archive' });
+      await expect(withOrderedLocks(dir, [], async () => {
+        await acquireSingleLock(dir, { kind: 'writer' });
+        throw failure;
+      })).rejects.toBe(failure);
+      expect(fs.existsSync(archivePath)).toBe(true);
+      expect(fs.existsSync(writerPath)).toBe(false);
+      await withOrderedLocks(dir, [{ kind: 'writer' }], async () => {}, { timeoutMs: 100, pollIntervalMs: 5 });
+    });
+
+    expect(fs.existsSync(archivePath)).toBe(false);
+  });
+
+  it('rejects a deferred manual acquisition after its ordered context exits', async () => {
+    const dir = makeTempDir();
+    let release!: () => void, deferred!: Promise<unknown>;
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+
+    await withOrderedLocks(dir, [], async () => {
+      deferred = barrier.then(() => acquireSingleLock(dir, { kind: 'writer' }));
+    });
+    release();
+    await expect(deferred).rejects.toThrow(/ordered lock context.*exited/i);
+
+    await expect(withOrderedLocks(dir, [{ kind: 'writer' }], async () => {}, {
+      timeoutMs: 100,
+      pollIntervalMs: 5,
+    })).resolves.toBeUndefined();
+  });
+
+  it('rejects a contended manual acquisition if its ordered context exits while waiting', async () => {
+    const dir = makeTempDir();
+    const lockPath = path.join(dir, 'locks', 'writer.lock');
+    fs.mkdirSync(path.dirname(lockPath), { recursive: true });
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid }));
+    let release!: () => void, started!: () => void, deferred!: Promise<unknown>;
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+    const ready = new Promise<void>((resolve) => { started = resolve; });
+
+    const ordered = withOrderedLocks(dir, [], async () => {
+      deferred = acquireSingleLock(dir, { kind: 'writer' }, { timeoutMs: 1000, pollIntervalMs: 5 });
+      started();
+      await barrier;
+    });
+    await ready;
+    const rejection = expect(deferred).rejects.toThrow(/ordered lock context.*exited/i);
+    release();
+    await ordered;
+    fs.unlinkSync(lockPath);
+    await rejection;
+    await expect(withOrderedLocks(dir, [{ kind: 'writer' }], async () => {}, {
+      timeoutMs: 100,
+      pollIntervalMs: 5,
+    })).resolves.toBeUndefined();
+  });
+
+  it('rejects a contended nested acquisition when its parent exits but allows fresh work after exit', async () => {
+    const dir = makeTempDir();
+    const writerPath = path.join(dir, 'locks', 'writer.lock');
+    const changePath = path.join(dir, 'locks', 'changes', 'nested.lock');
+    fs.mkdirSync(path.dirname(changePath), { recursive: true });
+    fs.writeFileSync(changePath, JSON.stringify({ pid: process.pid }));
+
+    const started = createBarrier();
+    const parentExit = createBarrier();
+    const freshGate = createBarrier();
+    let nested!: Promise<string>;
+    let fresh!: Promise<string>;
+    let nestedEntered = false;
+
+    const parent = withOrderedLocks(dir, [{ kind: 'writer' }], async () => {
+      nested = withOrderedLocks(dir, [{ kind: 'change', targetId: 'nested' }], async () => {
+        nestedEntered = true;
+        return 'nested';
+      }, { timeoutMs: 2000, pollIntervalMs: 5 });
+      fresh = freshGate.reached.then(() => withOrderedLocks(dir, [{ kind: 'change', targetId: 'nested' }], async () => 'fresh'));
+      started.release();
+      await parentExit.reached;
+    });
+
+    await started.reached;
+    expect(nestedEntered).toBe(false);
+    expect(fs.existsSync(writerPath)).toBe(true);
+    const rejection = expect(nested).rejects.toMatchObject({
+      code: 'OPERATION_FAILED',
+      message: expect.stringMatching(/ordered lock context.*exited/i),
+    });
+    parentExit.release();
+    await parent;
+    expect(fs.existsSync(writerPath)).toBe(false);
+    fs.unlinkSync(changePath);
+    await rejection;
+    expect(nestedEntered).toBe(false);
+    expect(fs.existsSync(changePath)).toBe(false);
+
+    freshGate.release();
+    await expect(fresh).resolves.toBe('fresh');
+    expect(fs.existsSync(changePath)).toBe(false);
+  });
+
+  function nestedLocks() {
+    const dir = makeTempDir(), gates: ReturnType<typeof createBarrier>[] = [];
+    const kinds = { w: 'writer', a: 'archive', c: 'change', t: 'transaction' } as const;
+    const gate = () => { const b = createBarrier(); gates.push(b); return b; };
+    const file = (n: string) => path.join(dir, 'locks', n === 'w' ? 'writer.lock' : n === 'a' ? 'archive.lock' :
+      `${n[0] === 'c' ? 'changes' : 'transactions'}/${n.slice(2)}.lock`);
+    const state = (names: string) => {
+      for (const n of names.split(' ')) expect(fs.existsSync(file(n.replace(/^!/, '')))).toBe(!n.startsWith('!'));
+    };
+    const run = <T>(k: keyof typeof kinds | '', fn: () => Promise<T>, id?: string, timeout?: number) =>
+      withOrderedLocks(dir, k ? [{ kind: kinds[k], targetId: id }] : [], fn, timeout ? { timeoutMs: timeout, pollIntervalMs: 5 } : undefined);
+    const busy = (n: string) => {
+      fs.mkdirSync(path.dirname(file(n)), { recursive: true }); fs.writeFileSync(file(n), JSON.stringify({ pid: process.pid }));
+    };
+    const cleanup = (...jobs: (Promise<unknown> | undefined)[]) => {
+      for (const b of gates) b.release(); return Promise.allSettled(jobs);
+    };
+    return { dir, gate, state, run, busy, cleanup };
+  }
+
+  it('defers explicit writer release until its active child exits, not until parent exit', async () => {
+    const { dir, gate, state, run } = nestedLocks();
+    await run('', async () => {
+      const writer = await acquireSingleLock(dir, { kind: 'writer' }), entered = gate(), finish = gate();
+      const alias = dir + path.sep;
+      await expect(withOrderedLocks(alias, [{ kind: 'archive' }], async () => {})).rejects.toThrow(/hierarchy/);
+      const child = withOrderedLocks(alias, [{ kind: 'change', targetId: 'n' }], async () => { entered.release(); await finish.reached; });
+      await entered.reached;
+      try { writer.release(); state('w c/n'); }
+      finally { finish.release(); await child; }
+      state('!w !c/n');
+    });
+  });
+
+  it('keeps ancestor locks for an entered child after an early parent rejection', async () => {
+    const { gate, state, run, cleanup } = nestedLocks();
+    const e = gate(), f = gate(), g = gate(), failure = new Error('parent failed');
+    let child!: Promise<string>;
+    const parent = run('w', async () => {
+      child = run('c', async () => {
+        e.release(); await g.reached; state('w');
+        await run('t', async () => { state('w c/n t/n'); }, 'n');
+        return 'child';
+      }, 'n');
+      await Promise.all([child, f.reached.then(() => { throw failure; })]);
+    });
+    try {
+      await e.reached; f.release(); await expect(parent).rejects.toBe(failure); state('w c/n');
+      await expect(run('w', async () => {}, '', 50)).rejects.toMatchObject({ code: 'RECOVERY_REQUIRED' });
+      g.release(); await expect(child).resolves.toBe('child'); state('!w !c/n !t/n');
+    } finally { await cleanup(parent, child); }
+  });
+
+  it('retains ancestor locks for active siblings and cancels a pending acquisition', async () => {
+    const { gate, state, run, busy, cleanup } = nestedLocks();
+    const e1 = gate(), e2 = gate(), f1 = gate(), f2 = gate(), fp = gate(), failure = new Error('second failed');
+    let first!: Promise<void>, second!: Promise<void>, pending!: Promise<void>, entered = false;
+    busy('c/p');
+    const parent = run('w', async () => {
+      first = run('c', async () => { e1.release(); await f1.reached; }, 'a');
+      second = run('c', async () => { e2.release(); await f2.reached; throw failure; }, 'b');
+      pending = run('c', async () => { entered = true; }, 'p', 2000);
+      await fp.reached;
+    });
+    try {
+      await Promise.all([e1.reached, e2.reached]);
+      const rejection = expect(pending).rejects.toMatchObject({
+        code: 'OPERATION_FAILED', message: expect.stringMatching(/ordered lock context.*exited/i),
+      });
+      fp.release(); await parent; await rejection; expect(entered).toBe(false); state('w');
+      f1.release(); await first; state('w c/b !c/a');
+      f2.release(); await expect(second).rejects.toBe(failure); state('!w !c/b');
+    } finally { await cleanup(parent, first, second, pending); }
+  });
+
+  it('retains ancestor locks for an entered grandchild after intermediate scopes exit', async () => {
+    const { dir, gate, state, run, cleanup } = nestedLocks();
+    const e = gate(), f = gate(), m = gate(), o = gate();
+    let middle!: Promise<void>, child!: Promise<void>;
+    const outer = run('a', async () => {
+      middle = run('w', async () => {
+        child = run('', async () => {
+          await acquireSingleLock(dir, { kind: 'change', targetId: 'n' });
+          e.release(); await f.reached; state('a w');
+        });
+        await m.reached;
+      });
+      await o.reached;
+    });
+    try {
+      await e.reached; m.release(); await middle; state('w');
+      o.release(); await outer; state('a w c/n');
+      f.release(); await child; state('!a !w !c/n');
+    } finally { await cleanup(outer, middle, child); }
+  });
+
+  it('tracks live grandparents without inheriting an intermediate scope that already exited', async () => {
+    const dir = makeTempDir();
+    const archivePath = path.join(dir, 'locks', 'archive.lock');
+    const writerPath = path.join(dir, 'locks', 'writer.lock');
+    const changePath = path.join(dir, 'locks', 'changes', 'nested.lock');
+    fs.mkdirSync(path.dirname(changePath), { recursive: true });
+    fs.writeFileSync(changePath, JSON.stringify({ pid: process.pid }));
+
+    const middleStarted = createBarrier();
+    const middleExit = createBarrier();
+    const outerExit = createBarrier();
+    const innerStart = createBarrier();
+    const innerExit = createBarrier();
+    const freshStarted = createBarrier();
+    let middle!: Promise<void>;
+    let inner!: Promise<void>;
+    let fresh!: Promise<void>;
+    let freshEntered = false;
+
+    const outer = withOrderedLocks(dir, [{ kind: 'archive' }], async () => {
+      middle = withOrderedLocks(dir, [{ kind: 'writer' }], async () => {
+        inner = withOrderedLocks(dir, [], async () => {
+          await innerStart.reached;
+          fresh = withOrderedLocks(dir, [{ kind: 'writer' }, { kind: 'change', targetId: 'nested' }], async () => {
+            freshEntered = true;
+          }, { timeoutMs: 2000, pollIntervalMs: 5 });
+          await Promise.resolve();
+          freshStarted.release();
+          await innerExit.reached;
+        });
+        middleStarted.release();
+        await middleExit.reached;
+      });
+      await middle;
+      await outerExit.reached;
+    });
+
+    await middleStarted.reached;
+    middleExit.release();
+    await middle;
+    expect(fs.existsSync(writerPath)).toBe(false);
+
+    innerStart.release();
+    await freshStarted.reached;
+    expect(fs.existsSync(writerPath)).toBe(true);
+    expect(freshEntered).toBe(false);
+    const rejection = expect(fresh).rejects.toMatchObject({
+      code: 'OPERATION_FAILED',
+      message: expect.stringMatching(/ordered lock context.*exited/i),
+    });
+
+    outerExit.release();
+    await outer;
+    expect(fs.existsSync(archivePath)).toBe(false);
+    fs.unlinkSync(changePath);
+    await rejection;
+    expect(fs.existsSync(writerPath)).toBe(false);
+    expect(freshEntered).toBe(false);
+    innerExit.release();
+    await inner;
+  });
+
+  it('rechecks hierarchy after a contended acquisition resumes', async () => {
+    const dir = makeTempDir();
+    await withOrderedLocks(dir, [], async () => {
+      const archive = path.join(dir, 'locks', 'archive.lock');
+      fs.mkdirSync(path.dirname(archive), { recursive: true });
+      fs.writeFileSync(archive, JSON.stringify({ pid: process.pid }));
+      const pending = acquireSingleLock(dir, { kind: 'archive' }, { timeoutMs: 1000, pollIntervalMs: 5 });
+      await new Promise((r) => setTimeout(r, 20));
+      const writer = await acquireSingleLock(dir, { kind: 'writer' });
+      fs.unlinkSync(archive);
+      await expect(pending).rejects.toThrow(/hierarchy/);
+      writer.release();
+    });
+  });
+
+  it('rechecks a parent acquisition after a contended nested operation resumes', async () => {
+    const dir = makeTempDir();
+    const archive = path.join(dir, 'locks', 'archive.lock');
+    fs.mkdirSync(path.dirname(archive), { recursive: true });
+    fs.writeFileSync(archive, JSON.stringify({ pid: process.pid }));
+
+    await withOrderedLocks(dir, [], async () => {
+      let nestedEntered = false;
+      const pending = withOrderedLocks(
+        dir,
+        [{ kind: 'archive' }],
+        async () => { nestedEntered = true; },
+        { timeoutMs: 1000, pollIntervalMs: 25 },
+      );
+      const rejection = expect(pending).rejects.toThrow(/hierarchy.*archive:.*writer:/);
+      expect(nestedEntered).toBe(false);
+
+      const writer = await acquireSingleLock(dir, { kind: 'writer' });
+      try {
+        fs.unlinkSync(archive);
+        await rejection;
+        expect(nestedEntered).toBe(false);
+        expect(fs.existsSync(archive)).toBe(false);
+      } finally {
+        writer.release();
+      }
+    });
+  });
+
+  it('observes active locks across ancestor scopes without sharing local acquisitions', async () => {
+    const dir = makeTempDir();
+    await withOrderedLocks(dir, [{ kind: 'writer' }], async () => {
+      await withOrderedLocks(dir, [], async () => {
+        await expect(
+          withOrderedLocks(dir, [{ kind: 'archive' }], async () => {}),
+        ).rejects.toThrow(/hierarchy.*archive:.*writer:/);
+      });
+    });
+
+    await withOrderedLocks(dir, [], async () => {
+      let release!: () => void, started!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const ready = new Promise<void>((resolve) => { started = resolve; });
+      const child = withOrderedLocks(dir, [{ kind: 'writer' }], async () => {
+        started();
+        await gate;
+      });
+      await ready;
+      try {
+        await expect(withOrderedLocks(dir, [{ kind: 'archive' }], async () => {})).resolves.toBeUndefined();
+        const archive = await acquireSingleLock(dir, { kind: 'archive' });
+        archive.release();
+      } finally {
+        release();
+        await child;
+      }
+    });
   });
 
   it('supports fault injection crash points and async barriers', async () => {
@@ -103,22 +539,15 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
     writeTransactionJournal(msGitDir, msRoot, journal);
 
     // 1. Hold both writer and transaction lock -> live (A25)
-    const writerLock = await acquireSingleLock(msGitDir, { kind: 'writer' });
-    const txLock = await acquireSingleLock(msGitDir, { kind: 'transaction', targetId: txId });
-    const obsLive = await observePendingTransactions(msGitDir);
-    expect(obsLive.kind).toBe('live');
-    txLock.release();
-
-    // 2. Release txLock while keeping writerLock held (simulating unrelated holder in A29) -> STATUS_SNAPSHOT_BUSY (exit 4)
-    await expect(
-      observePendingTransactions(msGitDir, { maxRetries: 2, retryDelayMs: 5 }),
-    ).rejects.toMatchObject({
-      code: 'STATUS_SNAPSHOT_BUSY',
-      exitCode: 4,
+    await withOrderedLocks(msGitDir, [], async () => {
+      const writerLock = await acquireSingleLock(msGitDir, { kind: 'writer' });
+      const txLock = await acquireSingleLock(msGitDir, { kind: 'transaction', targetId: txId });
+      const obsLive = await observePendingTransactions(msGitDir);
+      expect(obsLive.kind).toBe('live');
+      txLock.release();
+      await expect(observePendingTransactions(msGitDir, { maxRetries: 2, retryDelayMs: 5 })).rejects.toMatchObject({ code: 'STATUS_SNAPSHOT_BUSY', exitCode: 4 });
+      writerLock.release();
     });
-
-    // 3. Release writerLock -> interrupted
-    writerLock.release();
     const obsInterrupted = await observePendingTransactions(msGitDir);
     expect(obsInterrupted.kind).toBe('interrupted');
 
