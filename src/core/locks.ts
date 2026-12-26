@@ -119,6 +119,15 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
+function lockRoot(dir: string): string {
+  const absolute = path.resolve(dir);
+  const root = path.join(fs.realpathSync.native(path.dirname(absolute)), path.basename(absolute));
+  const stat = fs.lstatSync(root, { throwIfNoEntry: false });
+  if (!stat) return root;
+  if (!stat.isDirectory()) throw new MissionSpecError('INVALID_PATH', 'Expected a non-symlink lock directory.');
+  return fs.realpathSync.native(root);
+}
+
 export function resolveLockFilePath(missionSpecGitDir: string, req: LockRequest): string {
   const locksDir = path.join(missionSpecGitDir, 'locks');
   switch (req.kind) {
@@ -163,7 +172,7 @@ export interface HeldLockHandle {
 }
 
 export async function acquireSingleLock(
-  missionSpecGitDir: string,
+  directory: string,
   req: LockRequest,
   options: AcquireLockOptions = {},
 ): Promise<HeldLockHandle> {
@@ -173,6 +182,7 @@ export async function acquireSingleLock(
 
   // Enforce lock acquisition order within the current async execution context
   const lockContext = getLockContext();
+  const missionSpecGitDir = lockRoot(directory);
   const activeLocksPerDir = lockContext.held;
   const reqRank = LOCK_RANK[req.kind];
   const reqKey = `${req.kind}:${req.targetId ?? ''}`;
@@ -296,7 +306,7 @@ export async function acquireSingleLock(
 }
 
 export async function withOrderedLocks<T>(
-  missionSpecGitDir: string,
+  directory: string,
   requests: readonly LockRequest[],
   fn: () => Promise<T>,
   options?: AcquireLockOptions,
@@ -318,6 +328,7 @@ export async function withOrderedLocks<T>(
   }
 
   // Capture live ancestors and closed ancestors still protected by an active parent.
+  const missionSpecGitDir = lockRoot(directory);
   const parent = lockContextStorage.getStore();
   const inherited = parent && !parent.closed ? protectedClosedAncestors(parent) : new Map<string, Set<LockContext>>();
   const inheritedScopes = new Set(Array.from(inherited.values()).flatMap((scopes) => Array.from(scopes)));

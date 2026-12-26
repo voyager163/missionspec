@@ -8,13 +8,16 @@ import { faultInjector } from './fault-injection.js';
 import {
   computeApplicationTreeDigest,
   detectSubmoduleGitlinkDrift,
+  directoryMembership,
   findCleanLfsWorkingPathObservations,
   gitIndexStampSync,
   isCleanManagedSkillPath,
   isMissionSpecMetadata,
+  listIgnoredGitDirectories,
   type ManagedPathObservation,
   observeManagedSkills,
   parseGitStatusV1,
+  registerDirectoryMembership,
   relevantGitStatusV1,
   resolveGitWorktreeDirs,
   resolveGitUserName,
@@ -78,6 +81,8 @@ async function getDirtyApplicationPathsWithinScope(worktreeRoot: string): Promis
   const dirs = await resolveGitWorktreeDirs(worktreeRoot);
   const [headSha, sourceCheckout] = await Promise.all([resolveHeadSha(worktreeRoot), resolveSourceCheckout(worktreeRoot)]);
   const beforeIndex = gitIndexStampSync(dirs.gitAdminDir);
+  const ignored = await listIgnoredGitDirectories(dirs.worktreeRoot);
+  const membership = directoryMembership(dirs.worktreeRoot, ignored);
   const [res, submoduleDrift] = await Promise.all([
     runGit(worktreeRoot, [
       'status',
@@ -89,6 +94,7 @@ async function getDirtyApplicationPathsWithinScope(worktreeRoot: string): Promis
     detectSubmoduleGitlinkDrift(worktreeRoot),
   ]);
 
+  registerDirectoryMembership(dirs.worktreeRoot, membership, res.stdout, [], ignored);
   const managed = observeManagedSkills(worktreeRoot), managedObservations = new Map<string, ManagedPathObservation>();
   const cleanManaged = (p: string): boolean => isCleanMissionSpecPath(worktreeRoot, p, managed.hashes, managedObservations);
   const dirtyPaths = submoduleDrift.dirtyPaths.filter((p) => !isMissionSpecMetadata(p));

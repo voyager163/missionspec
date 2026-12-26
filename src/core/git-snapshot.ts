@@ -1,5 +1,4 @@
 import * as fs from 'node:fs';
-import * as path from 'node:path';
 import { MissionSpecError } from '../cli/errors.js';
 import {
   captureGitAdminObservationsSync,
@@ -8,6 +7,7 @@ import {
   directoryMembership,
   findCleanLfsWorkingPathObservations,
   gitIndexStampSync,
+  gitMarkerPath,
   isCleanManagedSkillPath,
   isGitExecutableMode,
   isMissionSpecMetadata as isExcludedMissionSpecPath,
@@ -356,7 +356,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
       } else if (subPathStat.isDirectory()) {
         let dotGitStat: fs.Stats | null = null;
         try {
-          dotGitStat = fs.lstatSync(path.join(subDir, '.git'));
+          dotGitStat = fs.lstatSync(gitMarkerPath(worktreeRoot, p));
         } catch (err: unknown) {
           const code = (err as { code?: string }).code;
           if (code !== 'ENOENT') throw err;

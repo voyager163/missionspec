@@ -19,6 +19,8 @@ This runbook defines the step-by-step operator procedure and automated bundle ve
 
 ## 2. Candidate Tarball & Environment Preparation
 
+During review, run `pnpm build && pnpm qualify:test`. Only disposable fixtures receive test prompts. Headless approval must still fail. This mode neither creates a release signing request nor replaces the signed bundle. After CI and review stabilize, run `pnpm qualify` in a terminal. Answering **N** cancels the run (exit 3); it does not reject the PR or modify any existing request.
+
 1. Build and pack the release candidate tarball in a clean checkout:
    ```bash
    pnpm build

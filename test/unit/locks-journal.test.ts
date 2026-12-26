@@ -103,7 +103,7 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
 
     await expect(withOrderedLocks(dir, [], async () => {
       const writer = await acquireSingleLock(dir, { kind: 'writer' });
-      expect(writer.lockPath).toBe(lockPath);
+      expect(writer.lockPath).toBe(fs.realpathSync.native(lockPath));
       expect(fs.existsSync(lockPath)).toBe(true);
       throw failure;
     })).rejects.toBe(failure);
@@ -286,7 +286,9 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
     const { dir, gate, state, run } = nestedLocks();
     await run('', async () => {
       const writer = await acquireSingleLock(dir, { kind: 'writer' }), entered = gate(), finish = gate();
-      const child = run('c', async () => { entered.release(); await finish.reached; }, 'n');
+      const alias = dir + path.sep;
+      await expect(withOrderedLocks(alias, [{ kind: 'archive' }], async () => {})).rejects.toThrow(/hierarchy/);
+      const child = withOrderedLocks(alias, [{ kind: 'change', targetId: 'n' }], async () => { entered.release(); await finish.reached; });
       await entered.reached;
       try { writer.release(); state('w c/n'); }
       finally { finish.release(); await child; }

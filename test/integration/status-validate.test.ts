@@ -8,10 +8,10 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   FakePromptAdapter,
-  captureGitTwoLayerSnapshot,
+  captureGitTwoLayerSnapshot as snapshotOf,
   compareGitTwoLayerSnapshot,
   computeRequirementDigest,
-  getDirtyApplicationPaths,
+  getDirtyApplicationPaths as dirtyPathsOf,
   resolveSafeWorktreePath as safePath,
   runCli,
   writeJsonAtomicSync,
@@ -47,6 +47,11 @@ const samePath = (a: unknown, b: string) => {
   try { return process.platform === 'win32' ? fs.realpathSync.native(a).toLowerCase() === fs.realpathSync.native(b).toLowerCase() : fs.realpathSync.native(a) === fs.realpathSync.native(b); }
   catch { return path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase(); }
 };
+
+function restoreSpy(spy: { mockRestore(): void }) {
+  spy.mockRestore();
+  syncBuiltinESMExports();
+}
 
 function git(cwd: string, args: string[]): Buffer {
   return execFileSync('git', args, { cwd });
@@ -442,7 +447,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     try {
       process.env.HOME = isolatedHome;
       process.env.USERPROFILE = isolatedHome;
-      const dirtyPaths = await getDirtyApplicationPaths(repo);
+      const dirtyPaths = await dirtyPathsOf(repo);
       expect(dirtyPaths).toEqual([]);
       const io = createBufferStreams();
       const code = await runCli(['node', 'missionspec', 'status', '--json'], {
@@ -551,8 +556,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const prevTmpDir = process.env.TMPDIR;
     try {
       process.env.TMPDIR = repo;
-      expect(await getDirtyApplicationPaths(repo)).toEqual([]);
-      expect(await getDirtyApplicationPaths(linkedWt)).toEqual([]);
+      expect(await dirtyPathsOf(repo)).toEqual([]);
+      expect(await dirtyPathsOf(linkedWt)).toEqual([]);
     } finally {
       if (prevTmpDir === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = prevTmpDir;
@@ -569,7 +574,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const sharedPath = safePath(repo, `.git/${sharedIndexName!}`, '.git');
     const idxBefore = fs.lstatSync(indexPath, { bigint: true });
     const sharedBefore = fs.lstatSync(sharedPath, { bigint: true });
-    await expect(getDirtyApplicationPaths(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
+    await expect(dirtyPathsOf(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
     const idxAfter = fs.lstatSync(indexPath, { bigint: true });
     const sharedAfter = fs.lstatSync(sharedPath, { bigint: true });
     expect(idxAfter.mtimeNs).toBe(idxBefore.mtimeNs);
@@ -579,14 +584,14 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     git(repo, ['update-index', '--no-split-index']);
     expect(fs.existsSync(sharedPath)).toBe(true);
     const orphanBefore = fs.lstatSync(sharedPath, { bigint: true });
-    expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+    expect(await dirtyPathsOf(repo)).toEqual([]);
     const orphanAfter = fs.lstatSync(sharedPath, { bigint: true });
     expect([orphanAfter.mtimeNs, orphanAfter.ctimeNs]).toEqual([orphanBefore.mtimeNs, orphanBefore.ctimeNs]);
 
     // Real v4 index with multiple prefix-compressed paths works cleanly without false split-index classification
     git(repo, ['update-index', '--index-version', '4']);
     expect(indexHasSplitLinkExtension(fs.readFileSync(indexPath), 20)).toBe(false);
-    expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+    expect(await dirtyPathsOf(repo)).toEqual([]);
     git(repo, ['update-index', '--index-version', '2']);
 
     // Symlink below .git/objects, symlink inside .git/refs, and non-UTF-8 .git/config fail closed before launching Git
@@ -594,13 +599,13 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.mkdirSync(fanoutDir, { recursive: true });
     const objSym = path.join(fanoutDir, 'badlink');
     fs.symlinkSync(path.join(filterBinDir, 'external.cfg'), objSym);
-    await expect(getDirtyApplicationPaths(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
+    await expect(dirtyPathsOf(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
     fs.unlinkSync(objSym);
     fs.rmdirSync(fanoutDir);
 
     const refSym = path.join(safePath(repo, '.git/refs/heads', '.git/refs'), 'sym-branch');
     fs.symlinkSync(path.join(filterBinDir, 'external.cfg'), refSym);
-    await expect(getDirtyApplicationPaths(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
+    await expect(dirtyPathsOf(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
     fs.unlinkSync(refSym);
 
     const savedCfgBuf = fs.readFileSync(repoGitConfigPath);
@@ -608,7 +613,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       repoGitConfigPath,
       Buffer.concat([savedCfgBuf, Buffer.from([0x5b, 0x66, 0x69, 0x6c, 0x74, 0x65, 0x72, 0x20, 0x22, 0xff, 0xfe, 0x22, 0x5d, 0x0a])]),
     );
-    await expect(getDirtyApplicationPaths(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
+    await expect(dirtyPathsOf(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
     fs.writeFileSync(repoGitConfigPath, savedCfgBuf);
 
     // Symlinked .git/index (both external and intra-worktree) fails closed before launching Git
@@ -617,10 +622,10 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.writeFileSync(externalIdx, savedIndexBytes);
     fs.unlinkSync(indexPath);
     fs.symlinkSync(externalIdx, indexPath);
-    await expect(getDirtyApplicationPaths(repo)).rejects.toMatchObject({ code: 'INVALID_PATH' });
+    await expect(dirtyPathsOf(repo)).rejects.toMatchObject({ code: 'INVALID_PATH' });
     fs.unlinkSync(indexPath);
     fs.symlinkSync(safePath(repo, '.git/HEAD', '.git'), indexPath);
-    await expect(getDirtyApplicationPaths(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
+    await expect(dirtyPathsOf(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
     fs.unlinkSync(indexPath);
     fs.writeFileSync(indexPath, savedIndexBytes);
 
@@ -661,7 +666,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       `[core]\n\tworktree = ${filterBinDir.replace(/\\/g, '/')}`,
     ]) {
       fs.writeFileSync(repoGitConfigPath, `${origConfig}\n${badBlock}\n`, 'utf8');
-      await expect(getDirtyApplicationPaths(repo)).rejects.toMatchObject({
+      await expect(dirtyPathsOf(repo)).rejects.toMatchObject({
         code: 'OPERATION_FAILED',
       });
     }
@@ -691,14 +696,14 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const symInsideWtAdmin = path.join(path.dirname(wtCommonLeaf), 'sym-hop');
     fs.symlinkSync(filterBinDir, symInsideWtAdmin);
     fs.writeFileSync(wtCommonLeaf, 'sym-hop/../../..\n', 'utf8');
-    await expect(getDirtyApplicationPaths(linkedWt)).rejects.toMatchObject({
+    await expect(dirtyPathsOf(linkedWt)).rejects.toMatchObject({
       code: 'OPERATION_FAILED',
     });
     fs.unlinkSync(symInsideWtAdmin);
     fs.writeFileSync(wtCommonLeaf, savedWtCommon, 'utf8');
 
     fs.writeFileSync(gitdirLeaf, `${safePath(repo, '.git', '.git')}\n`, 'utf8');
-    await expect(getDirtyApplicationPaths(linkedWt)).rejects.toMatchObject({
+    await expect(dirtyPathsOf(linkedWt)).rejects.toMatchObject({
       code: 'OPERATION_FAILED',
     });
   });
@@ -758,26 +763,26 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const prevPath = process.env.PATH;
     try {
       process.env.PATH = `.${path.delimiter}${parentRepo}${path.delimiter}${prevPath ?? ''}`;
-      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName]);
+      expect(await dirtyPathsOf(parentRepo)).toEqual([decoyGitName]);
       expect(fs.existsSync(subMarker)).toBe(false);
       expect(fs.existsSync(decoyMarker)).toBe(false);
 
       // Handoff two-layer snapshot records submodule working-layer state and detects drift with parent index unchanged
-      const snapClean = await captureGitTwoLayerSnapshot(parentRepo);
+      const snapClean = await snapshotOf(parentRepo);
       const subCheckoutDir = safePath(parentRepo, 'vendor/sub');
       const subTracked = safePath(parentRepo, 'vendor/sub/s.txt');
       const subUntracked = safePath(parentRepo, 'vendor/sub/new.txt');
       fs.writeFileSync(subTracked, 'sub-modified\n', 'utf8');
-      const snapEdited = await captureGitTwoLayerSnapshot(parentRepo);
+      const snapEdited = await snapshotOf(parentRepo);
       const driftCmp = compareGitTwoLayerSnapshot(snapClean, snapEdited);
       expect(driftCmp.hasAnyDrift).toBe(true);
       expect(driftCmp.workingDriftPaths).toContain('vendor/sub');
-      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
+      expect(await dirtyPathsOf(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
       expect(fs.existsSync(subMarker)).toBe(false);
 
       fs.writeFileSync(subTracked, 'sub\n', 'utf8');
       fs.writeFileSync(subUntracked, 'untracked\n', 'utf8');
-      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
+      expect(await dirtyPathsOf(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
       expect(fs.existsSync(subMarker)).toBe(false);
       fs.unlinkSync(subUntracked);
 
@@ -787,7 +792,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
         ['-c', 'filter.subf.clean=', '-c', 'filter.subf.required=false', 'add', 's.txt'],
         { cwd: subCheckoutDir, env: { ...process.env, PATH: prevPath } },
       );
-      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
+      expect(await dirtyPathsOf(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
       expect(fs.existsSync(subMarker)).toBe(false);
 
       // Commit inside submodule AND stage new gitlink pointer in parent index: staged gitlink update must still be dirty
@@ -809,17 +814,17 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
         { cwd: subCheckoutDir, env: { ...process.env, PATH: prevPath } },
       );
       fs.utimesSync(subTracked, new Date(Date.now() + 20000), new Date(Date.now() + 20000));
-      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
-      expect((await captureGitTwoLayerSnapshot(parentRepo)).dirtyPaths).toContain('vendor/sub');
+      expect(await dirtyPathsOf(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
+      expect((await snapshotOf(parentRepo)).dirtyPaths).toContain('vendor/sub');
       execFileSync('git', ['add', 'vendor/sub'], {
         cwd: parentRepo,
         env: { ...process.env, PATH: prevPath },
       });
-      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
+      expect(await dirtyPathsOf(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
       const staged = await detectSubmoduleGitlinkDrift(parentRepo);
       expect(staged.stagedPaths).toContain('vendor/sub');
       expect(staged.workingPaths).not.toContain('vendor/sub');
-      expect((await captureGitTwoLayerSnapshot(parentRepo)).dirtyPaths).toContain('vendor/sub');
+      expect((await snapshotOf(parentRepo)).dirtyPaths).toContain('vendor/sub');
       expect(fs.existsSync(subMarker)).toBe(false);
 
       // Commit staged gitlink in parent, then replace/remove vendor/sub checkout -> must report dirty (F-004)
@@ -827,17 +832,17 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
         cwd: parentRepo,
         env: { ...process.env, PATH: prevPath },
       });
-      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName]);
+      expect(await dirtyPathsOf(parentRepo)).toEqual([decoyGitName]);
       fs.rmSync(subCheckoutDir, { recursive: true, force: true });
-      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
+      expect(await dirtyPathsOf(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
       fs.writeFileSync(subCheckoutDir, 'replaced-by-file\n', 'utf8');
-      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
+      expect(await dirtyPathsOf(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
       fs.unlinkSync(subCheckoutDir);
       fs.mkdirSync(path.join(subCheckoutDir, 'nested'), { recursive: true });
       fs.writeFileSync(path.join(subCheckoutDir, 'nested', 'a.txt'), 'v1\n', 'utf8');
-      const snapNoGit1 = await captureGitTwoLayerSnapshot(parentRepo);
+      const snapNoGit1 = await snapshotOf(parentRepo);
       fs.writeFileSync(path.join(subCheckoutDir, 'nested', 'a.txt'), 'v2\n', 'utf8');
-      const snapNoGit2 = await captureGitTwoLayerSnapshot(parentRepo);
+      const snapNoGit2 = await snapshotOf(parentRepo);
       expect(compareGitTwoLayerSnapshot(snapNoGit1, snapNoGit2).workingDriftPaths).toContain('vendor/sub');
 
       // External core.excludesFile cannot hide untracked application files (F-003)
@@ -847,7 +852,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
         cwd: parentRepo,
         env: { ...process.env, PATH: prevPath },
       });
-      expect(await getDirtyApplicationPaths(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
+      expect(await dirtyPathsOf(parentRepo)).toEqual([decoyGitName, 'vendor/sub'].sort());
     } finally {
       process.env.PATH = prevPath;
     }
@@ -868,7 +873,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       cwd: shaMain,
     });
     git(shaMain, ['commit', '-m', 'm1']);
-    expect(await getDirtyApplicationPaths(shaMain)).toEqual([]);
+    expect(await dirtyPathsOf(shaMain)).toEqual([]);
     const shaCheckout = safePath(shaMain, 'sub');
     fs.writeFileSync(safePath(shaCheckout, '.gitattributes'), '*.bin filter=lfs\n', 'utf8');
     git(shaCheckout, ['add', '.gitattributes']);
@@ -881,10 +886,10 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     git(shaMain, ['add', 'sub']);
     git(shaMain, ['commit', '-m', 'sync LFS gitlink']);
     fs.writeFileSync(safePath(shaCheckout, 'asset.bin'), lfsBytes);
-    expect(await getDirtyApplicationPaths(shaMain)).toEqual([]);
+    expect(await dirtyPathsOf(shaMain)).toEqual([]);
     git(shaMain, ['update-index', '--skip-worktree', '--', 'sub']);
     fs.rmSync(safePath(shaMain, 'sub'), { recursive: true, force: true });
-    expect(await getDirtyApplicationPaths(shaMain)).toEqual([]);
+    expect(await dirtyPathsOf(shaMain)).toEqual([]);
 
     // Global user.name pure-fs attribution when repo user.name is unset
     git(parentRepo, ['config', '--unset', 'user.name']);
@@ -962,7 +967,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const info = safePath(repo, '.git/info', '.git');
     fs.writeFileSync(path.join(info, 'exclude'), 'hidden.txt\n', 'utf8');
     fs.writeFileSync(safePath(repo, 'hidden.txt'), 'hidden\n', 'utf8');
-    expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+    expect(await dirtyPathsOf(repo)).toEqual([]);
     fs.unlinkSync(path.join(info, 'exclude'));
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'missionspec-info-'));
     tempDirs.push(outside);
@@ -970,10 +975,10 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const movedInfo = path.join(gitDir, 'saved-info');
     fs.renameSync(info, movedInfo);
     fs.symlinkSync(outside, info);
-    await expect(getDirtyApplicationPaths(repo)).rejects.toThrow();
+    await expect(dirtyPathsOf(repo)).rejects.toThrow();
     fs.unlinkSync(info);
     fs.renameSync(movedInfo, info);
-    expect(await getDirtyApplicationPaths(repo)).toContain('hidden.txt');
+    expect(await dirtyPathsOf(repo)).toContain('hidden.txt');
     git(repo, ['branch', 'one', headOid]);
     git(repo, ['branch', 'two', headOid]);
     fs.writeFileSync(path.join(gitDir, 'refs', 'heads', 'alias'), 'ref: refs/heads/one\n', 'utf8');
@@ -1004,11 +1009,11 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.writeFileSync(path.join(outside, 'tracked.txt'), 'outside-secret\n', 'utf8');
     fs.renameSync(dir, safePath(repo, 'original'));
     fs.symlinkSync(outside, dir);
-    const snap = await captureGitTwoLayerSnapshot(repo);
+    const snap = await snapshotOf(repo);
     expect(snap.workingLayer['dir/tracked.txt']).toEqual({ kind: 'absent' });
     const leaf = safePath(repo, 'leaf');
     fs.symlinkSync(outside, leaf);
-    expect((await captureGitTwoLayerSnapshot(repo)).workingLayer.leaf).toMatchObject({ kind: 'symlink' });
+    expect((await snapshotOf(repo)).workingLayer.leaf).toMatchObject({ kind: 'symlink' });
   });
 
   it('reads Windows system core.autocrlf directly from gitconfig without spawning git or activating system Trace2', () => {
@@ -1063,13 +1068,13 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const relative = path.relative(linkedAdmin, linked).split(path.sep).join('/');
     git(linked, ['config', '--worktree', 'core.worktree', relative]);
     expect(path.resolve(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: linked, encoding: 'utf8' }).trim())).toBe(path.resolve(linked));
-    expect(await getDirtyApplicationPaths(linked)).toEqual([]);
+    expect(await dirtyPathsOf(linked)).toEqual([]);
     git(repo, ['config', '--worktree', 'user.name', 'Main Only']);
     git(repo, ['config', '--worktree', 'core.worktree', repo]);
     expect(await resolveGitUserName(repo)).toBe('Main Only');
 
     expect(await resolveGitUserName(linked)).toBe('Tester');
-    expect(await getDirtyApplicationPaths(linked)).toEqual([]);
+    expect(await dirtyPathsOf(linked)).toEqual([]);
     git(linked, ['config', '--worktree', 'user.name', 'Linked Only']);
     expect(await resolveGitUserName(linked)).toBe('Linked Only');
     expect(await resolveGitUserName(repo)).toBe('Main Only');
@@ -1083,7 +1088,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(await resolveGitUserName(repo)).toBe('Gitdir User');
     fs.writeFileSync(path.join(common, 'inactive.cfg'), '[core]\n\tbare = true\n[extensions]\n\trefStorage = reftable\n', 'utf8');
     fs.appendFileSync(config, '\n[includeIf "onbranch:never-active"]\n\tpath = ./inactive.cfg\n', 'utf8');
-    expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+    expect(await dirtyPathsOf(repo)).toEqual([]);
     git(repo, ['pack-refs', '--all', '--prune']);
     git(repo, ['commit', '--allow-empty', '-m', 'advance packed branch']);
     expect(await resolveHeadSha(repo)).toBe(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim());
@@ -1115,7 +1120,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const subAdmin = path.join(admin, 'modules', 'vendor', 'sub');
     fs.mkdirSync(path.dirname(subAdmin), { recursive: true });
     git(linked, ['clone', `--separate-git-dir=${subAdmin}`, origin, sub]);
-    expect(await getDirtyApplicationPaths(linked)).toEqual([]);
+    expect(await dirtyPathsOf(linked)).toEqual([]);
     const original = realSpawn;
     let launches = 0;
     const spy = vi.spyOn(childProcessDefault, 'spawn').mockImplementation((...args) => {
@@ -1126,20 +1131,20 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     syncBuiltinESMExports();
     try {
       await withGitObservationScope(async () => {
-        const [a, b] = await Promise.all([captureGitTwoLayerSnapshot(linked), captureGitTwoLayerSnapshot(linked)]);
+        const [a, b] = await Promise.all([snapshotOf(linked), snapshotOf(linked)]);
         expect(a.workingLayer['vendor/sub']).toMatchObject({ kind: 'regular', mode: '160000' });
         expect(b.workingLayer['vendor/sub']).toEqual(a.workingLayer['vendor/sub']);
         expect(launches).toBe(4);
         let release = () => {};
         const gate = new Promise<void>((resolve) => { release = resolve; });
-        const held = withGitObservationScope(async () => { await getDirtyApplicationPaths(origin); await gate; }, origin);
+        const held = withGitObservationScope(async () => { await dirtyPathsOf(origin); await gate; }, origin);
         try {
-          expect(await getDirtyApplicationPaths(linked)).toEqual([]);
+          expect(await dirtyPathsOf(linked)).toEqual([]);
           fs.writeFileSync(path.join(sub, 'seed.txt'), 'dirty\n');
-          expect(await getDirtyApplicationPaths(linked)).toEqual(['vendor/sub']);
+          expect(await dirtyPathsOf(linked)).toEqual(['vendor/sub']);
         } finally { release(); await held; }
       }, linked);
-    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    } finally { restoreSpy(spy); }
     fs.writeFileSync(path.join(sub, 'seed.txt'), 'seed\n');
     let release!: () => void, reached!: () => void, delayed = false;
     const gate = new Promise<void>((r) => { release = r; }), ready = new Promise<void>((r) => { reached = r; });
@@ -1157,24 +1162,24 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     syncBuiltinESMExports();
     try {
       await withGitObservationScope(async () => {
-        const older = getDirtyApplicationPaths(linked);
+        const older = dirtyPathsOf(linked);
         await ready;
         fs.writeFileSync(path.join(sub, 'seed.txt'), 'dirty\n');
-        expect(await getDirtyApplicationPaths(linked)).toEqual(['vendor/sub']);
+        expect(await dirtyPathsOf(linked)).toEqual(['vendor/sub']);
         release(); await older;
       });
     } finally { release(); delay.mockRestore(); syncBuiltinESMExports(); }
     fs.rmSync(sub, { recursive: true, force: true });
     fs.symlinkSync(origin, sub);
-    expect((await captureGitTwoLayerSnapshot(linked)).workingLayer['vendor/sub']).toMatchObject({ kind: 'symlink' });
+    expect((await snapshotOf(linked)).workingLayer['vendor/sub']).toMatchObject({ kind: 'symlink' });
     fs.unlinkSync(sub);
     fs.mkdirSync(sub);
     fs.symlinkSync(origin, path.join(sub, 'leaf'));
-    expect((await captureGitTwoLayerSnapshot(linked)).workingLayer['vendor/sub']).toMatchObject({ mode: '160000' });
+    expect((await snapshotOf(linked)).workingLayer['vendor/sub']).toMatchObject({ mode: '160000' });
     fs.rmSync(path.dirname(sub), { recursive: true, force: true });
     git(linked, ['update-index', '--skip-worktree', '--', 'vendor/sub']);
-    expect(await getDirtyApplicationPaths(linked)).toEqual([]);
-    expect((await captureGitTwoLayerSnapshot(linked)).dirtyPaths).toEqual([]);
+    expect(await dirtyPathsOf(linked)).toEqual([]);
+    expect((await snapshotOf(linked)).dirtyPaths).toEqual([]);
   }, 60000);
 
   it('accepts a populated linked worktree backed by a bare repository', async () => {
@@ -1186,8 +1191,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const bare = path.join(holder, 'bare.git'), linked = path.join(holder, 'linked');
     git(holder, ['clone', '--bare', origin, bare]);
     git(holder, ['--git-dir', bare, 'worktree', 'add', linked, 'main']);
-    expect(await getDirtyApplicationPaths(linked)).toEqual([]);
-    expect((await captureGitTwoLayerSnapshot(linked)).headSha).toBe(await resolveHeadSha(linked));
+    expect(await dirtyPathsOf(linked)).toEqual([]);
+    expect((await snapshotOf(linked)).headSha).toBe(await resolveHeadSha(linked));
   });
 
   it('rejects working-tree drift while a snapshot is collecting', async () => {
@@ -1204,15 +1209,15 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     });
     syncBuiltinESMExports();
     try {
-      await expect(captureGitTwoLayerSnapshot(repo)).rejects.toThrow(/working tree changed/);
-    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+      await expect(snapshotOf(repo)).rejects.toThrow(/working tree changed/);
+    } finally { restoreSpy(spy); }
   });
 
   it('derives submodule dirtiness from the recursive snapshot when a file changes after drift detection', async () => {
     const parent = makeSubmoduleRepo();
     const sub = safePath(parent, 'vendor/sub');
     const dotGit = path.join(sub, '.git'), file = path.join(sub, 'seed.txt');
-    const baseline = await captureGitTwoLayerSnapshot(parent);
+    const baseline = await snapshotOf(parent);
     expect(baseline.dirtyPaths).toEqual([]);
     const real = fsDefault.lstatSync;
     let sawDrift = false, changed = false;
@@ -1229,12 +1234,12 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     });
     syncBuiltinESMExports();
     try {
-      const snapshot = await captureGitTwoLayerSnapshot(parent);
+      const snapshot = await snapshotOf(parent);
       expect(sawDrift).toBe(true);
       expect(changed).toBe(true);
       expect(snapshot.dirtyPaths).toEqual(['vendor/sub']);
       expect(snapshot.workingLayer['vendor/sub']).not.toEqual(baseline.workingLayer['vendor/sub']);
-    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    } finally { restoreSpy(spy); }
   });
 
   it('marks populated submodule replacements dirty when they occur after drift detection', async () => {
@@ -1263,11 +1268,11 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       });
       syncBuiltinESMExports();
       try {
-        const snapshot = await captureGitTwoLayerSnapshot(parent);
+        const snapshot = await snapshotOf(parent);
         expect(changed).toBe(true);
         expect(snapshot.dirtyPaths).toContain('vendor/sub');
         expect(snapshot.workingLayer['vendor/sub']?.kind).toBe(kind === 'missing' ? 'absent' : 'regular');
-      } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+      } finally { restoreSpy(spy); }
     }
   });
 
@@ -1298,11 +1303,11 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       });
       syncBuiltinESMExports();
       try {
-        await expect(captureGitTwoLayerSnapshot(parent)).rejects.toThrow(/Git (checkout or index|working tree) changed during snapshot/);
+        await expect(snapshotOf(parent)).rejects.toThrow(/Git (checkout or index|working tree) changed during snapshot/);
         expect(changed).toBe(true);
-      } finally { spy.mockRestore(); syncBuiltinESMExports(); mutation.restore(); }
+      } finally { restoreSpy(spy); mutation.restore(); }
     }
-    expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual([]);
+    expect((await snapshotOf(parent)).dirtyPaths).toEqual([]);
   });
 
   it('revalidates empty and missing non-Git submodule directory membership', async () => {
@@ -1310,7 +1315,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const sub = safePath(parent, 'vendor/sub'), parentFile = safePath(parent, 'z.txt');
     fs.rmSync(sub, { recursive: true, force: true });
     fs.mkdirSync(sub);
-    expect((await captureGitTwoLayerSnapshot(parent)).workingLayer['vendor/sub']).toMatchObject({ mode: '160000' });
+    expect((await snapshotOf(parent)).workingLayer['vendor/sub']).toMatchObject({ mode: '160000' });
     const mutateAfterEnumeration = async (mutate: () => void): Promise<void> => {
       const real = fsDefault.openSync;
       let changed = false;
@@ -1320,20 +1325,20 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       });
       syncBuiltinESMExports();
       try {
-        await expect(captureGitTwoLayerSnapshot(parent)).rejects.toThrow(/submodule directory changed/);
+        await expect(snapshotOf(parent)).rejects.toThrow(/submodule directory changed/);
         expect(changed).toBe(true);
-      } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+      } finally { restoreSpy(spy); }
     };
     await mutateAfterEnumeration(() => fs.writeFileSync(path.join(sub, 'new.txt'), 'new\n'));
     fs.unlinkSync(path.join(sub, 'new.txt'));
     fs.rmSync(sub, { recursive: true, force: true });
     git(parent, ['update-index', '--skip-worktree', '--', 'vendor/sub']);
-    expect((await captureGitTwoLayerSnapshot(parent)).workingLayer['vendor/sub']).toEqual({ kind: 'absent' });
+    expect((await snapshotOf(parent)).workingLayer['vendor/sub']).toEqual({ kind: 'absent' });
     await mutateAfterEnumeration(() => fs.mkdirSync(sub));
     if (process.platform !== 'win32') {
       try { fs.writeFileSync(Buffer.concat([Buffer.from(`${sub}${path.sep}`), Buffer.from([0x80])]), 'bad'); }
       catch (err) { if ((err as NodeJS.ErrnoException).code === 'EILSEQ') return; throw err; }
-      await expect(captureGitTwoLayerSnapshot(parent)).rejects.toThrow(/non-UTF-8 Git pathname/);
+      await expect(snapshotOf(parent)).rejects.toThrow(/non-UTF-8 Git pathname/);
     }
   });
 
@@ -1342,16 +1347,16 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.writeFileSync(safePath(origin, '__proto__'), 'one\n');
     git(origin, ['add', '__proto__']);
     git(origin, ['commit', '-m', 'property filename']);
-    const direct = await captureGitTwoLayerSnapshot(origin);
+    const direct = await snapshotOf(origin);
     expect(Object.hasOwn(direct.indexLayer, '__proto__')).toBe(true);
     expect(Object.hasOwn(direct.workingLayer, '__proto__')).toBe(true);
     expect(JSON.stringify(direct.workingLayer)).toContain('"__proto__"');
     const parent = makeInitializedRepo();
     git(parent, ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub']);
     git(parent, ['commit', '-m', 'register submodule']);
-    const baseline = await captureGitTwoLayerSnapshot(parent);
+    const baseline = await snapshotOf(parent);
     fs.writeFileSync(safePath(parent, 'vendor/sub/__proto__'), 'two\n');
-    expect(compareGitTwoLayerSnapshot(baseline, await captureGitTwoLayerSnapshot(parent)).workingDriftPaths).toContain('vendor/sub');
+    expect(compareGitTwoLayerSnapshot(baseline, await snapshotOf(parent)).workingDriftPaths).toContain('vendor/sub');
   });
 
   it('refreshes completed drift observations for sequential direct queries in one scope', async () => {
@@ -1385,28 +1390,28 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const sub = safePath(parent, 'vendor/sub');
     const nested = safePath(sub, '.missionspec/state.txt');
     git(sub, ['-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '--recursive']);
-    const baseline = await captureGitTwoLayerSnapshot(parent);
+    const baseline = await snapshotOf(parent);
     fs.writeFileSync(nested, 'two\n');
-    const first = await captureGitTwoLayerSnapshot(parent);
-    expect(await getDirtyApplicationPaths(parent)).toEqual([]);
+    const first = await snapshotOf(parent);
+    expect(await dirtyPathsOf(parent)).toEqual([]);
     expect(compareGitTwoLayerSnapshot(baseline, first).workingDriftPaths).toEqual([]);
     git(sub, ['add', '.missionspec/state.txt']);
     fs.writeFileSync(nested, 'three\n');
     fs.writeFileSync(safePath(sub, '.missionspec/new.txt'), 'new\n');
-    const second = await captureGitTwoLayerSnapshot(parent);
-    expect(await getDirtyApplicationPaths(parent)).toEqual([]);
+    const second = await snapshotOf(parent);
+    expect(await dirtyPathsOf(parent)).toEqual([]);
     expect(compareGitTwoLayerSnapshot(first, second).workingDriftPaths).toEqual([]);
     fs.writeFileSync(safePath(sub, '.missionspec/deep/seed.txt'), 'deep dirty\n');
-    expect(await getDirtyApplicationPaths(parent)).toEqual([]);
-    expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual([]);
+    expect(await dirtyPathsOf(parent)).toEqual([]);
+    expect((await snapshotOf(parent)).dirtyPaths).toEqual([]);
     git(parent, ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, '.missionspec/sub']);
     git(parent, ['commit', '-m', 'register metadata gitlink']);
     fs.writeFileSync(safePath(parent, '.missionspec/sub/seed.txt'), 'metadata dirty\n');
-    expect(await getDirtyApplicationPaths(parent)).toEqual([]);
-    expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual([]);
+    expect(await dirtyPathsOf(parent)).toEqual([]);
+    expect((await snapshotOf(parent)).dirtyPaths).toEqual([]);
     fs.writeFileSync(safePath(sub, 'seed.txt'), 'dirty\n');
-    expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
-    expect(compareGitTwoLayerSnapshot(second, await captureGitTwoLayerSnapshot(parent)).workingDriftPaths).toContain('vendor/sub');
+    expect(await dirtyPathsOf(parent)).toEqual(['vendor/sub']);
+    expect(compareGitTwoLayerSnapshot(second, await snapshotOf(parent)).workingDriftPaths).toContain('vendor/sub');
   }, 120000);
 
   it('snapshots untracked embedded Git repositories without trailing directory markers', async () => {
@@ -1419,11 +1424,11 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.writeFileSync(safePath(nested, 'file.txt'), 'one\n');
     git(nested, ['add', '.']);
     git(nested, ['commit', '-m', 'nested']);
-    expect(await getDirtyApplicationPaths(repo)).toEqual(['nested']);
-    const first = await captureGitTwoLayerSnapshot(repo);
+    expect(await dirtyPathsOf(repo)).toEqual(['nested']);
+    const first = await snapshotOf(repo);
     expect(first.workingLayer.nested).toMatchObject({ kind: 'regular', mode: '160000' });
     fs.writeFileSync(safePath(nested, 'file.txt'), 'two\n');
-    const second = await captureGitTwoLayerSnapshot(repo);
+    const second = await snapshotOf(repo);
     expect(compareGitTwoLayerSnapshot(first, second).workingDriftPaths).toEqual(['nested']);
   });
 
@@ -1496,8 +1501,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       fs.utimesSync(file, bump, bump);
       expect(execFileSync('git', ['-c', 'core.autocrlf=true', 'status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd: repo, encoding: 'utf8' })).toBe('');
       expect((await runGit(repo, ['config', '--get', 'core.autocrlf'])).stdout.trim()).toBe('true');
-      expect(await getDirtyApplicationPaths(repo)).toEqual([]);
-      expect(await captureGitTwoLayerSnapshot(repo)).toMatchObject({ dirtyPaths: [] });
+      expect(await dirtyPathsOf(repo)).toEqual([]);
+      expect(await snapshotOf(repo)).toMatchObject({ dirtyPaths: [] });
     } finally {
       for (const [key, value] of Object.entries(old)) {
         if (value === undefined) delete process.env[key];
@@ -1516,8 +1521,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       throw Object.assign(new Error('Worker threads cannot change cwd'), { code: 'ERR_WORKER_UNSUPPORTED_OPERATION' });
     });
     try {
-      expect(await getDirtyApplicationPaths(repo)).toEqual([]);
-      expect((await captureGitTwoLayerSnapshot(repo)).workingLayer['seed.txt']).toMatchObject({ kind: 'regular' });
+      expect(await dirtyPathsOf(repo)).toEqual([]);
+      expect((await snapshotOf(repo)).workingLayer['seed.txt']).toMatchObject({ kind: 'regular' });
       expect(process.cwd()).toBe(cwd);
       expect(chdir).not.toHaveBeenCalled();
     } finally {
@@ -1544,7 +1549,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     git(repo, ['config', 'filter.lfs.clean', `"${process.execPath}" -e "require('fs').writeFileSync('${marker.replace(/\\/g, '/')}', 'ran')"`]);
     fs.writeFileSync(safePath(repo, 'asset.bin'), asset);
     fs.writeFileSync(safePath(repo, 'second asset.bin'), second);
-    expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+    expect(await dirtyPathsOf(repo)).toEqual([]);
     const inode = fs.statSync(safePath(repo, 'asset.bin')).ino;
     const readFile = fsDefault.readFileSync;
     const spy = vi.spyOn(fsDefault, 'readFileSync').mockImplementation((...args) => {
@@ -1552,8 +1557,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       return Reflect.apply(readFile, fsDefault, args);
     });
     syncBuiltinESMExports();
-    let baseline: Awaited<ReturnType<typeof captureGitTwoLayerSnapshot>>;
-    try { baseline = await captureGitTwoLayerSnapshot(repo); } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    let baseline: Awaited<ReturnType<typeof snapshotOf>>;
+    try { baseline = await snapshotOf(repo); } finally { restoreSpy(spy); }
     expect(baseline.dirtyPaths).toEqual([]);
     expect(baseline.workingLayer['asset.bin']).toEqual({ kind: 'regular', mode: '100644', sha256: hash });
     expect(fs.existsSync(marker)).toBe(false);
@@ -1561,25 +1566,25 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       const badOid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: bad, encoding: 'utf8' }).trim();
       git(repo, ['update-index', '--cacheinfo', `100644,${badOid},asset.bin`]);
       git(repo, ['commit', '-m', 'malformed LFS pointer']);
-      expect(await getDirtyApplicationPaths(repo)).toContain('asset.bin');
+      expect(await dirtyPathsOf(repo)).toContain('asset.bin');
     }
     git(repo, ['update-index', '--cacheinfo', `100644,${oid},asset.bin`]);
     git(repo, ['commit', '-m', 'restore LFS pointer']);
     if (process.platform !== 'win32') {
       fs.chmodSync(safePath(repo, 'asset.bin'), 0o755);
-      expect(await getDirtyApplicationPaths(repo)).toEqual(['asset.bin']);
-      expect((await captureGitTwoLayerSnapshot(repo)).dirtyPaths).toEqual(['asset.bin']);
+      expect(await dirtyPathsOf(repo)).toEqual(['asset.bin']);
+      expect((await snapshotOf(repo)).dirtyPaths).toEqual(['asset.bin']);
       fs.chmodSync(safePath(repo, 'asset.bin'), 0o644);
       fs.chmodSync(safePath(repo, 'asset.bin'), 0o654);
-      expect(await getDirtyApplicationPaths(repo)).toEqual([]);
-      const groupBits = await captureGitTwoLayerSnapshot(repo);
+      expect(await dirtyPathsOf(repo)).toEqual([]);
+      const groupBits = await snapshotOf(repo);
       expect(groupBits.workingLayer['asset.bin']).toEqual(baseline.workingLayer['asset.bin']);
       expect(compareGitTwoLayerSnapshot(baseline, groupBits).workingDriftPaths).toEqual([]);
       fs.chmodSync(safePath(repo, 'asset.bin'), 0o644);
     }
     fs.writeFileSync(safePath(repo, 'asset.bin'), Buffer.from([9, 8, 7, 6, 5]));
-    expect(await getDirtyApplicationPaths(repo)).toEqual(['asset.bin']);
-    expect((await captureGitTwoLayerSnapshot(repo)).dirtyPaths).toEqual(['asset.bin']);
+    expect(await dirtyPathsOf(repo)).toEqual(['asset.bin']);
+    expect((await snapshotOf(repo)).dirtyPaths).toEqual(['asset.bin']);
     expect(fs.existsSync(marker)).toBe(false);
     const binary = Buffer.from([0, 255, 1]);
     const binaryOid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: binary, encoding: 'utf8' }).trim();
@@ -1614,10 +1619,10 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     });
     syncBuiltinESMExports();
     try {
-      await expect(captureGitTwoLayerSnapshot(repo)).rejects.toThrow(/LFS working tree changed/);
+      await expect(snapshotOf(repo)).rejects.toThrow(/LFS working tree changed/);
       expect(changed).toBe(true);
-    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
-    expect(await getDirtyApplicationPaths(repo)).toEqual(['asset.bin']);
+    } finally { restoreSpy(spy); }
+    expect(await dirtyPathsOf(repo)).toEqual(['asset.bin']);
   });
 
   it('rejects an index change during LFS dirty-path classification', async () => {
@@ -1644,9 +1649,9 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     });
     syncBuiltinESMExports();
     try {
-      await expect(getDirtyApplicationPaths(repo)).rejects.toThrow(/index or working tree changed/);
+      await expect(dirtyPathsOf(repo)).rejects.toThrow(/index or working tree changed/);
       expect(staged).toBe(true);
-    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    } finally { restoreSpy(spy); }
   });
 
   it('rejects a same-size LFS mutation after dirty-path classification', async () => {
@@ -1674,10 +1679,10 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     });
     syncBuiltinESMExports();
     try {
-      await expect(getDirtyApplicationPaths(repo)).rejects.toThrow(/LFS working tree changed/);
+      await expect(dirtyPathsOf(repo)).rejects.toThrow(/LFS working tree changed/);
       expect(changed).toBe(true);
-    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
-    expect(await getDirtyApplicationPaths(repo)).toEqual(['asset.bin']);
+    } finally { restoreSpy(spy); }
+    expect(await dirtyPathsOf(repo)).toEqual(['asset.bin']);
   });
 
   it('rejects a nested submodule change after the initial dirty-path traversal', async () => {
@@ -1696,10 +1701,10 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       }
     });
     try {
-      await expect(getDirtyApplicationPaths(parent)).rejects.toThrow(/submodule (state|working tree) changed/);
+      await expect(dirtyPathsOf(parent)).rejects.toThrow(/submodule (state|working tree) changed/);
       expect(changed).toBe(true);
-    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
-    expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
+    } finally { restoreSpy(spy); }
+    expect(await dirtyPathsOf(parent)).toEqual(['vendor/sub']);
   });
 
   it('detects parent application drift during the final submodule traversal', async () => {
@@ -1714,10 +1719,10 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       }
     });
     try {
-      await expect(getDirtyApplicationPaths(parent)).rejects.toThrow(/index or working tree changed/);
+      await expect(dirtyPathsOf(parent)).rejects.toThrow(/index or working tree changed/);
       expect(changed).toBe(true);
-    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
-    expect(await getDirtyApplicationPaths(parent)).toEqual(['seed.txt']);
+    } finally { restoreSpy(spy); }
+    expect(await dirtyPathsOf(parent)).toEqual(['seed.txt']);
   });
 
   it('revalidates nested working files after the final parent status', async () => {
@@ -1741,10 +1746,10 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       }
     });
     try {
-      await expect(getDirtyApplicationPaths(parent)).rejects.toThrow(/submodule.*changed|working tree changed/i);
+      await expect(dirtyPathsOf(parent)).rejects.toThrow(/submodule.*changed|working tree changed/i);
       expect(changed).toBe(true);
-    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
-    expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
+    } finally { restoreSpy(spy); }
+    expect(await dirtyPathsOf(parent)).toEqual(['vendor/sub']);
   });
 
   it('rechecks parent application state after asynchronous nested membership verification', async () => {
@@ -1762,14 +1767,15 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       }
     });
     try {
-      await expect(getDirtyApplicationPaths(parent)).rejects.toThrow(/index or working tree changed/);
+      await expect(dirtyPathsOf(parent)).rejects.toThrow(/index or working tree changed/);
       expect(changed).toBe(true);
-    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    } finally { restoreSpy(spy); }
   });
 
-  it('retains the earliest nested tracked-path baseline across repeated registrations', async () => {
+  it.each(['nested', 'parent', 'untracked'])('rejects %s drift at status callback delivery', async (target) => {
     const parent = makeSubmoduleRepo();
-    const sub = safePath(parent, 'vendor/sub'), file = path.join(sub, 'seed.txt');
+    const sub = target === 'nested' ? safePath(parent, 'vendor/sub') : parent;
+    const file = path.join(sub, target === 'untracked' ? 'new.txt' : target === 'parent' ? '.gitmodules' : 'seed.txt');
     let statuses = 0, changed = false;
     const spy = observeGit((matches, args) => {
       if (matches(sub, 'status') && ++statuses === 2 && typeof args[3] === 'function') {
@@ -1781,9 +1787,9 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       }
     });
     try {
-      await expect(getDirtyApplicationPaths(parent)).rejects.toThrow(/submodule.*changed/i);
+      await expect(dirtyPathsOf(parent)).rejects.toThrow(/working tree changed/i);
       expect(changed).toBe(true);
-    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    } finally { restoreSpy(spy); }
   });
 
   it('revalidates empty submodule directory membership without treating ignored files as dirty', async () => {
@@ -1799,11 +1805,11 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
         }
       });
       try {
-        if (name === 'new.txt') await expect(getDirtyApplicationPaths(parent)).rejects.toThrow(/submodule.*changed/i);
-        else expect(await getDirtyApplicationPaths(parent)).toEqual([]);
+        if (name === 'new.txt') await expect(dirtyPathsOf(parent)).rejects.toThrow(/submodule.*changed/i);
+        else expect(await dirtyPathsOf(parent)).toEqual([]);
         expect(changed).toBe(true);
-      } finally { spy.mockRestore(); syncBuiltinESMExports(); }
-      if (name === 'new.txt') expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
+      } finally { restoreSpy(spy); }
+      if (name === 'new.txt') expect(await dirtyPathsOf(parent)).toEqual(['vendor/sub']);
       fs.unlinkSync(path.join(empty, name));
     }
   });
@@ -1824,7 +1830,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       git(repo, ['commit', '-m', 'seed']);
       const skill = '.github/skills/missionspec/SKILL.md';
       const writeManifest = installManagedSkill(repo, skill);
-      const dirty = async () => operation === 'dirty' ? getDirtyApplicationPaths(repo) : (await captureGitTwoLayerSnapshot(repo)).dirtyPaths;
+      const dirty = async () => operation === 'dirty' ? dirtyPathsOf(repo) : (await snapshotOf(repo)).dirtyPaths;
       expect(await dirty()).toEqual([]);
       const index = safePath(repo, '.git/index', '.git'), real = fsDefault.lstatSync;
       let indexStamps = 0, changed = false;
@@ -1840,7 +1846,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       try {
         await expect(dirty()).rejects.toThrow(/managed.*changed/i);
         expect(changed).toBe(true);
-      } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+      } finally { restoreSpy(spy); }
       expect(await dirty()).toEqual([skill]);
     }
   });
@@ -1856,8 +1862,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.writeFileSync(safePath(repo, skill), 'two\n');
     git(repo, ['add', skill]);
     fs.writeFileSync(safePath(repo, skill), 'one\n');
-    expect(await getDirtyApplicationPaths(repo)).toEqual([skill]);
-    expect((await captureGitTwoLayerSnapshot(repo)).dirtyPaths).toEqual([skill]);
+    expect(await dirtyPathsOf(repo)).toEqual([skill]);
+    expect((await snapshotOf(repo)).dirtyPaths).toEqual([skill]);
   });
 
   it('revalidates nested managed manifests at final snapshot verification', async () => {
@@ -1865,8 +1871,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const file = safePath(parent, 'z.txt');
     const sub = safePath(parent, 'vendor/sub'), skill = '.github/skills/missionspec/SKILL.md';
     const writeManifest = installManagedSkill(sub, skill);
-    expect(await getDirtyApplicationPaths(parent)).toEqual([]);
-    expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual([]);
+    expect(await dirtyPathsOf(parent)).toEqual([]);
+    expect((await snapshotOf(parent)).dirtyPaths).toEqual([]);
     const real = fsDefault.openSync;
     let changed = false;
     const spy = vi.spyOn(fsDefault, 'openSync').mockImplementation((...args) => {
@@ -1875,15 +1881,15 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     });
     syncBuiltinESMExports();
     try {
-      await expect(captureGitTwoLayerSnapshot(parent)).rejects.toThrow(/managed.*changed/i);
+      await expect(snapshotOf(parent)).rejects.toThrow(/managed.*changed/i);
       expect(changed).toBe(true);
-    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
-    expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
-    expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual(['vendor/sub']);
+    } finally { restoreSpy(spy); }
+    expect(await dirtyPathsOf(parent)).toEqual(['vendor/sub']);
+    expect((await snapshotOf(parent)).dirtyPaths).toEqual(['vendor/sub']);
     writeManifest();
     fs.writeFileSync(safePath(sub, skill), 'two\n');
-    expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
-    expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual(['vendor/sub']);
+    expect(await dirtyPathsOf(parent)).toEqual(['vendor/sub']);
+    expect((await snapshotOf(parent)).dirtyPaths).toEqual(['vendor/sub']);
   });
 
   it('revalidates nested managed files and manifests after the final parent status', async () => {
@@ -1900,12 +1906,12 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
         }
       });
       try {
-        await expect(getDirtyApplicationPaths(parent)).rejects.toThrow(/managed.*changed/i);
+        await expect(dirtyPathsOf(parent)).rejects.toThrow(/managed.*changed/i);
         expect(changed).toBe(true);
-      } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+      } finally { restoreSpy(spy); }
       if (target === 'skill') fs.writeFileSync(safePath(sub, skill), 'one\n');
       else writeManifest();
-      expect(await getDirtyApplicationPaths(parent)).toEqual([]);
+      expect(await dirtyPathsOf(parent)).toEqual([]);
     }
   });
 
@@ -1914,7 +1920,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const sub = safePath(parent, 'vendor/sub');
     fs.rmSync(sub, { recursive: true, force: true });
     fs.mkdirSync(sub);
-    expect(await getDirtyApplicationPaths(parent)).toEqual([]);
+    expect(await dirtyPathsOf(parent)).toEqual([]);
     let statuses = 0, changed = false;
     const spy = observeGit((matches) => {
       if (matches(parent, 'status') && ++statuses === 2 && !changed) {
@@ -1923,16 +1929,16 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       }
     });
     try {
-      await expect(getDirtyApplicationPaths(parent)).rejects.toThrow(/submodule.*changed/i);
+      await expect(dirtyPathsOf(parent)).rejects.toThrow(/submodule.*changed/i);
       expect(changed).toBe(true);
-    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
-    expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
+    } finally { restoreSpy(spy); }
+    expect(await dirtyPathsOf(parent)).toEqual(['vendor/sub']);
   });
 
   it('revalidates new recursive snapshot files after earlier submodule verification', async () => {
     const parent = makeSubmoduleRepo();
     const sub = safePath(parent, 'vendor/sub');
-    expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual([]);
+    expect((await snapshotOf(parent)).dirtyPaths).toEqual([]);
     let statuses = 0, changed = false;
     const spy = observeGit((matches) => {
       if (matches(parent, 'status') && ++statuses === 2 && !changed) {
@@ -1941,10 +1947,10 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       }
     });
     try {
-      await expect(captureGitTwoLayerSnapshot(parent)).rejects.toThrow(/submodule.*changed|working tree changed/i);
+      await expect(snapshotOf(parent)).rejects.toThrow(/submodule.*changed|working tree changed/i);
       expect(changed).toBe(true);
-    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
-    expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual(['vendor/sub']);
+    } finally { restoreSpy(spy); }
+    expect((await snapshotOf(parent)).dirtyPaths).toEqual(['vendor/sub']);
   });
 
   it('rechecks nested administration, managed paths, and membership after the final parent snapshot status', async () => {
@@ -1955,7 +1961,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       if (target === 'checkout') git(sub, ['branch', 'sibling']);
       const nested = path.join(sub, 'src', '.missionspec');
       if (target === 'nested-metadata') fs.mkdirSync(nested, { recursive: true });
-      expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual([]);
+      expect((await snapshotOf(parent)).dirtyPaths).toEqual([]);
       let ignoredQueries = 0, changed = false, lastMutationQuery = 0;
       const spy = observeGit((matches) => {
         if (matches(sub, '--ignored')) ignoredQueries++;
@@ -1975,12 +1981,12 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
         }
       });
       try {
-        if (target === 'ignored') expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual([]);
-        else await expect(captureGitTwoLayerSnapshot(parent)).rejects.toThrow(/submodule.*changed|checkout or index|working tree changed|managed.*changed/i);
+        if (target === 'ignored') expect((await snapshotOf(parent)).dirtyPaths).toEqual([]);
+        else await expect(snapshotOf(parent)).rejects.toThrow(/submodule.*changed|checkout or index|working tree changed|managed.*changed/i);
         expect(changed).toBe(true);
         if (target === 'ignored-repeated') expect(lastMutationQuery).toBe(7);
-      } finally { spy.mockRestore(); syncBuiltinESMExports(); }
-      if (target === 'untracked') expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual(['vendor/sub']);
+      } finally { restoreSpy(spy); }
+      if (target === 'untracked') expect((await snapshotOf(parent)).dirtyPaths).toEqual(['vendor/sub']);
     }
   }, 120000);
 
@@ -1997,9 +2003,9 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
         }
       });
       try {
-        await expect(captureGitTwoLayerSnapshot(parent)).rejects.toThrow(/checkout or index|working tree changed/i);
+        await expect(snapshotOf(parent)).rejects.toThrow(/checkout or index|working tree changed/i);
         expect(changed).toBe(true);
-      } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+      } finally { restoreSpy(spy); }
     }
   });
 
@@ -2015,9 +2021,9 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     });
     syncBuiltinESMExports();
     try {
-      expect(await getDirtyApplicationPaths(parent)).toEqual([]);
-      expect((await captureGitTwoLayerSnapshot(parent)).dirtyPaths).toEqual([]);
-    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+      expect(await dirtyPathsOf(parent)).toEqual([]);
+      expect((await snapshotOf(parent)).dirtyPaths).toEqual([]);
+    } finally { restoreSpy(spy); }
   });
 
   it('rejects recursive snapshots that would fall back to the enclosing repository', async () => {
@@ -2028,8 +2034,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.writeFileSync(path.join(dotGit, 'config'), '[core]\n\tbare = false\n');
     fs.writeFileSync(path.join(dotGit, 'HEAD'), 'ref: refs/heads/main\n');
     fs.writeFileSync(path.join(sub, 'seed.txt'), 'dirty\n');
-    expect(await getDirtyApplicationPaths(parent)).toEqual(['vendor/sub']);
-    await expect(captureGitTwoLayerSnapshot(parent)).rejects.toThrow(/submodule.*worktree|incomplete.*git/i);
+    expect(await dirtyPathsOf(parent)).toEqual(['vendor/sub']);
+    await expect(snapshotOf(parent)).rejects.toThrow(/submodule.*worktree|incomplete.*git/i);
   });
 
   it('bounds Windows Git path batches including executable and configuration arguments', () => {
@@ -2054,11 +2060,11 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     });
     syncBuiltinESMExports();
     try { expect(() => readPinnedRegularFileInRootSync(repo, 'large.bin', { required: true, hashOnly: true })).toThrow(/changed while reading/i); }
-    finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    finally { restoreSpy(spy); }
     if (process.platform !== 'win32') {
       try { fs.writeFileSync(Buffer.concat([Buffer.from(`${repo}${path.sep}`), Buffer.from([0x80])]), 'bad'); }
       catch (err) { if ((err as NodeJS.ErrnoException).code === 'EILSEQ') return; throw err; }
-      await expect(getDirtyApplicationPaths(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
+      await expect(dirtyPathsOf(repo)).rejects.toMatchObject({ code: 'OPERATION_FAILED' });
     }
   });
 
@@ -2079,7 +2085,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       expect(await resolveHeadSha(repo)).toBeTruthy();
       expect(await resolveSourceCheckout(repo)).toEqual({ kind: 'branch', ref: 'refs/heads/main' });
       expect(scans).toBe(0);
-      expect(await getDirtyApplicationPaths(repo)).toEqual([]);
+      expect(await dirtyPathsOf(repo)).toEqual([]);
       expect([2, 3]).toContain(scans);
     } finally {
       spy.mockRestore();

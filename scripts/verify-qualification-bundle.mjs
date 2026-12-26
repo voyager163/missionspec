@@ -261,6 +261,14 @@ const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9
  * @returns {{ valid: boolean; errors: string[]; payloadSha256: string | null }}
  */
 export function verifyQualificationPayload(bundleWithoutAttestation, options = {}) {
+  return checkPayload(bundleWithoutAttestation, options, true);
+}
+
+export function verifyFixtureJourneys(results) {
+  return checkPayload(results, {}, false).errors;
+}
+
+function checkPayload(bundleWithoutAttestation, options, requireContext) {
   /** @type {string[]} */
   const errors = [];
 
@@ -492,7 +500,7 @@ export function verifyQualificationPayload(bundleWithoutAttestation, options = {
       if (badHex(ra?.initialRevision) || badHex(ra?.reapprovedRevision)) errors.push('Synthetic reapproval revision.');
     }
   }
-  if (!allowLegacy) {
+  if (requireContext && !allowLegacy) {
     const sc = b.sourceCheckout;
     const validSc = sc && typeof sc === 'object' && !Array.isArray(sc) && Object.keys(sc).length === 2 && ((sc.kind === 'branch' && typeof sc.ref === 'string' && sc.ref.startsWith('refs/heads/')) || (sc.kind === 'detached' && typeof sc.oid === 'string' && /^[0-9a-f]{40}$/.test(sc.oid) && sc.oid === b.headOid));
     if (typeof b.sourceWorktreeId !== 'string' || !UUID_V4_RE.test(b.sourceWorktreeId) || !validSc || typeof b.headOid !== 'string' || !/^[0-9a-f]{40}$/.test(b.headOid) || /^([0-9a-f])\1{39}$/.test(b.headOid) || typeof b.packageJsonSha256 !== 'string' || !HEX_64_RE.test(b.packageJsonSha256) || (!allowSynthetic && badHex(b.packageJsonSha256))) {

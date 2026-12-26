@@ -171,7 +171,18 @@ function stage(f: Awaited<ReturnType<typeof fixture>>, options: { raw?: string; 
   if (backupRel !== null && prior !== null) put(f.root, backupRel, prior);
   if (options.live !== undefined) put(f.root, rel, options.live);
   if (!isRequest) put(f.root, requestRel, raw);
-  return { tx, journal, stagedRel, mirrorRel, journalPath, raw, next };
+  const expectJournal = (present: boolean) => expect(fs.existsSync(journalPath)).toBe(present);
+  return { tx, journal, stagedRel, mirrorRel, journalPath, raw, next, expectJournal,
+    expectPreserved() {
+      expect(fs.readFileSync(journalPath, 'utf8')).toBe(pretty(journal));
+      f.expectFile(mirrorRel, pretty(journal));
+    },
+    expectRetired() {
+      expectJournal(false);
+      f.expectAbsent(mirrorRel);
+      f.expectAbsent(staging);
+    },
+  };
 }
 
 type PlanOperation = 'pop' | 'amend' | 'seed'; type PlanState = 'replacement' | 'installed' | 'installed-no-staging' | 'removal' | 'absent';
@@ -241,13 +252,13 @@ function activeQualificationJournal(f: Awaited<ReturnType<typeof fixture>>) {
   return { journalPath, mirrorRel: `.missionspec/.runtime/journals/${name}`, journal };
 }
 
-function failFsync(match: (fd: number) => boolean, persistent = false) {
+function failFsync(match: (fd: number) => boolean, persistent: boolean | 'all-after-match' = false, code = 'EBADF') {
   const real = fsDefault.fsyncSync;
   let failures = 0;
   const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
-    if ((persistent || failures === 0) && match(fd)) {
+    if (failures && persistent === 'all-after-match' || (persistent || !failures) && match(fd)) {
       failures++;
-      throw Object.assign(Error('EBADF'), { code: 'EBADF' });
+      throw Object.assign(Error(code), { code });
     }
     return real(fd);
   });
@@ -497,7 +508,7 @@ describe('qualification signature recovery', () => {
     try {
       await expect(f.recover()).rejects.toThrow(/EINVAL/);
       f.expectAbsent(bundleRel);
-      expect(fs.existsSync(staged.journalPath)).toBe(true);
+      staged.expectJournal(true);
     } finally { sync.mockRestore(); syncBuiltinESMExports(); }
   });
 
@@ -607,10 +618,10 @@ describe('qualification signature recovery', () => {
       f.expectFile(bundleRel, next);
       f.expectFile(staged.stagedRel, next);
       f.expectFile(staged.journal.entries[0]!.backupRelPath!, prior);
-      expect(fs.existsSync(staged.journalPath)).toBe(which === 'mirror');
+      staged.expectJournal(which === 'mirror');
     } finally { fault.restore(); }
     await f.recover();
-    expect(fs.existsSync(staged.journalPath)).toBe(false);
+    staged.expectJournal(false);
     f.expectAbsent(staged.journal.stagingRelDir);
   });
 
@@ -652,9 +663,7 @@ describe('qualification signature recovery', () => {
     if (state === 'installed-no-staging') remove(f.root, staged.stagedRel);
     await expect(f.recover()).resolves.toBe(true);
     f.expectFile(requestRel, next);
-    expect(fs.existsSync(staged.journalPath)).toBe(false);
-    f.expectAbsent(staged.mirrorRel);
-    f.expectAbsent(staged.journal.stagingRelDir);
+    staged.expectRetired();
   });
 
   it.each([
@@ -671,81 +680,49 @@ describe('qualification signature recovery', () => {
     const live = state.startsWith('installed') ? next : state === 'replacement' ? prior : undefined;
     const staged = stage(f, { operation: 'request', next, prior: state === 'replacement' ? prior : undefined, live });
     if (state === 'installed-no-staging') remove(f.root, staged.stagedRel);
-    const target = f.path(requestRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
-    let failed = false;
-    const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
-      if (failed) throw Object.assign(Error('EINVAL'), { code: 'EINVAL' });
-      const stat = fs.fstatSync(fd);
-      if (process.cwd() === parent && fs.existsSync(target)) {
-        const targetStat = fs.statSync(target);
-        if ((failure === 'file' && stat.isFile() && stat.dev === targetStat.dev && stat.ino === targetStat.ino) ||
-          (failure === 'directory' && stat.isDirectory() && fs.readFileSync(target, 'utf8') === next)) {
-          failed = true;
-          throw Object.assign(Error('EINVAL'), { code: 'EINVAL' });
-        }
-      }
-      return real(fd);
-    });
-    syncBuiltinESMExports();
+    const target = f.path(requestRel), parent = path.dirname(target);
+    const fault = failFsync((fd) => process.cwd() === parent && fs.existsSync(target) && (failure === 'file' ? fileFd(fd, target) : fs.fstatSync(fd).isDirectory() && fs.readFileSync(target, 'utf8') === next), 'all-after-match', 'EINVAL');
     try {
       await expect(f.recover()).rejects.toThrow(/EINVAL/);
-      expect(failed).toBe(true);
+      expect(fault.failed()).toBe(true);
       f.expectFile(requestRel, next);
-      expect(fs.readFileSync(staged.journalPath, 'utf8')).toBe(pretty(staged.journal));
-      f.expectFile(staged.mirrorRel, pretty(staged.journal));
+      staged.expectPreserved();
       if (state === 'installed-no-staging') f.expectAbsent(staged.stagedRel);
       else f.expectFile(staged.stagedRel, next);
-    } finally { sync.mockRestore(); syncBuiltinESMExports(); }
+    } finally { fault.restore(); }
     await expect(f.recover()).resolves.toBe(true);
     f.expectFile(requestRel, next);
-    expect(fs.existsSync(staged.journalPath)).toBe(false);
+    staged.expectJournal(false);
   });
 
   it('preserves the journal when the first strict directory flush fails after request replacement', async () => {
     const f = await fixture(), next = pretty(f.request), prior = JSON.stringify(f.request);
     const staged = stage(f, { operation: 'request', next, prior, live: prior });
-    const target = f.path(requestRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
+    const target = f.path(requestRel), parent = path.dirname(target);
     const failure = process.platform === 'win32' ? 'EIO' : 'EINVAL';
-    let failed = false;
-    const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
-      if (!failed && process.cwd() === parent && fs.fstatSync(fd).isDirectory() && fs.existsSync(target) && fs.readFileSync(target, 'utf8') === next) {
-        failed = true;
-        throw Object.assign(Error(failure), { code: failure });
-      }
-      return real(fd);
-    });
-    syncBuiltinESMExports();
+    const fault = failFsync((fd) => process.cwd() === parent && fs.fstatSync(fd).isDirectory() && fs.existsSync(target) && fs.readFileSync(target, 'utf8') === next, false, failure);
     try {
       await expect(f.recover()).rejects.toThrow(failure);
-      expect(failed).toBe(true);
+      expect(fault.failed()).toBe(true);
       f.expectFile(requestRel, next);
-      expect(fs.existsSync(staged.journalPath)).toBe(true);
-    } finally { sync.mockRestore(); syncBuiltinESMExports(); }
+      staged.expectJournal(true);
+    } finally { fault.restore(); }
   });
 
   it('strictly flushes a prepared signing request restored from backup before retirement', async () => {
     const f = await fixture(), next = pretty(f.request), prior = JSON.stringify(f.request);
     const staged = stage(f, { operation: 'request', phase: 'prepared', next, prior, live: next });
-    const target = f.path(requestRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
-    let failed = false;
-    const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
-      if (failed) throw Object.assign(Error('EINVAL'), { code: 'EINVAL' });
-      if (process.cwd() === parent && fs.fstatSync(fd).isDirectory() && fs.existsSync(target) && fs.readFileSync(target, 'utf8') === prior) {
-        failed = true;
-        throw Object.assign(Error('EINVAL'), { code: 'EINVAL' });
-      }
-      return real(fd);
-    });
-    syncBuiltinESMExports();
+    const target = f.path(requestRel), parent = path.dirname(target);
+    const fault = failFsync((fd) => process.cwd() === parent && fs.fstatSync(fd).isDirectory() && fs.existsSync(target) && fs.readFileSync(target, 'utf8') === prior, 'all-after-match', 'EINVAL');
     try {
       await expect(f.recover()).rejects.toThrow(/EINVAL/);
-      expect(failed).toBe(true);
+      expect(fault.failed()).toBe(true);
       f.expectFile(requestRel, prior);
-      expect(fs.existsSync(staged.journalPath)).toBe(true);
-    } finally { sync.mockRestore(); syncBuiltinESMExports(); }
+      staged.expectJournal(true);
+    } finally { fault.restore(); }
     await expect(f.recover()).resolves.toBe(true);
     f.expectFile(requestRel, prior);
-    expect(fs.existsSync(staged.journalPath)).toBe(false);
+    staged.expectJournal(false);
   });
 
   it.each([
@@ -761,36 +738,22 @@ describe('qualification signature recovery', () => {
       target = f.path(rel), parent = path.dirname(target);
     fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
     const staged = stage(f, { operation, phase: 'prepared', next, ...(state === 'deleted' ? { live: next } : {}) });
-    const real = fsDefault.fsyncSync;
-    let flushes = 0, failed = false;
-    const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
-      if (process.cwd() === parent && fs.fstatSync(fd).isDirectory() && !fs.existsSync(target)) {
-        flushes++;
-        if (flushes === failureIndex) {
-          failed = true;
-          throw Object.assign(Error('EBADF'), { code: 'EBADF' });
-        }
-      }
-      return real(fd);
-    });
-    syncBuiltinESMExports();
+    let flushes = 0;
+    const fault = failFsync((fd) => process.cwd() === parent && fs.fstatSync(fd).isDirectory() && !fs.existsSync(target) && ++flushes === failureIndex);
     try {
       await expect(f.recover()).rejects.toThrow(/EBADF/);
-      expect(failed).toBe(true);
+      expect(fault.failed()).toBe(true);
       expect(flushes).toBe(failureIndex);
       f.expectAbsent(rel);
       expect(fs.existsSync(parent)).toBe(true);
-      expect(fs.readFileSync(staged.journalPath, 'utf8')).toBe(pretty(staged.journal));
-      f.expectFile(staged.mirrorRel, pretty(staged.journal));
+      staged.expectPreserved();
       f.expectFile(staged.stagedRel, next);
       expect(staged.journal.entries[0]!.backupRelPath).toBeNull();
       if (operation === 'signature') f.expectFile(requestRel, staged.raw);
-    } finally { sync.mockRestore(); syncBuiltinESMExports(); }
+    } finally { fault.restore(); }
     await expect(f.recover()).resolves.toBe(true);
     f.expectAbsent(rel);
-    expect(fs.existsSync(staged.journalPath)).toBe(false);
-    f.expectAbsent(staged.mirrorRel);
-    f.expectAbsent(staged.journal.stagingRelDir);
+    staged.expectRetired();
   });
 
   it.each([
@@ -804,69 +767,42 @@ describe('qualification signature recovery', () => {
     const f = await fixture(), next = pretty(f.signed()), priorHarness = sha('prior harness');
     const prior = format === 'signed' ? pretty(f.signed(createUnsignedQualificationSigningRequest(f.alternate, { harnessScriptSha256: priorHarness }), priorHarness)) : legacyBundle(f);
     const staged = stage(f, { phase: 'prepared', next, prior, priorFormat: format, priorHarness, live: state === 'restore' ? next : prior });
-    const target = f.path(bundleRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
+    const target = f.path(bundleRel), parent = path.dirname(target);
     const code = failure === 'directory' && process.platform === 'win32' ? 'EBADF' : 'EINVAL';
-    let failed = false;
-    const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
-      if (!failed && process.cwd() === parent && fs.existsSync(target) && fs.readFileSync(target, 'utf8') === prior) {
-        const stat = fs.fstatSync(fd), targetStat = fs.statSync(target);
-        if ((failure === 'file' && stat.isFile() && stat.dev === targetStat.dev && stat.ino === targetStat.ino) ||
-          (failure === 'directory' && stat.isDirectory())) {
-          failed = true;
-          throw Object.assign(Error(code), { code });
-        }
-      }
-      return real(fd);
-    });
-    syncBuiltinESMExports();
+    const fault = failFsync((fd) => process.cwd() === parent && fs.existsSync(target) && fs.readFileSync(target, 'utf8') === prior && (failure === 'file' ? fileFd(fd, target) : fs.fstatSync(fd).isDirectory()), false, code);
     try {
       await expect(f.recover()).rejects.toThrow(code);
-      expect(failed).toBe(true);
+      expect(fault.failed()).toBe(true);
       f.expectFile(bundleRel, prior);
       f.expectFile(requestRel, staged.raw);
-      expect(fs.readFileSync(staged.journalPath, 'utf8')).toBe(pretty(staged.journal));
-      f.expectFile(staged.mirrorRel, pretty(staged.journal));
+      staged.expectPreserved();
       f.expectFile(staged.stagedRel, next);
       f.expectFile(staged.journal.entries[0]!.backupRelPath!, prior);
-    } finally { sync.mockRestore(); syncBuiltinESMExports(); }
+    } finally { fault.restore(); }
     await expect(f.recover()).resolves.toBe(true);
     f.expectFile(bundleRel, prior);
     f.expectFile(requestRel, staged.raw);
-    expect(fs.existsSync(staged.journalPath)).toBe(false);
-    f.expectAbsent(staged.mirrorRel);
-    f.expectAbsent(staged.journal.stagingRelDir);
+    staged.expectRetired();
   });
 
   it.each(['deleted', 'already-absent'] as const)('preserves a prepared signature journal when the %s bundle parent cannot be strictly flushed', async (state) => {
     const f = await fixture(), next = pretty(f.signed()), target = f.path(bundleRel), parent = path.dirname(target);
     fs.mkdirSync(parent, { recursive: true });
     const staged = stage(f, { phase: 'prepared', next, ...(state === 'deleted' ? { live: next } : {}) });
-    const real = fsDefault.fsyncSync;
-    let failed = false;
-    const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
-      if (!failed && process.cwd() === parent && fs.fstatSync(fd).isDirectory() && !fs.existsSync(target)) {
-        failed = true;
-        throw Object.assign(Error('EBADF'), { code: 'EBADF' });
-      }
-      return real(fd);
-    });
-    syncBuiltinESMExports();
+    const fault = failFsync((fd) => process.cwd() === parent && fs.fstatSync(fd).isDirectory() && !fs.existsSync(target));
     try {
       await expect(f.recover()).rejects.toThrow(/EBADF/);
-      expect(failed).toBe(true);
+      expect(fault.failed()).toBe(true);
       f.expectAbsent(bundleRel);
       f.expectFile(requestRel, staged.raw);
-      expect(fs.readFileSync(staged.journalPath, 'utf8')).toBe(pretty(staged.journal));
-      f.expectFile(staged.mirrorRel, pretty(staged.journal));
+      staged.expectPreserved();
       f.expectFile(staged.stagedRel, next);
       expect(staged.journal.entries[0]!.backupRelPath).toBeNull();
-    } finally { sync.mockRestore(); syncBuiltinESMExports(); }
+    } finally { fault.restore(); }
     await expect(f.recover()).resolves.toBe(true);
     f.expectAbsent(bundleRel);
     f.expectFile(requestRel, staged.raw);
-    expect(fs.existsSync(staged.journalPath)).toBe(false);
-    f.expectAbsent(staged.mirrorRel);
-    f.expectAbsent(staged.journal.stagingRelDir);
+    staged.expectRetired();
   });
 
   it('retires a prepared absent bundle without creating its missing parent', async () => {
@@ -876,75 +812,50 @@ describe('qualification signature recovery', () => {
     f.expectAbsent('docs/qualification');
     f.expectAbsent(bundleRel);
     f.expectFile(requestRel, staged.raw);
-    expect(fs.existsSync(staged.journalPath)).toBe(false);
+    staged.expectJournal(false);
     f.expectAbsent(staged.journal.stagingRelDir);
   });
 
   it.each(['file', 'directory'] as const)('preserves a committing signature journal when the replacement bundle fails its %s flush', async (failure) => {
     const f = await fixture(), next = pretty(f.signed()), prior = pretty(f.signed(f.alternate));
     const staged = stage(f, { next, prior, live: prior });
-    const target = f.path(bundleRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
+    const target = f.path(bundleRel), parent = path.dirname(target);
     const code = failure === 'directory' && process.platform === 'win32' ? 'EBADF' : 'ENOTSUP';
-    let failed = false;
-    const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
-      if (!failed && process.cwd() === parent && fs.existsSync(target) && fs.readFileSync(target, 'utf8') === next) {
-        const stat = fs.fstatSync(fd), targetStat = fs.statSync(target);
-        if ((failure === 'file' && stat.isFile() && stat.dev === targetStat.dev && stat.ino === targetStat.ino) ||
-          (failure === 'directory' && stat.isDirectory())) {
-          failed = true;
-          throw Object.assign(Error(code), { code });
-        }
-      }
-      return real(fd);
-    });
-    syncBuiltinESMExports();
+    const fault = failFsync((fd) => process.cwd() === parent && fs.existsSync(target) && fs.readFileSync(target, 'utf8') === next && (failure === 'file' ? fileFd(fd, target) : fs.fstatSync(fd).isDirectory()), false, code);
     try {
       await expect(f.recover()).rejects.toThrow(code);
-      expect(failed).toBe(true);
+      expect(fault.failed()).toBe(true);
       f.expectFile(bundleRel, next);
       f.expectFile(requestRel, staged.raw);
-      expect(fs.readFileSync(staged.journalPath, 'utf8')).toBe(pretty(staged.journal));
-      f.expectFile(staged.mirrorRel, pretty(staged.journal));
+      staged.expectPreserved();
       f.expectFile(staged.stagedRel, next);
       f.expectFile(staged.journal.entries[0]!.backupRelPath!, prior);
-    } finally { sync.mockRestore(); syncBuiltinESMExports(); }
+    } finally { fault.restore(); }
     await expect(f.recover()).resolves.toBe(true);
     f.expectFile(bundleRel, next);
     f.expectAbsent(requestRel);
-    expect(fs.existsSync(staged.journalPath)).toBe(false);
+    staged.expectJournal(false);
     f.expectAbsent(staged.journal.stagingRelDir);
   });
 
   it('flushes an installed bundle directory before retiring a committing journal', async () => {
     const f = await fixture(), next = pretty(f.signed()), staged = stage(f, { next, live: next }), target = f.path('docs/qualification');
-    const real = fsDefault.fsyncSync;
-    let armed = false;
-    const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
-      if (armed || (process.cwd() === target && fs.fstatSync(fd).isDirectory())) { armed = true; throw Object.assign(Error('EINVAL'), { code: 'EINVAL' }); }
-      return real(fd);
-    });
-    syncBuiltinESMExports();
+    const fault = failFsync((fd) => process.cwd() === target && fs.fstatSync(fd).isDirectory(), 'all-after-match', 'EINVAL');
     try {
       await expect(f.recover()).rejects.toThrow(/EINVAL/);
       f.expectFile(bundleRel, next);
-      expect(fs.existsSync(staged.journalPath)).toBe(true);
-    } finally { sync.mockRestore(); syncBuiltinESMExports(); }
+      staged.expectJournal(true);
+    } finally { fault.restore(); }
   });
 
   it('requires target-directory durability during normal signature installation', async () => {
     const f = await fixture(), raw = pretty(f.request), target = f.path('docs/qualification');
     put(f.root, requestRel, raw);
-    const real = fsDefault.fsyncSync;
-    let armed = false;
-    const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
-      if (armed || (process.cwd() === target && fs.fstatSync(fd).isDirectory())) { armed = true; throw Object.assign(Error('EINVAL'), { code: 'EINVAL' }); }
-      return real(fd);
-    });
-    syncBuiltinESMExports();
+    const fault = failFsync((fd) => process.cwd() === target && fs.fstatSync(fd).isDirectory(), 'all-after-match', 'EINVAL');
     try {
       await expect(f.apply(f.sign(f.request), sha(raw))).rejects.toThrow(/EINVAL/);
       f.expectPresent(requestRel);
-    } finally { sync.mockRestore(); syncBuiltinESMExports(); }
+    } finally { fault.restore(); }
   });
 
   it.each([
@@ -1112,7 +1023,7 @@ describe('qualification signature recovery', () => {
       staged = stage(f, { next, live: next });
     await expect(f.recover()).rejects.toThrow(/request payload or attestation mismatch/);
     f.expectFile(bundleRel, next);
-    expect(fs.existsSync(staged.journalPath)).toBe(true);
+    staged.expectJournal(true);
     f.expectFile(requestRel, staged.raw);
     const altered = {
       ...f.request,
@@ -1136,7 +1047,7 @@ describe('qualification signature recovery', () => {
     await expect(f.recover()).resolves.toBe(true);
     f.expectFile(bundleRel, staged.next);
     f.expectAbsent(requestRel);
-    expect(fs.existsSync(staged.journalPath)).toBe(false);
+    staged.expectJournal(false);
     f.expectAbsent(staged.mirrorRel);
   });
 
@@ -1149,7 +1060,7 @@ describe('qualification signature recovery', () => {
     expect(() => validateSignatureRequest(f.root, f.ws, staged.journal, f.harnessSha, f.key)).not.toThrow();
     await expect(f.recover()).resolves.toBe(true);
     f.expectFile(bundleRel, next);
-    expect(fs.existsSync(staged.journalPath)).toBe(false);
+    staged.expectJournal(false);
 
     const bad = stage(f, { next, live: next });
     remove(f.root, requestRel);
@@ -1167,7 +1078,7 @@ describe('qualification signature recovery', () => {
     remove(f.root, requestRel);
     await expect(f.recover()).rejects.toThrow(/absent before bundle completion/);
     f.expectAbsent(bundleRel);
-    expect(fs.existsSync(staged.journalPath)).toBe(true);
+    staged.expectJournal(true);
     f.expectFile(staged.stagedRel, staged.next);
   });
 
@@ -1179,7 +1090,7 @@ describe('qualification signature recovery', () => {
       remove(f.root, requestRel);
       remove(f.root, staged.stagedRel);
       await expect(f.recover()).resolves.toBe(true);
-      expect(fs.existsSync(staged.journalPath)).toBe(false);
+      staged.expectJournal(false);
     }
   });
 
@@ -1200,7 +1111,7 @@ describe('qualification signature recovery', () => {
       await expect(f.apply(sig, sha(raw))).resolves.toEqual(signed);
       f.expectFile(bundleRel, next);
       f.expectAbsent(requestRel);
-      expect(fs.existsSync(staged.journalPath)).toBe(false);
+      staged.expectJournal(false);
       await expect(f.apply('A'.repeat(86) + '==', sha(raw))).rejects.toThrow(/signature does not match recovered bundle|request SHA-256 mismatch/);
       f.expectFile(bundleRel, next);
     }
@@ -1235,7 +1146,7 @@ describe('qualification signature recovery', () => {
     await expect(f.apply(sig, sha('wrong'))).rejects.toThrow(/request SHA-256 mismatch/);
     f.expectFile(bundleRel, staged.next);
     f.expectAbsent(requestRel);
-    expect(fs.existsSync(staged.journalPath)).toBe(false);
+    staged.expectJournal(false);
   });
 });
 
@@ -1505,7 +1416,7 @@ describe('qualification fd3 and npm portability', () => {
       good: { version: 1 },
       bad: expect.stringContaining('token or manifest'),
     });
-  });
+  }, 60000);
 
   it('exits the parent bootstrap after fd3 EOF instead of waiting for the extra pipe to close', async () => {
     const child = spawn(process.execPath, [path.resolve(harnessRel), '--bad'], {

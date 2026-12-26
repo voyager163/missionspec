@@ -908,6 +908,23 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
       }
   });
 
+  it.skipIf(!IS_POSIX)('keeps rollback recovery material when the restored rename cannot flush', async () => {
+    const r = getRepo(), sd = aTmp('rollback'), journal = `${sd}${JSFX}`;
+    mk7(sd);
+    let next = '';
+    await isolatedRelease({ fsyncSync: (fd: number) => {
+      if (next && exists(sd) && exists(journal)) throw fsError('EINVAL');
+      fs.fsyncSync(fd);
+    } }, (h) => rj(packStage(h, r, sd, { [H_ABK]: (e: Opts) => {
+      next = pj(dn(sd), e[K_NL]);
+      die('rollback');
+    } }), /rollback/));
+    isHere(journal);
+    isHere(next);
+    rh.recoverStageReplaceJournalSync(sd, r.root);
+    goneAll([journal, next]);
+  });
+
   it('restores an existing stage when the completed directory flush fails', async () => {
     if (!IS_POSIX) return;
     for (const mode of ['pack', 'download'] as const) {
@@ -2422,7 +2439,7 @@ describe('release-helper', { timeout: 120000 }, () => {
       drf: Opts = {
         ghOk: F,
         onUp: (s: Opts) => {
-          if (s.ghUp.length === 3) s.remSha = 'e'.repeat(40);
+          if (s.ghUp.length === 1) s.remSha = 'e'.repeat(40);
         },
       },
       part: Opts = { ghOk: T, ghAs: [{ id: 11, name: TGZ, bytes: r.tgz }] };
@@ -2466,7 +2483,7 @@ describe('release-helper', { timeout: 120000 }, () => {
     delete fl.failUp;
     eq([pEx(flEx), ...ghCnt(fl)], [ghRes('updated'), 1, F, 1, 3]);
     th(() => pG(drf), tRe);
-    eq([drf.ghDr, drf.ghPt | 0], [T, 0]);
+    eq([drf.ghDr, drf.ghPt | 0, drf.ghUp.length], [T, 0, 1]);
     th(() => pG({ ghOk: F, ghLs: [41, 42].map((id) => ({ id, tag_name: TAG, draft: T, assets: [] })) }), /Conflicting releases/);
     eq([pG(part), part.ghUp?.length, part.ghPt | 0], [ghRes('updated'), 2, 0]);
     th(() => pG({ ghOk: T, ghAs: [{ id: 11, name: TGZ, bytes: bufOf('bad') }] }), aRe);

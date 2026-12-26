@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://github.com/voyager163/missionspec/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/voyager163/missionspec/ci.yml?branch=develop&label=CI" alt="CI Status" /></a>
-  <a href="https://github.com/voyager163/missionspec/actions/workflows/ai-code-review.yml"><img src="https://img.shields.io/badge/Code_Review_Findings_Fixed-391%2F391_(0_dismissed)-047857" alt="Code Review Findings Fixed: 391/391 (0 dismissed)" /></a>
+  <a href="https://github.com/voyager163/missionspec/actions/workflows/ai-code-review.yml"><img src="https://img.shields.io/badge/Code_Review_Findings_Fixed-396%2F396_(0_dismissed)-047857" alt="Code Review Findings Fixed: 396/396 (0 dismissed)" /></a>
   <a href="https://github.com/voyager163/missionspec/security/dependabot"><img src="https://img.shields.io/badge/Vulnerabilities_Fixed-6%2F6_(0_open)-047857" alt="Vulnerabilities Fixed: 6/6 (0 open)" /></a>
   <a href="https://www.npmjs.com/package/@msn-control/missionspec"><img src="https://img.shields.io/npm/v/@msn-control/missionspec?label=npm" alt="npm version" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D22.0.0-047857" alt="Node.js >= 22.0.0" />
@@ -211,7 +211,7 @@ MissionSpec installs **eight first-party agent skills** into your configured hos
 
 ## Supported Clients
 
-`pnpm qualify` simulates six client adapters; it does not drive live clients. See the [signed bundle](./docs/qualification/v1-qualification-bundle.json) for observed builds and the exact candidate tested.
+Run `pnpm build && pnpm qualify:test` for automated checks of six simulated adapters, not live clients. Reserve interactive `pnpm qualify` for a stable release candidate. Only that run can request a [signed bundle](./docs/qualification/v1-qualification-bundle.json).
 
 | Client Surface | Installer Family | Skill Installation Path | Modes Supported | v1 Qualification Status |
 |---|---|---|---|---|

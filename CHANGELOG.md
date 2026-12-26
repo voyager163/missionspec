@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Separate automated fixture checks (`pnpm qualify:test`) from interactive release qualification. Declining a prompt now reports cancellation instead of a stack trace.
+- Normalize lock directories, validate Git marker paths, detect late parent file changes, flush restored stages before journal retirement, and recheck release identity between asset mutations.
 - Retain ancestor locks until active nested work finishes, even after explicit release or sibling failure.
 - Detect detached submodule markers and late additions under application paths such as `src/.missionspec/`.
 - Flush recovered release renames before retiring backups and journals. Release a newly published staging lock if temporary cleanup fails.

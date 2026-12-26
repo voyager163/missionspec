@@ -1784,6 +1784,8 @@ ithub.com repository',
                   if (st === 0 && !lOpt(bk)) return 1;
                   if (st === 1 && !lOpt(fL) && dIno(lOpt(bk), f0.dev, f0.ino)) {
                     rnS(bk, fL);
+                    mS(lOpt(fL), f0);
+                    fsyFd(pFd);
                     return 1;
                   }
                   return 0;
@@ -2142,12 +2144,13 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
       const id = rel.id,
         dr = rel.draft,
         m = miss(byId(id, dr));
-      if (!cr) assertB();
+      assertB();
       if (!dr && !m.length) return out(A_VE);
       for (const [n, b, sh, starterId] of m) {
+        assertB();
+        const current = byId(id);
         if (starterId) {
-          const current = byId(id),
-            f = assetList(current).filter((e) => e.name === n),
+          const f = assetList(current).filter((e) => e.name === n),
             a = f[0];
           if (f.length !== 1 || !a || a.id !== starterId || a.state !== 'starter') badA(n, `starter asset ${starterId} changed; refusing automatic deletion`);
           starter(a, n, b, sh, current);
@@ -2156,16 +2159,27 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
           } catch (e) {
             fail(`Unable to delete starter asset "${n}" (${starterId}) from draft release ${repo}@${tag}: ${eMsg(e)}`);
           }
+          assertB();
+          must(!assetList(byId(id, dr)).some((asset) => asset.name === n), 'Starter asset still present');
+        } else {
+          must(current.draft === dr && !assetList(current).some((asset) => asset.name === n), 'Release changed before upload');
         }
         const up = pJson(
           str(runIn(ex, ghTool.bin, [...sp(`api --method POST https://uploads.github.com/${relP}/${id}/assets?name=${enc(n)} -H`), `Content-Type: ${OCT}`, '-H', `Content-Length: ${b.byteLength}`, '--input', '-'], cwd, gE, b)),
           n,
         );
         must(isObj(up) && posI(up.id) && up.name === n && okUp(up), `Upload "${n}"`);
+        assertB();
+        byId(id, dr);
       }
       must(!miss(byId(id, dr)).length, 'Assets');
       assertB();
-      if (dr) chkR(pJson(gh(sp(`api --method PATCH ${relP}/${id} -F draft=false`)), tag), false, id);
+      if (dr) {
+        byId(id, true);
+        chkR(pJson(gh(sp(`api --method PATCH ${relP}/${id} -F draft=false`)), tag), false, id);
+        assertB();
+        byId(id, false);
+      }
       return out(cr ? 'created' : 'updated');
     });
   },

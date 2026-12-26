@@ -1640,7 +1640,9 @@ Dir',
     })();
 if (isM) activateQualificationEnvironment();
 const rawArgs0 = process.argv.slice(2),
-  hasFd3Flag = isM && rawArgs0[0] === FD3F;
+  hasFd3Flag = isM && rawArgs0[0] === FD3F,
+  testOnly = hasFd3Flag && rawArgs0.length === 2 && rawArgs0[1] === '--test-only';
+class QualificationCancelled extends Error {}
 must(!rawArgs0.slice(hasFd3Flag ? 1 : 0).includes(FD3F) && (!hasFd3Flag || !rawArgs0.includes(FSG)));
 if (isM && !rawArgs0.includes(FSG) && !hasFd3Flag) {
   const { repoRoot: rRt, snapDir: sn0, manifest: mn0 } = bootstrapSnap(void 0, void 0, false),
@@ -2171,7 +2173,7 @@ In scope.
       const st = ls0(b);
       return st ? (fIo(st, null), true) : false;
     }),
-  rqT = () => must(TTS.every((s) => !!s.isTTY)),
+  rqT = () => must(testOnly || TTS.every((s) => !!s.isTTY), 'Release qualification requires a terminal. For automated checks run pnpm qualify:test.'),
   mSD = (p, t, n = 'sym-git') => {
     const s = pj_(p, n);
     fs.symlinkSync(t, s, SYD);
@@ -2182,6 +2184,8 @@ In scope.
       err = '',
       code;
     const full = args.includes('--json') ? args : [...args, '--json'],
+      fixturePrompt = !o.headless && (args[0] === 'approve' || args.includes('--takeover') || (args[0] === 'archive' && args[1] === 'recover')),
+      prompt = fixturePrompt ? (testOnly ? new dMd.FakePromptAdapter() : new dMd.NodeTtyPromptAdapter()) : undefined,
       run = () =>
         rCF(
           [
@@ -2192,6 +2196,7 @@ pec',
           ],
           {
             cwd,
+            prompt,
             stdin: o.stdin,
             streams: {
               stdout: (c) => {
@@ -2204,6 +2209,20 @@ pec',
           },
         ),
       saved = o.headless ? TTS.map((s) => [s, Object.getOwnPropertyDescriptor(s, 'isTTY')]) : [];
+    let declined = false;
+    if (prompt) {
+      const confirm = prompt.confirm.bind(prompt);
+      prompt.confirm = async (...params) => {
+        if (testOnly) {
+          const binding = TMM.get(cwd);
+          must(binding?.outRoot === WTR, 'Test prompts require a disposable qualification repository.');
+          vDr(cwd, binding.dExp);
+        }
+        const accepted = await confirm(...params);
+        declined = !accepted;
+        return accepted;
+      };
+    }
     for (const [s] of saved) Object.defineProperty(s, 'isTTY', { value: false, configurable: true, writable: true });
     try {
       code = await run();
@@ -2212,6 +2231,7 @@ pec',
         if (d) Object.defineProperty(s, 'isTTY', d);
         else delete s.isTTY;
     }
+    if (declined && !testOnly) throw new QualificationCancelled();
     const envelope = out.trim() ? JSON.parse(out) : null;
     if (envelope && isA(envelope.errors)) envelope.error = envelope.errors[0] ?? null;
     must(o.expectCode === void 0 || code === o.expectCode, `CLI ${args[0]} exited ${code}: ${out || err}`);
@@ -4979,8 +4999,8 @@ tion package identity mismatch.',
     must(FSN === true && ok6(HRS) && SNM?.measuredHarnessSha256 === HRS && HRA === pj_(SND, HRF));
     verifyEntireSnapshotAgainstManifestSync(SND, SNM);
     rFd(HRA, null, null, HRS);
-    const pre = await rPr(WTR),
-      { packageName, packageVersion } = pre,
+    const pre = testOnly ? null : await rPr(WTR),
+      { packageName, packageVersion } = pre ?? { packageName: PKN, packageVersion: PKV },
       npmTool = resolveQualificationNpm(),
       sameSnap = (a, b, compareMode = true) => sDf(fSn(a), fSn(b), { compareMtime: false, compareMode }) === 0;
     await wTA('ms-pack-', async (pkT) => {
@@ -5023,10 +5043,7 @@ tion package identity mismatch.',
         cfgSup = mod.configureAdapterSupervisor ?? cfgSup;
         aFi = mod.faultInjector ?? aFi;
         must(dOf(await cOk(pf0, ['--version']))?.version === PKV);
-        const reqSha = await wSR(
-          pre,
-          wMd(
-            v1({
+        const results = wMd(v1({
               qualifiedAt: new Date().toISOString(),
               packageName,
               packageVersion,
@@ -5043,9 +5060,14 @@ tion package identity mismatch.',
               directedHandoffs: await mSq(vMd.EXPECTED_DIRECTED_HANDOFFS, runHandoff, (s) => s.id),
               roundTripA34: await runA34(),
               reapprovalAndArchiveRecovery: await runReapproval(),
-            }),
-          ),
-        );
+            }));
+        if (testOnly) {
+          const errors = vMd.verifyFixtureJourneys(results);
+          must(!errors.length, errors.join('; '));
+          lgQ('Automated fixture journeys passed. No release signing request was created.');
+          return;
+        }
+        const reqSha = await wSR(pre, results);
         lgQ(`Wrote unsigned signing request to ${wtP(WTR, RQF)} (sha256: ${reqSha})`);
       } finally {
         [rCF, cfgSup, aFi] = [dCl, dSp, dFi];
@@ -5211,7 +5233,7 @@ ournal is still active.',
           },
           () => (must(sRl(cr0, RQF, RTD) === lSha), finalizeQualificationSignature(cr0, lSha, signatureRequestCanonicalSha(uReq, hSha), sRl(cr0, BDF, QDR), reqBytes)),
         );
-      lgQ(`Wrote signed bundle to ${wtP(cr0, BDF)}\
+      if (kPm === TPM) lgQ(`Wrote signed bundle to ${wtP(cr0, BDF)}\
  (sha256: ${outSha})`);
       return signed;
     });
@@ -5220,11 +5242,18 @@ ournal is still active.',
 if (isM) {
   const cliArgs = hasFd3Flag ? rawArgs0.slice(1) : rawArgs0,
     die = () => {
-      process.stderr.write(`Usage: node ${HRF} [${FSG} <base64> ${FRQ} <64-hex>]
+      process.stderr.write(`Usage: node ${HRF} [--test-only | ${FSG} <base64> ${FRQ} <64-hex>]
 `);
       process.exit(2);
     };
-  if (!cliArgs.length) await runQualificationSuite();
+  if (!cliArgs.length || testOnly) {
+    try { await runQualificationSuite(); }
+    catch (error) {
+      if (!(error instanceof QualificationCancelled)) throw error;
+      lgQ('Qualification cancelled. No new signing request was created.');
+      process.exitCode = 3;
+    }
+  }
   else if (cliArgs.includes(FSG)) {
     let sig,
       reqSha,

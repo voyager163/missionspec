@@ -1762,7 +1762,7 @@ async function streamNulGitlinkRecords(
       if (tabIdx <= 0) return;
       const meta = rec.slice(0, tabIdx).trim().split(/\s+/);
       const subRelPath = rec.slice(tabIdx + 1);
-      if (trackedPaths && subRelPath) trackedPaths.add(subRelPath);
+      if (trackedPaths && subRelPath && meta[0] !== '160000') trackedPaths.add(subRelPath);
       if (meta[0] === '160000' && subRelPath) {
         const isLsTree = meta[1] === 'commit';
         const oid = (isLsTree ? meta[2] : meta[1])?.toLowerCase() ?? '';
@@ -1858,7 +1858,7 @@ async function detectSubmoduleGitlinkDriftWithinScope(
   const headSha = await resolveHeadSha(state.worktreeRoot, disallowed);
   const operation = driftOperations.getStore();
   const nested = !!operation && !sameGitWorktreeRoot(state.worktreeRoot, operation.root);
-  const trackedPaths = nested && dirtyPathVerifications.getStore() ? new Set<string>() : undefined;
+  const trackedPaths = dirtyPathVerifications.getStore() ? new Set<string>() : undefined;
   const [indexGitlinks, headGitlinks] = await Promise.all([
     streamNulGitlinkRecords(state, ['ls-files', '--stage', '-t', '-z'], disallowed, false, trackedPaths),
     headSha
@@ -1866,8 +1866,8 @@ async function detectSubmoduleGitlinkDriftWithinScope(
       : Promise.resolve([]),
   ]);
   if (trackedPaths) {
-    registerGitAdminObservations(state);
-    registerTrackedWorkingPaths(state.worktreeRoot, trackedPaths);
+    if (nested) registerGitAdminObservations(state);
+    registerTrackedWorkingPaths(state.worktreeRoot, trackedPaths, nested);
   }
   if (indexGitlinks.length === 0 && headGitlinks.length === 0) return { stagedPaths: [], workingPaths: [], dirtyPaths: [], gitPaths: [], skipWorktreePaths: [] };
 
@@ -1912,7 +1912,7 @@ async function detectSubmoduleGitlinkDriftWithinScope(
 
     let subDotGitStat: fs.Stats | null = null;
     try {
-      subDotGitStat = fs.lstatSync(path.join(subDir, '.git'));
+      subDotGitStat = fs.lstatSync(gitMarkerPath(state.worktreeRoot, subRelPath));
     } catch (err: unknown) {
       const code = err && typeof err === 'object' && 'code' in err ? err.code : '';
       if (code !== 'ENOENT') {
@@ -2087,7 +2087,7 @@ export function workingPathStamp(absPath: string): string | null {
 
 function gitAdminObservationChecks(state: InspectedRepoGitState): Map<string, () => void> {
   const checks = new Map<string, () => void>();
-  const marker = path.join(state.worktreeRoot, '.git');
+  const marker = gitMarkerPath(state.worktreeRoot);
   const binding = () => {
     const id = directoryIdentityStamp(marker);
     if (!id || !fs.lstatSync(marker).isFile()) return id;
@@ -2165,7 +2165,7 @@ function registerDirectoryIdentity(abs: string): void {
   });
 }
 
-function registerTrackedWorkingPaths(worktreeRoot: string, paths: Set<string>): void {
+function registerTrackedWorkingPaths(worktreeRoot: string, paths: Set<string>, nested: boolean): void {
   registerDirectoryIdentity(worktreeRoot);
   for (const rel of paths) {
     if (isMissionSpecMetadata(rel)) continue;
@@ -2176,7 +2176,8 @@ function registerTrackedWorkingPaths(worktreeRoot: string, paths: Set<string>): 
     const stamp = workingPathStamp(abs);
     registerGitObservation(`working:${worktreeRoot}:${rel}`, () => {
       const current = resolveWorktreeObservationPath(worktreeRoot, rel);
-      if (!current || workingPathStamp(current) !== stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule working tree changed during dirty-path observation.');
+      if (!current || workingPathStamp(current) !== stamp) throw new MissionSpecError('OPERATION_FAILED',
+        `Git ${nested ? 'submodule' : 'index or'} working tree changed during dirty-path observation.`);
     });
   }
 }
@@ -2190,10 +2191,16 @@ export function isMissionSpecMetadata(rel: string): boolean {
   return rel === '.missionspec' || rel.startsWith('.missionspec/');
 }
 
+export function gitMarkerPath(root: string, relative = ''): string {
+  const marker = resolveWorktreeObservationPath(root, relative ? `${relative}/.git` : '.git');
+  if (!marker) throw new MissionSpecError('INVALID_PATH', 'Git marker parent changed during observation.');
+  return marker;
+}
+
 export function directoryMembership(worktreeRoot: string, ignored = new Set<string>()): Map<string, string[]> {
   const result = new Map<string, string[]>();
-  const hasGitMarker = (abs: string): boolean => {
-    try { fs.lstatSync(path.join(abs, '.git')); return true; }
+  const hasGitMarker = (child: string): boolean => {
+    try { fs.lstatSync(gitMarkerPath(worktreeRoot, child)); return true; }
     catch (err: unknown) {
       if (err && typeof err === 'object' && 'code' in err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return false;
       throw err;
@@ -2209,7 +2216,7 @@ export function directoryMembership(worktreeRoot: string, ignored = new Set<stri
     result.set(rel, entries.map((entry) => `${entry.kind}:${entry.name}`));
     for (const entry of entries) if (entry.kind === 'd') {
       const child = rel ? `${rel}/${entry.name}` : entry.name;
-      if (!hasGitMarker(path.join(abs, entry.name))) walk(child);
+      if (!hasGitMarker(child)) walk(child);
     }
   };
   walk('');
@@ -2231,7 +2238,7 @@ export function relevantGitStatusV1(stdout: string): string {
     .join('\0');
 }
 
-function registerDirectoryMembership(worktreeRoot: string, baseline: Map<string, string[]>, baselineStatus: string, disallowed: readonly string[], ignored: Set<string>): void {
+export function registerDirectoryMembership(worktreeRoot: string, baseline: Map<string, string[]>, baselineStatus: string, disallowed: readonly string[], ignored: Set<string>): void {
   registerGitObservation(`membership:${worktreeRoot}`, () => {
     const current = directoryMembership(worktreeRoot, ignored);
     if (sameDirectoryMembership(baseline, current)) return;
