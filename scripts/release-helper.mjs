@@ -814,7 +814,7 @@ ame execFileImpl filename stageDir digests realRoot tarballPath',
       o.afterTmp?.(tmp);
       must(optF(tmp, tSt), `Atomic "${l}"`);
       lnkS(tmp, l);
-      o.afterLink?.();
+      o.afterLink?.(tSt);
       ulS(tmp);
       lv = false;
       return optF(l, tSt) ? lSt(l) : fail(`Atomic "${l}"`);
@@ -1476,12 +1476,18 @@ ithub.com repository',
         }
       }
       for (let a = 0; a < 2; a++) {
+        let held;
         try {
-          const held = wrAtom(lL, pLn(), 384);
           try {
+            wrAtom(lL, pLn(), 384, { afterLink: (st) => (held = st) });
             fsyFd(x.pFd);
           } catch (e) {
-            if (optF(lL, held)) rmQ(lL);
+            if (held) {
+              tryQ(() => {
+                x.cD(x.pSt);
+                if (optF(lL, held)) { ulS(lL); fsyFd(x.pFd); }
+              });
+            }
             throw e;
           }
           return () =>
@@ -1491,7 +1497,7 @@ ithub.com repository',
               }),
             );
         } catch (e) {
-          if (eCode(e) !== E_EX) throw e;
+          if (held || eCode(e) !== E_EX) throw e;
           if (a > 0) cnt();
           for (let q = 0; ; q++) {
             try {
@@ -1629,10 +1635,10 @@ ithub.com repository',
         ),
       done = (d, i, nw, bS) => {
         const s = pinL(fL, d, i);
+        fsyFd(x.pFd);
         if (nw) {
           if (bS) x.rmE(bk, bS, x.pFd);
           setBind(rF, pR, x.pSt, fL, s, wt);
-          if (absent) fsyFd(x.pFd);
         }
         rmJrn(jL, x.pFd);
         return s;
@@ -1658,6 +1664,7 @@ ithub.com repository',
         const st = pinL(nx, nD, nI);
         chkNx(nx, st);
         setBind(np, pR, x.pSt, nx, st, wt);
+        fsyFd(x.pFd);
         rmJrn(jL, x.pFd);
         cleanStage(np);
         x.cD(x.pSt);

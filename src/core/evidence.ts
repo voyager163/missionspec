@@ -11,6 +11,7 @@ import {
   findCleanLfsWorkingPathObservations,
   gitIndexStampSync,
   isCleanManagedSkillPath,
+  isMissionSpecMetadata,
   type ManagedPathObservation,
   observeManagedSkills,
   parseGitStatusV1,
@@ -62,10 +63,6 @@ function isCleanMissionSpecPath(
     return true;
   }
   return isCleanManagedSkillPath(worktreeRoot, relPath, managedHashes, observations);
-}
-
-function isMissionSpecMetadata(relPath: string): boolean {
-  return !relPath || relPath === '.missionspec' || relPath.startsWith('.missionspec/');
 }
 
 /**

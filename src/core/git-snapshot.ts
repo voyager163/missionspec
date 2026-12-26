@@ -10,6 +10,7 @@ import {
   gitIndexStampSync,
   isCleanManagedSkillPath,
   isGitExecutableMode,
+  isMissionSpecMetadata as isExcludedMissionSpecPath,
   listIgnoredGitDirectories,
   type ManagedPathObservation,
   type ManagedSkillState,
@@ -76,13 +77,6 @@ function readSnapshotDirectory(abs: string): SnapshotDirectoryEntry[] {
     }
     throw err;
   }
-}
-
-function isExcludedMissionSpecPath(relPosixPath: string): boolean {
-  return (
-    relPosixPath === '.missionspec' ||
-    relPosixPath.startsWith('.missionspec/')
-  );
 }
 
 export function relevantStatus(stdout: string): string {
@@ -170,9 +164,9 @@ async function captureGitTwoLayerSnapshotWithinScope(
   );
   const managed = observeManagedSkills(worktreeRoot), managedObservations = new Map<string, ManagedPathObservation>();
   const observeMembership = !!expectedWorktreeRoot || verify;
+  const admin = observeMembership ? captureGitAdminObservationsSync(dirs.worktreeRoot, dirs.gitAdminDir) : null;
   const ignored = observeMembership ? await listIgnoredGitDirectories(dirs.worktreeRoot, disallowedRoots) : new Set<string>();
   const membership = observeMembership ? directoryMembership(dirs.worktreeRoot, ignored) : null;
-  const admin = observeMembership ? captureGitAdminObservationsSync(dirs.worktreeRoot) : null;
   const [headSha, sourceCheckout] = await Promise.all([
     resolveHeadSha(worktreeRoot, disallowedRoots),
     resolveSourceCheckout(worktreeRoot, disallowedRoots),

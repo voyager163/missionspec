@@ -8,7 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- Retain ancestor locks until active nested work finishes, even when a sibling fails.
+- Retain ancestor locks until active nested work finishes, even after explicit release or sibling failure.
+- Detect detached submodule markers and late additions under application paths such as `src/.missionspec/`.
+- Flush recovered release renames before retiring backups and journals. Release a newly published staging lock if temporary cleanup fails.
+- Use the interactive test prompt for amendment recovery fixtures and retry transient cleanup races in disposable Git repositories.
 - Recheck nested Git state after the last parent status call. Retry membership changes up to three passes so ignored files do not falsely invalidate snapshots.
 - Keep recovery journals and staging until restored plan files and directory entries are durably flushed.
 

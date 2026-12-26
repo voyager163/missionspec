@@ -1059,6 +1059,37 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
     );
   });
 
+  it.each([false, true])('releases the published lock on temporary unlink failure (removed: %s)', async (removed) => {
+    const r = getRepo(), sd = aTmp('lock-unlink'), lock = `${sd}.lock`, failure = fsError('EIO');
+    let armed = true;
+    await isolatedRelease({ unlinkSync: (p: S) => {
+      if (armed && path.resolve(p).startsWith(`${lock}.tmp-`)) {
+        armed = false;
+        if (removed) fs.unlinkSync(p);
+        throw failure;
+      }
+      fs.unlinkSync(p);
+    } }, (h) => {
+      const acquire = () => h.acquireShortStageCommitLockSync(sd, r.root);
+      expect(acquire).toThrow(failure);
+      isGone(lock);
+      acquire()();
+      isGone(lock);
+    });
+  });
+
+  it.skipIf(!IS_POSIX)('retains the backup and journal until the recovered rename is durable', async () => {
+    const r = getRepo(), sd = aTmp('recover-flush'), { backup } = await interruptedStage(r, 'pack', sd, H_ABK);
+    await isolatedRelease({ fsyncSync: (fd: number) => {
+      if (fs.existsSync(sd) && fs.fstatSync(fd).isDirectory()) throw fsError('EINVAL');
+      fs.fsyncSync(fd);
+    } }, (h) => th(() => h.recoverStageReplaceJournalSync(sd, r.root), /EINVAL/));
+    isHere(backup);
+    isHere(`${sd}${JSFX}`);
+    rh.recoverStageReplaceJournalSync(sd, r.root);
+    goneAll([backup, `${sd}${JSFX}`]);
+  });
+
   it('retains a published journal and its staged directory when temporary journal unlink fails', async () => {
     for (const mode of ['pack', 'download'] as const)
       for (const existing of [F, T])

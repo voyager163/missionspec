@@ -1355,7 +1355,19 @@ Dir',
       }
       dIo(leaf, dExp, `Directory identity changed "${abs}"`);
       chkOut(abs, 'tempDir');
-      const rOpen = enter(b.leaf, dExp),
+      const removeDir = (name, expected, parentFd, parent) => {
+          for (let attempt = 0; ; attempt++) {
+            const sub = enter(name, expected);
+            empty(sub.fd, sub.stat);
+            leave(sub, parentFd, parent, name);
+            if (parentFd === pOpen.fd) nSy(b.pPath);
+            try { return rmdir(name); }
+            catch (e) {
+              // A late Git maintenance write can repopulate a directory after enumeration.
+              if (e.code !== 'ENOTEMPTY' || attempt >= 2) throw e;
+            }
+          }
+        },
         empty = (cFd, cExp) => {
           pDt(cFd, cExp);
           for (const raw of lsD('.')) {
@@ -1363,10 +1375,7 @@ Dir',
             vDr('.', cExp);
             const st = lstat(n);
             if (rgD(st)) {
-              const sub = enter(n, st);
-              empty(sub.fd, sub.stat);
-              leave(sub, cFd, cExp, n);
-              rmdir(n);
+              removeDir(n, st, cFd, cExp);
             } else {
               if (rgF(st) && st.nlink === 1 && !(st.mode & 128)) {
                 if (ISW) chmod(n, 384);
@@ -1388,10 +1397,7 @@ Dir',
             }
           }
         };
-      empty(rOpen.fd, dExp);
-      leave(rOpen, pOpen.fd, pExp, b.leaf);
-      nSy(b.pPath);
-      rmdir(b.leaf);
+      removeDir(b.leaf, dExp, pOpen.fd, pExp);
       TMM.delete(abs);
     });
   },
@@ -1937,7 +1943,7 @@ ee=',
   rJR = (r, rel, pfx) => pJs(rRl(r, rel, pfx), rel),
   hRl = (r, rel, pfx) => has0(wtP(r, rel, pfx)),
   gSy = (cwd, gitArgs, opts = {}) =>
-    execFileSync(PGT.realPath, [...OFL, ...gitArgs], {
+    execFileSync(PGT.realPath, [...OFL, '-c', 'maintenance.auto=false', '-c', 'gc.auto=0', ...gitArgs], {
       ...opts,
       cwd,
       env: mGE({ [G_OPT]: '0', [G_LAZY]: '1', ...(opts.env || {}) }),

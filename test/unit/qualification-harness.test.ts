@@ -13,6 +13,7 @@ import * as qualificationHarness from '../../scripts/run-qualification.mjs';
 // @ts-expect-error -- qualification verifier is an ESM script without a declaration file
 import * as qualificationVerifier from '../../scripts/verify-qualification-bundle.mjs';
 import { canonicalizeJsonRfc8785, computeChangeDigests } from '../../src/core/digest.js';
+import { executeApprove, FakePromptAdapter } from '../../src/index.js';
 import { OBSERVATIONAL_GIT_CONFIG_ARGS, createObservationalGitEnv } from '../../src/core/git-observer.js';
 import { resolveSafeWorktreePath } from '../../src/core/root-resolver.js';
 
@@ -108,7 +109,15 @@ async function fixture(allocated = true) {
   const sign = (req: typeof request) => crypto.sign(null, Buffer.from(canonicalizeJcs(req.qualificationAttestation)), pair.privateKey).toString('base64');
   const signed = (req = request, expectedHarnessScriptSha256 = harnessSha) => verifier.incorporateSignature(req, sign(req), { expectedHarnessScriptSha256 });
   const alternate = createUnsignedQualificationSigningRequest({ ...base, packageTarballSha256: sha('different package') }, { harnessScriptSha256: harnessSha });
-  return { root, ws, harnessSha, key, request, sign, signed, alternate, gitDir };
+  return {
+    root, ws, harnessSha, key, request, sign, signed, alternate, gitDir,
+    recover: () => recoverQualificationSignatureWithTestKey(key, root, ws),
+    apply: (signature: string, digest: string) => applyQualificationSignatureWithTestKey(key, root, signature, digest),
+    path: (rel: string) => resolveSafeWorktreePath(root, rel),
+    expectFile: (rel: string, bytes: string) => expect(read(root, rel), rel).toBe(bytes),
+    expectAbsent: (rel: string) => expect(exists(root, rel), rel).toBe(false),
+    expectPresent: (rel: string) => expect(exists(root, rel), rel).toBe(true),
+  };
 }
 
 function stage(f: Awaited<ReturnType<typeof fixture>>, options: { raw?: string; next?: string; prior?: string; priorFormat?: 'signed' | 'legacy-unsigned'; priorHarness?: string; live?: string; canonical?: boolean; operation?: 'request' | 'signature'; phase?: 'prepared' | 'committing' } = {}) {
@@ -166,7 +175,7 @@ function stage(f: Awaited<ReturnType<typeof fixture>>, options: { raw?: string; 
 }
 
 type PlanOperation = 'pop' | 'amend' | 'seed'; type PlanState = 'replacement' | 'installed' | 'installed-no-staging' | 'removal' | 'absent';
-function planFixture(f: Awaited<ReturnType<typeof fixture>>, operation: PlanOperation, phase: 'prepared' | 'committing', state: PlanState, target = operation === 'pop' ? planRequirements : operation === 'amend' ? planProposal : planNotes) {
+async function planFixture(f: Awaited<ReturnType<typeof fixture>>, operation: PlanOperation, phase: 'prepared' | 'committing', state: PlanState, target = operation === 'pop' ? planRequirements : operation === 'amend' ? planProposal : planNotes) {
   const tx = crypto.randomUUID(), staging = `.missionspec/.runtime/populate-staging/${tx}`;
   const change = (title: string) => pretty({ schemaVersion: 1, id: planId, title, createdAt: '2026-01-01T00:00:00.000Z' });
   const req = { schemaVersion: 1, edits: [] }, requirements = pretty(req), tasks = pretty({ schemaVersion: 1, tasks: [], checks: [] });
@@ -179,10 +188,13 @@ function planFixture(f: Awaited<ReturnType<typeof fixture>>, operation: PlanOper
     entries.push({ path: planRequirements, prior, next: requirements, live }, { path: planTasks, prior: tasks, next: tasks, live: tasks });
     extra.stateDigest = sha(canonicalizeJsonRfc8785([sha(change('Recovery')), null, sha(proposal)]));
   } else if (operation === 'amend') {
-    const { revision, manifest } = computeChangeDigests(resolveSafeWorktreePath(f.root, planDir));
+    put(f.root, planTasks, pretty({ schemaVersion: 1, checks: [], tasks: [{
+      id: `T-${crypto.randomUUID()}`, title: 'Prepare recovery', criteria: [], dependsOn: [], infrastructureReason: 'Set up the recovery fixture',
+    }] }));
+    const { revision, manifest } = computeChangeDigests(f.path(planDir));
     if (revision === null) throw Error('Incomplete amend fixture');
     owner = { changeId: planId, sessionId: crypto.randomUUID(), host: 'copilot', revision, sourceCheckout: f.ws.sourceCheckout, editState: 'active', acquiredAt: '2026-01-01T00:00:00.000Z' };
-    put(f.root, `${planDir}/approval.json`, pretty({ schemaVersion: 1, changeId: planId, revision, approvedAt: '2026-01-01T00:00:00.000Z', actorLabel: 'Qualifier' }));
+    await executeApprove({ cwd: f.root, id: planId, revision, prompt: new FakePromptAdapter({ interactive: true, confirmResponses: [true] }) });
     Object.assign(extra, { approvedRev: revision, owner, gen: 1, priorProposal: proposal, stateDigest: sha(canonicalizeJsonRfc8785([revision, null, owner, 1, null, manifest.filter((e) => e.path !== 'proposal.md')])) });
     entries.push({ path: planProposal, prior: proposal, next: nextProposal, live: state === 'replacement' ? (phase === 'prepared' ? nextProposal : proposal) : (phase === 'prepared' ? proposal : nextProposal) });
   } else {
@@ -190,7 +202,7 @@ function planFixture(f: Awaited<ReturnType<typeof fixture>>, operation: PlanOper
     const damagedTasks = pretty({ schemaVersion: 1, tasks: [{ id: 'T-bad', title: 'B', criteria: [], dependsOn: [] }], checks: [] });
     const live = phase === 'prepared' ? state === 'removal' : state !== 'replacement';
     for (const [rel, next] of [[planNotes, pretty({ schemaVersion: 1, capability: 'bad-cap', requirements: [] })], [changeRel, change('Damaged')], [planRequirements, requirements], [planTasks, damagedTasks]] as const) entries.push({ path: rel, prior: null, next, ...(live ? { live: next } : {}) });
-    if (state === 'absent') fs.mkdirSync(path.dirname(resolveSafeWorktreePath(f.root, target)), { recursive: true });
+    if (state === 'absent') fs.mkdirSync(path.dirname(f.path(target)), { recursive: true });
   }
   const writer = pretty({ schemaVersion: 1, sourceWorktreeId: f.ws.sourceWorktreeId, generation: owner === null ? 0 : 1, owner });
   put(f.root, '.missionspec/.runtime/writer.json', writer); fs.writeFileSync(path.join(f.gitDir, 'missionspec', 'writer.json'), writer);
@@ -208,7 +220,7 @@ function planFixture(f: Awaited<ReturnType<typeof fixture>>, operation: PlanOper
   return { journal, journalPath, mirrorRel, staging, target: entry, staged: journalEntries.find((e) => e.path === target)!, recover: () => recoverPlanJournalForTest(f.root, f.ws, operation, planId) };
 }
 
-async function assertPlanRecovery(f: Awaited<ReturnType<typeof fixture>>, plan: ReturnType<typeof planFixture>, fault: ReturnType<typeof failFsync>, check = () => {}) {
+async function assertPlanRecovery(f: Awaited<ReturnType<typeof fixture>>, plan: Awaited<ReturnType<typeof planFixture>>, fault: ReturnType<typeof failFsync>, check = () => {}) {
   try {
     await expect(plan.recover()).rejects.toThrow(/EBADF/); expect(fault.failed()).toBe(true);
     expect([fs.readFileSync(plan.journalPath, 'utf8'), read(f.root, plan.mirrorRel), exists(f.root, plan.staging)]).toEqual([pretty(plan.journal), pretty(plan.journal), true]);
@@ -322,24 +334,47 @@ afterEach(() => {
   qualificationHarness.cleanupTempDirsSync(...disposableRepos.splice(0));
 });
 
+it.each([false, true])('bounds cleanup retries for late Git writes (persistent: %s)', (persistent) => {
+  const root = qualificationHarness.mkOutsideTempDir('ms-cleanup-');
+  disposableRepos.push(root);
+  const objects = path.join(root, '.git', 'objects');
+  fs.mkdirSync(objects, { recursive: true });
+  const remove = fsDefault.rmdirSync;
+  let attempts = 0;
+  const spy = vi.spyOn(fsDefault, 'rmdirSync').mockImplementation((name) => {
+    if (path.resolve(String(name)) === objects && (++attempts === 1 || persistent)) {
+      fs.mkdirSync('objects/info');
+      fs.writeFileSync('objects/info/packs', 'late');
+    }
+    return remove(name);
+  });
+  syncBuiltinESMExports();
+  try {
+    const clean = () => qualificationHarness.cleanupSnapshotDir(root);
+    if (persistent) expect(clean).toThrow(/ENOTEMPTY/);
+    else { clean(); disposableRepos.pop(); expect(fs.existsSync(root)).toBe(false); }
+    expect(attempts).toBe(persistent ? 3 : 2);
+  } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+});
+
 describe('qualification signature recovery', () => {
   it('routes ordinary fixture paths through worktree safety and confines invalid paths to negative fixtures', async () => {
     const f = await fixture(), outside = temporary('missionspec-qual-outside-');
     const traversal = `${path.relative(f.root, outside).split(path.sep).join('/')}/sentinel.txt`;
     expect(traversal).toMatch(/^\.\.\//);
     fs.writeFileSync(unsafeFixturePath(f.root, traversal), 'keep');
-    fs.symlinkSync(outside, resolveSafeWorktreePath(f.root, 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
+    fs.symlinkSync(outside, f.path('escape'), process.platform === 'win32' ? 'junction' : 'dir');
     for (const rel of [traversal, 'escape/sentinel.txt', 'nested/../sentinel.txt', 'nested//sentinel.txt', 'nested\\sentinel.txt', '/absolute', 'C:/absolute']) {
       for (const operation of [() => put(f.root, rel, 'changed'), () => read(f.root, rel), () => exists(f.root, rel), () => remove(f.root, rel)]) {
         expect(operation).toThrow(/invalid segment|relative POSIX path|escapes the Git worktree root/);
       }
     }
     expect(read(outside, 'sentinel.txt')).toBe('keep');
-    expect(exists(f.root, 'ordinary.txt')).toBe(false);
+    f.expectAbsent('ordinary.txt');
     put(f.root, 'ordinary.txt', 'safe');
-    expect(read(f.root, 'ordinary.txt')).toBe('safe');
+    f.expectFile('ordinary.txt', 'safe');
     remove(f.root, 'ordinary.txt');
-    expect(exists(f.root, 'ordinary.txt')).toBe(false);
+    f.expectAbsent('ordinary.txt');
   });
 
   it('normalizes restrictive file modes while preserving executable differences', () => {
@@ -373,7 +408,7 @@ describe('qualification signature recovery', () => {
       onFirst: assertLocks,
       onDone: assertLocks,
     })).resolves.toBe(sha('new'));
-    expect(read(f.root, bundleRel)).toBe('new');
+    f.expectFile(bundleRel, 'new');
     expect(locks()).toEqual([false, false, false, false]);
     const failedTx = crypto.randomUUID();
     await expect(journalWriteForTest(f.root, f.ws, failedTx, 'apply-signature', 'qual-bundle', [[bundleRel, 'again']], 'docs/qualification', {
@@ -382,7 +417,7 @@ describe('qualification signature recovery', () => {
     expect(locks()).toEqual([false, false, false, false]);
     expect(fs.existsSync(path.join(lockDir, 'transactions', `${failedTx}.lock`))).toBe(false);
     await expect(journalWriteForTest(f.root, f.ws, crypto.randomUUID(), 'apply-signature', 'qual-bundle', [[bundleRel, 'again']])).rejects.toThrow(/Conflicting pending journal/);
-    expect(read(f.root, bundleRel)).toBe('new');
+    f.expectFile(bundleRel, 'new');
   });
 
   it('restricts generic journal writes to the operation target and rejects unallocated repositories and plan mutations', async () => {
@@ -410,17 +445,17 @@ describe('qualification signature recovery', () => {
       await expect(journalWriteForTest(f.root, f.ws, tx, op, tid, pairs, prefix, { extra: () => ({ approvedRev: '0'.repeat(64) }) })).rejects.toThrow(/qualification|journal targets|journal prefix|journal change|approval\.json|revision-aware/i);
       expect(fs.existsSync(path.join(f.gitDir, 'missionspec', 'journals', `${tx}.json`))).toBe(false);
     }
-    expect(exists(f.root, 'target.txt')).toBe(false);
-    expect(exists(f.root, bundleRel)).toBe(false);
-    expect(exists(f.root, requestRel)).toBe(false);
-    expect(read(f.root, approval)).toBe('keep approval');
-    expect(read(f.root, proposal)).toBe('keep proposal');
+    f.expectAbsent('target.txt');
+    f.expectAbsent(bundleRel);
+    f.expectAbsent(requestRel);
+    f.expectFile(approval, 'keep approval');
+    f.expectFile(proposal, 'keep proposal');
 
     for (const extra of [{ operation: 'amend' }, { changeId: 'demo' }, { entries: [{ path: proposal }] }]) {
       const tx = crypto.randomUUID();
       await expect(journalWriteForTest(f.root, f.ws, tx, 'apply-signature', 'qual-bundle', [[bundleRel, 'bad']], undefined, { extra: () => extra })).rejects.toThrow(/cannot override transaction identity or targets/);
       expect(fs.existsSync(path.join(f.gitDir, 'missionspec', 'journals', `${tx}.json`))).toBe(false);
-      expect(exists(f.root, '.missionspec/.runtime/populate-staging')).toBe(false);
+      f.expectAbsent('.missionspec/.runtime/populate-staging');
     }
 
     const unallocated = await fixture(false), tx = crypto.randomUUID();
@@ -428,9 +463,9 @@ describe('qualification signature recovery', () => {
     expect(exists(unallocated.root, requestRel)).toBe(false);
     expect(fs.existsSync(path.join(unallocated.gitDir, 'missionspec', 'journals', `${tx}.json`))).toBe(false);
     await expect(journalWriteForTest(f.root, unallocated.ws, tx, 'write-signing-request', 'qual-bundle', [[requestRel, 'bad']])).rejects.toThrow(/workspace mismatch/);
-    expect(exists(f.root, requestRel)).toBe(false);
+    f.expectAbsent(requestRel);
     await expect(journalWriteForTest(f.root, f.ws, tx, 'write-signing-request', 'qual-bundle', [[requestRel, 'request']], '.missionspec/.runtime')).resolves.toBe(sha('request'));
-    expect(read(f.root, requestRel)).toBe('request');
+    f.expectFile(requestRel, 'request');
   });
 
   it('fails prepared and committing WAL directory flushes before replacing targets', async () => {
@@ -447,7 +482,7 @@ describe('qualification signature recovery', () => {
       syncBuiltinESMExports();
       try {
         await expect(journalWriteForTest(f.root, f.ws, tx, 'apply-signature', 'qual-bundle', [[bundleRel, 'new']])).rejects.toThrow(/EINVAL/);
-        expect(read(f.root, bundleRel)).toBe('old');
+        f.expectFile(bundleRel, 'old');
         expect(JSON.parse(fs.readFileSync(journal, 'utf8')).phase).toBe(phase);
         expect(fs.existsSync(path.join(f.gitDir, 'missionspec', 'locks', 'transactions', `${tx}.lock`))).toBe(false);
       } finally { sync.mockRestore(); syncBuiltinESMExports(); }
@@ -460,8 +495,8 @@ describe('qualification signature recovery', () => {
     });
     syncBuiltinESMExports();
     try {
-      await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/EINVAL/);
-      expect(exists(f.root, bundleRel)).toBe(false);
+      await expect(f.recover()).rejects.toThrow(/EINVAL/);
+      f.expectAbsent(bundleRel);
       expect(fs.existsSync(staged.journalPath)).toBe(true);
     } finally { sync.mockRestore(); syncBuiltinESMExports(); }
   });
@@ -469,76 +504,76 @@ describe('qualification signature recovery', () => {
   it.each(['runtime', 'staging-root', 'transaction', 'authoritative-journals', 'mirror-journals', 'target'] as const)('strictly flushes the parent of a first-transaction %s directory', async (created) => {
     const f = await fixture(), tx = crypto.randomUUID(), journal = path.join(f.gitDir, 'missionspec', 'journals', `${tx}.json`);
     const staging = `.missionspec/.runtime/populate-staging/${tx}`;
-    const runtime = resolveSafeWorktreePath(f.root, '.missionspec/.runtime');
-    const stagingRoot = resolveSafeWorktreePath(f.root, '.missionspec/.runtime/populate-staging');
-    const mirrorDir = resolveSafeWorktreePath(f.root, '.missionspec/.runtime/journals');
+    const runtime = f.path('.missionspec/.runtime');
+    const stagingRoot = f.path('.missionspec/.runtime/populate-staging');
+    const mirrorDir = f.path('.missionspec/.runtime/journals');
     const authoritativeDir = path.dirname(journal);
-    const targetDir = resolveSafeWorktreePath(f.root, 'docs/qualification');
+    const targetDir = f.path('docs/qualification');
     if (created === 'authoritative-journals') fs.rmdirSync(authoritativeDir);
     if (created === 'staging-root' || created === 'transaction' || created === 'mirror-journals') fs.mkdirSync(runtime, { recursive: true });
     if (created === 'transaction' || created === 'mirror-journals') fs.mkdirSync(stagingRoot, { recursive: true });
-    const directory = created === 'runtime' ? runtime : created === 'staging-root' ? stagingRoot : created === 'transaction' ? resolveSafeWorktreePath(f.root, staging) : created === 'authoritative-journals' ? authoritativeDir : created === 'mirror-journals' ? mirrorDir : targetDir;
+    const directory = created === 'runtime' ? runtime : created === 'staging-root' ? stagingRoot : created === 'transaction' ? f.path(staging) : created === 'authoritative-journals' ? authoritativeDir : created === 'mirror-journals' ? mirrorDir : targetDir;
     const parent = path.dirname(directory);
     const fault = failFsync((fd) => process.cwd() === directory && fs.existsSync(directory) && directoryFd(fd, parent), true);
     try {
       await expect(journalWriteForTest(f.root, f.ws, tx, 'apply-signature', 'qual-bundle', [[bundleRel, 'new']])).rejects.toThrow(/EBADF/);
       expect(fault.failed()).toBe(true);
       expect(fs.existsSync(directory)).toBe(true);
-      expect(exists(f.root, bundleRel)).toBe(false);
+      f.expectAbsent(bundleRel);
       expect(fs.existsSync(journal)).toBe(created === 'mirror-journals' || created === 'target');
       expect(exists(f.root, `.missionspec/.runtime/journals/${tx}.json`)).toBe(created === 'target');
       if (created === 'authoritative-journals' || created === 'mirror-journals' || created === 'target') {
-        expect(read(f.root, `${staging}/next-v1-qualification-bundle.json`)).toBe('new');
+        f.expectFile(`${staging}/next-v1-qualification-bundle.json`, 'new');
       }
       if (created === 'runtime' || created === 'staging-root' || created === 'transaction' || created === 'authoritative-journals') {
         await expect(journalWriteForTest(f.root, f.ws, tx, 'apply-signature', 'qual-bundle', [[bundleRel, 'new']])).rejects.toThrow(/EBADF/);
         expect(fault.failures()).toBe(2);
-        expect(exists(f.root, bundleRel)).toBe(false);
+        f.expectAbsent(bundleRel);
         expect(fs.existsSync(journal)).toBe(false);
       }
     } finally { fault.restore(); }
     if (created === 'runtime' || created === 'staging-root' || created === 'transaction' || created === 'authoritative-journals') {
       await expect(journalWriteForTest(f.root, f.ws, tx, 'apply-signature', 'qual-bundle', [[bundleRel, 'new']])).resolves.toBe(sha('new'));
-      expect(read(f.root, bundleRel)).toBe('new');
+      f.expectFile(bundleRel, 'new');
       expect(fs.existsSync(journal)).toBe(false);
-      expect(exists(f.root, `.missionspec/.runtime/journals/${tx}.json`)).toBe(false);
-      expect(exists(f.root, staging)).toBe(false);
-      expect(exists(f.root, '.missionspec/.runtime/populate-staging')).toBe(false);
+      f.expectAbsent(`.missionspec/.runtime/journals/${tx}.json`);
+      f.expectAbsent(staging);
+      f.expectAbsent('.missionspec/.runtime/populate-staging');
     }
   });
 
   it('blocks bundle replacement on retry until the existing target directory parent is successfully flushed', async () => {
-    const f = await fixture(), raw = pretty(f.request), next = pretty(f.signed()), targetDir = resolveSafeWorktreePath(f.root, 'docs/qualification');
+    const f = await fixture(), raw = pretty(f.request), next = pretty(f.signed()), targetDir = f.path('docs/qualification');
     put(f.root, requestRel, raw);
     expect(fs.existsSync(targetDir)).toBe(false);
     const fault = failFsync((fd) => process.cwd() === targetDir && fs.existsSync(targetDir) && directoryFd(fd, path.dirname(targetDir)), true);
-    const run = () => applyQualificationSignatureWithTestKey(f.key, f.root, f.sign(f.request), sha(raw));
+    const run = () => f.apply(f.sign(f.request), sha(raw));
     let journal: ReturnType<typeof activeQualificationJournal>;
     try {
       await expect(run()).rejects.toThrow(/EBADF/);
       journal = activeQualificationJournal(f);
       expect(fs.existsSync(targetDir)).toBe(true);
-      expect(exists(f.root, bundleRel)).toBe(false);
-      expect(read(f.root, requestRel)).toBe(raw);
-      expect(read(f.root, journal.journal.stagingRelDir + '/next-v1-qualification-bundle.json')).toBe(next);
+      f.expectAbsent(bundleRel);
+      f.expectFile(requestRel, raw);
+      f.expectFile(journal.journal.stagingRelDir + '/next-v1-qualification-bundle.json', next);
 
       await expect(run()).rejects.toThrow(/EBADF/);
       expect(fault.failures()).toBe(2);
-      expect(exists(f.root, bundleRel)).toBe(false);
-      expect(read(f.root, requestRel)).toBe(raw);
+      f.expectAbsent(bundleRel);
+      f.expectFile(requestRel, raw);
       expect(fs.readFileSync(journal.journalPath, 'utf8')).toBe(pretty(journal.journal));
-      expect(read(f.root, journal.mirrorRel)).toBe(pretty(journal.journal));
-      expect(read(f.root, journal.journal.stagingRelDir + '/next-v1-qualification-bundle.json')).toBe(next);
+      f.expectFile(journal.mirrorRel, pretty(journal.journal));
+      f.expectFile(journal.journal.stagingRelDir + '/next-v1-qualification-bundle.json', next);
     } finally { fault.restore(); }
     await expect(run()).resolves.toEqual(f.signed());
-    expect(read(f.root, bundleRel)).toBe(next);
-    expect(read(f.root, completedRequestRel(sha(raw)))).toBe(raw);
-    expect(read(f.root, completedReceiptRel(sha(raw)))).toBe(qualificationReceipt(f, raw, next));
-    expect(exists(f.root, requestRel)).toBe(false);
+    f.expectFile(bundleRel, next);
+    f.expectFile(completedRequestRel(sha(raw)), raw);
+    f.expectFile(completedReceiptRel(sha(raw)), qualificationReceipt(f, raw, next));
+    f.expectAbsent(requestRel);
     expect(fs.existsSync(journal!.journalPath)).toBe(false);
-    expect(exists(f.root, journal!.mirrorRel)).toBe(false);
-    expect(exists(f.root, journal!.journal.stagingRelDir)).toBe(false);
-    expect(exists(f.root, '.missionspec/.runtime/populate-staging')).toBe(false);
+    f.expectAbsent(journal!.mirrorRel);
+    f.expectAbsent(journal!.journal.stagingRelDir);
+    f.expectAbsent('.missionspec/.runtime/populate-staging');
   });
 
   it.each(['directory', 'identity'] as const)('strictly flushes the Git parent when bootstrapping the first authoritative journal %s', async (which) => {
@@ -550,33 +585,33 @@ describe('qualification signature recovery', () => {
     if (which === 'directory') fs.rmdirSync(mission);
     const fault = failFsync((fd) => which === 'directory' ? fs.existsSync(mission) && directoryFd(fd, f.gitDir) : fs.existsSync(id) && directoryFd(fd, mission));
     try {
-      await expect(applyQualificationSignatureWithTestKey(f.key, f.root, f.sign(f.request), sha(raw))).rejects.toThrow(/EBADF/);
+      await expect(f.apply(f.sign(f.request), sha(raw))).rejects.toThrow(/EBADF/);
       expect(fault.failed()).toBe(true);
       expect(fs.existsSync(mission)).toBe(true);
       expect(fs.existsSync(id)).toBe(which === 'identity');
-      expect(read(f.root, requestRel)).toBe(raw);
-      expect(exists(f.root, bundleRel)).toBe(false);
+      f.expectFile(requestRel, raw);
+      f.expectAbsent(bundleRel);
     } finally { fault.restore(); }
   });
 
   it.each(['mirror', 'authoritative'] as const)('preserves recovery staging when retiring the %s journal cannot flush its parent', async (which) => {
     const f = await fixture(), next = pretty(f.signed()), prior = pretty(f.signed(f.alternate));
     const staged = stage(f, { next, prior, live: prior });
-    const removed = which === 'mirror' ? resolveSafeWorktreePath(f.root, staged.mirrorRel) : staged.journalPath;
+    const removed = which === 'mirror' ? f.path(staged.mirrorRel) : staged.journalPath;
     const parent = path.dirname(removed);
     const fault = failFsync((fd) => !fs.existsSync(removed) && directoryFd(fd, parent));
     try {
-      await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/EBADF/);
+      await expect(f.recover()).rejects.toThrow(/EBADF/);
       expect(fault.failed()).toBe(true);
       expect(fs.existsSync(removed)).toBe(false);
-      expect(read(f.root, bundleRel)).toBe(next);
-      expect(read(f.root, staged.stagedRel)).toBe(next);
-      expect(read(f.root, staged.journal.entries[0]!.backupRelPath!)).toBe(prior);
+      f.expectFile(bundleRel, next);
+      f.expectFile(staged.stagedRel, next);
+      f.expectFile(staged.journal.entries[0]!.backupRelPath!, prior);
       expect(fs.existsSync(staged.journalPath)).toBe(which === 'mirror');
     } finally { fault.restore(); }
-    await recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws);
+    await f.recover();
     expect(fs.existsSync(staged.journalPath)).toBe(false);
-    expect(exists(f.root, staged.journal.stagingRelDir)).toBe(false);
+    f.expectAbsent(staged.journal.stagingRelDir);
   });
 
   it('flushes an already-absent authoritative journal parent before retiring recovery staging', async () => {
@@ -590,8 +625,8 @@ describe('qualification signature recovery', () => {
         onDone: () => { fs.unlinkSync(journal); removed = true; },
       })).rejects.toThrow(/EBADF/);
       expect(fault.failed()).toBe(true);
-      expect(read(f.root, bundleRel)).toBe('new');
-      expect(read(f.root, `${staging}/next-v1-qualification-bundle.json`)).toBe('new');
+      f.expectFile(bundleRel, 'new');
+      f.expectFile(`${staging}/next-v1-qualification-bundle.json`, 'new');
     } finally { fault.restore(); }
   });
 
@@ -599,15 +634,15 @@ describe('qualification signature recovery', () => {
     const f = await fixture(), staged = stage(f), parent = path.dirname(staged.journalPath);
     fs.unlinkSync(staged.journalPath);
     remove(f.root, staged.mirrorRel);
-    const run = () => operation === 'recover' ? recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws) : qualificationHarness.cleanupStagingDir(f.root, staged.journal.stagingRelDir);
+    const run = () => operation === 'recover' ? f.recover() : qualificationHarness.cleanupStagingDir(f.root, staged.journal.stagingRelDir);
     const fault = failFsync((fd) => directoryFd(fd, parent));
     try {
       await expect(run()).rejects.toThrow(/EBADF/);
       expect(fault.failed()).toBe(true);
-      expect(read(f.root, staged.stagedRel)).toBe(staged.next);
+      f.expectFile(staged.stagedRel, staged.next);
     } finally { fault.restore(); }
     await run();
-    expect(exists(f.root, staged.journal.stagingRelDir)).toBe(false);
+    f.expectAbsent(staged.journal.stagingRelDir);
   });
 
   it.each(['absent', 'replacement', 'installed', 'installed-no-staging'] as const)('recovers a committing signing request with an %s target', async (state) => {
@@ -615,11 +650,11 @@ describe('qualification signature recovery', () => {
     const live = state.startsWith('installed') ? next : state === 'replacement' ? prior : undefined;
     const staged = stage(f, { operation: 'request', next, prior: state === 'replacement' ? prior : undefined, live });
     if (state === 'installed-no-staging') remove(f.root, staged.stagedRel);
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(true);
-    expect(read(f.root, requestRel)).toBe(next);
+    await expect(f.recover()).resolves.toBe(true);
+    f.expectFile(requestRel, next);
     expect(fs.existsSync(staged.journalPath)).toBe(false);
-    expect(exists(f.root, staged.mirrorRel)).toBe(false);
-    expect(exists(f.root, staged.journal.stagingRelDir)).toBe(false);
+    f.expectAbsent(staged.mirrorRel);
+    f.expectAbsent(staged.journal.stagingRelDir);
   });
 
   it.each([
@@ -636,7 +671,7 @@ describe('qualification signature recovery', () => {
     const live = state.startsWith('installed') ? next : state === 'replacement' ? prior : undefined;
     const staged = stage(f, { operation: 'request', next, prior: state === 'replacement' ? prior : undefined, live });
     if (state === 'installed-no-staging') remove(f.root, staged.stagedRel);
-    const target = resolveSafeWorktreePath(f.root, requestRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
+    const target = f.path(requestRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
     let failed = false;
     const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
       if (failed) throw Object.assign(Error('EINVAL'), { code: 'EINVAL' });
@@ -653,23 +688,23 @@ describe('qualification signature recovery', () => {
     });
     syncBuiltinESMExports();
     try {
-      await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/EINVAL/);
+      await expect(f.recover()).rejects.toThrow(/EINVAL/);
       expect(failed).toBe(true);
-      expect(read(f.root, requestRel)).toBe(next);
+      f.expectFile(requestRel, next);
       expect(fs.readFileSync(staged.journalPath, 'utf8')).toBe(pretty(staged.journal));
-      expect(read(f.root, staged.mirrorRel)).toBe(pretty(staged.journal));
-      if (state === 'installed-no-staging') expect(exists(f.root, staged.stagedRel)).toBe(false);
-      else expect(read(f.root, staged.stagedRel)).toBe(next);
+      f.expectFile(staged.mirrorRel, pretty(staged.journal));
+      if (state === 'installed-no-staging') f.expectAbsent(staged.stagedRel);
+      else f.expectFile(staged.stagedRel, next);
     } finally { sync.mockRestore(); syncBuiltinESMExports(); }
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(true);
-    expect(read(f.root, requestRel)).toBe(next);
+    await expect(f.recover()).resolves.toBe(true);
+    f.expectFile(requestRel, next);
     expect(fs.existsSync(staged.journalPath)).toBe(false);
   });
 
   it('preserves the journal when the first strict directory flush fails after request replacement', async () => {
     const f = await fixture(), next = pretty(f.request), prior = JSON.stringify(f.request);
     const staged = stage(f, { operation: 'request', next, prior, live: prior });
-    const target = resolveSafeWorktreePath(f.root, requestRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
+    const target = f.path(requestRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
     const failure = process.platform === 'win32' ? 'EIO' : 'EINVAL';
     let failed = false;
     const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
@@ -681,9 +716,9 @@ describe('qualification signature recovery', () => {
     });
     syncBuiltinESMExports();
     try {
-      await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(failure);
+      await expect(f.recover()).rejects.toThrow(failure);
       expect(failed).toBe(true);
-      expect(read(f.root, requestRel)).toBe(next);
+      f.expectFile(requestRel, next);
       expect(fs.existsSync(staged.journalPath)).toBe(true);
     } finally { sync.mockRestore(); syncBuiltinESMExports(); }
   });
@@ -691,7 +726,7 @@ describe('qualification signature recovery', () => {
   it('strictly flushes a prepared signing request restored from backup before retirement', async () => {
     const f = await fixture(), next = pretty(f.request), prior = JSON.stringify(f.request);
     const staged = stage(f, { operation: 'request', phase: 'prepared', next, prior, live: next });
-    const target = resolveSafeWorktreePath(f.root, requestRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
+    const target = f.path(requestRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
     let failed = false;
     const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
       if (failed) throw Object.assign(Error('EINVAL'), { code: 'EINVAL' });
@@ -703,13 +738,13 @@ describe('qualification signature recovery', () => {
     });
     syncBuiltinESMExports();
     try {
-      await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/EINVAL/);
+      await expect(f.recover()).rejects.toThrow(/EINVAL/);
       expect(failed).toBe(true);
-      expect(read(f.root, requestRel)).toBe(prior);
+      f.expectFile(requestRel, prior);
       expect(fs.existsSync(staged.journalPath)).toBe(true);
     } finally { sync.mockRestore(); syncBuiltinESMExports(); }
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(true);
-    expect(read(f.root, requestRel)).toBe(prior);
+    await expect(f.recover()).resolves.toBe(true);
+    f.expectFile(requestRel, prior);
     expect(fs.existsSync(staged.journalPath)).toBe(false);
   });
 
@@ -723,7 +758,7 @@ describe('qualification signature recovery', () => {
   ] as const)('preserves a prepared null-prior %s journal when the %s target parent fails flush %i', async (operation, state, failureIndex) => {
     const f = await fixture(), rel = operation === 'request' ? requestRel : bundleRel,
       next = operation === 'request' ? pretty(f.request) : pretty(f.signed()),
-      target = resolveSafeWorktreePath(f.root, rel), parent = path.dirname(target);
+      target = f.path(rel), parent = path.dirname(target);
     fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
     const staged = stage(f, { operation, phase: 'prepared', next, ...(state === 'deleted' ? { live: next } : {}) });
     const real = fsDefault.fsyncSync;
@@ -740,22 +775,22 @@ describe('qualification signature recovery', () => {
     });
     syncBuiltinESMExports();
     try {
-      await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/EBADF/);
+      await expect(f.recover()).rejects.toThrow(/EBADF/);
       expect(failed).toBe(true);
       expect(flushes).toBe(failureIndex);
-      expect(exists(f.root, rel)).toBe(false);
+      f.expectAbsent(rel);
       expect(fs.existsSync(parent)).toBe(true);
       expect(fs.readFileSync(staged.journalPath, 'utf8')).toBe(pretty(staged.journal));
-      expect(read(f.root, staged.mirrorRel)).toBe(pretty(staged.journal));
-      expect(read(f.root, staged.stagedRel)).toBe(next);
+      f.expectFile(staged.mirrorRel, pretty(staged.journal));
+      f.expectFile(staged.stagedRel, next);
       expect(staged.journal.entries[0]!.backupRelPath).toBeNull();
-      if (operation === 'signature') expect(read(f.root, requestRel)).toBe(staged.raw);
+      if (operation === 'signature') f.expectFile(requestRel, staged.raw);
     } finally { sync.mockRestore(); syncBuiltinESMExports(); }
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(true);
-    expect(exists(f.root, rel)).toBe(false);
+    await expect(f.recover()).resolves.toBe(true);
+    f.expectAbsent(rel);
     expect(fs.existsSync(staged.journalPath)).toBe(false);
-    expect(exists(f.root, staged.mirrorRel)).toBe(false);
-    expect(exists(f.root, staged.journal.stagingRelDir)).toBe(false);
+    f.expectAbsent(staged.mirrorRel);
+    f.expectAbsent(staged.journal.stagingRelDir);
   });
 
   it.each([
@@ -769,7 +804,7 @@ describe('qualification signature recovery', () => {
     const f = await fixture(), next = pretty(f.signed()), priorHarness = sha('prior harness');
     const prior = format === 'signed' ? pretty(f.signed(createUnsignedQualificationSigningRequest(f.alternate, { harnessScriptSha256: priorHarness }), priorHarness)) : legacyBundle(f);
     const staged = stage(f, { phase: 'prepared', next, prior, priorFormat: format, priorHarness, live: state === 'restore' ? next : prior });
-    const target = resolveSafeWorktreePath(f.root, bundleRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
+    const target = f.path(bundleRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
     const code = failure === 'directory' && process.platform === 'win32' ? 'EBADF' : 'EINVAL';
     let failed = false;
     const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
@@ -785,25 +820,25 @@ describe('qualification signature recovery', () => {
     });
     syncBuiltinESMExports();
     try {
-      await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(code);
+      await expect(f.recover()).rejects.toThrow(code);
       expect(failed).toBe(true);
-      expect(read(f.root, bundleRel)).toBe(prior);
-      expect(read(f.root, requestRel)).toBe(staged.raw);
+      f.expectFile(bundleRel, prior);
+      f.expectFile(requestRel, staged.raw);
       expect(fs.readFileSync(staged.journalPath, 'utf8')).toBe(pretty(staged.journal));
-      expect(read(f.root, staged.mirrorRel)).toBe(pretty(staged.journal));
-      expect(read(f.root, staged.stagedRel)).toBe(next);
-      expect(read(f.root, staged.journal.entries[0]!.backupRelPath!)).toBe(prior);
+      f.expectFile(staged.mirrorRel, pretty(staged.journal));
+      f.expectFile(staged.stagedRel, next);
+      f.expectFile(staged.journal.entries[0]!.backupRelPath!, prior);
     } finally { sync.mockRestore(); syncBuiltinESMExports(); }
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(true);
-    expect(read(f.root, bundleRel)).toBe(prior);
-    expect(read(f.root, requestRel)).toBe(staged.raw);
+    await expect(f.recover()).resolves.toBe(true);
+    f.expectFile(bundleRel, prior);
+    f.expectFile(requestRel, staged.raw);
     expect(fs.existsSync(staged.journalPath)).toBe(false);
-    expect(exists(f.root, staged.mirrorRel)).toBe(false);
-    expect(exists(f.root, staged.journal.stagingRelDir)).toBe(false);
+    f.expectAbsent(staged.mirrorRel);
+    f.expectAbsent(staged.journal.stagingRelDir);
   });
 
   it.each(['deleted', 'already-absent'] as const)('preserves a prepared signature journal when the %s bundle parent cannot be strictly flushed', async (state) => {
-    const f = await fixture(), next = pretty(f.signed()), target = resolveSafeWorktreePath(f.root, bundleRel), parent = path.dirname(target);
+    const f = await fixture(), next = pretty(f.signed()), target = f.path(bundleRel), parent = path.dirname(target);
     fs.mkdirSync(parent, { recursive: true });
     const staged = stage(f, { phase: 'prepared', next, ...(state === 'deleted' ? { live: next } : {}) });
     const real = fsDefault.fsyncSync;
@@ -817,38 +852,38 @@ describe('qualification signature recovery', () => {
     });
     syncBuiltinESMExports();
     try {
-      await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/EBADF/);
+      await expect(f.recover()).rejects.toThrow(/EBADF/);
       expect(failed).toBe(true);
-      expect(exists(f.root, bundleRel)).toBe(false);
-      expect(read(f.root, requestRel)).toBe(staged.raw);
+      f.expectAbsent(bundleRel);
+      f.expectFile(requestRel, staged.raw);
       expect(fs.readFileSync(staged.journalPath, 'utf8')).toBe(pretty(staged.journal));
-      expect(read(f.root, staged.mirrorRel)).toBe(pretty(staged.journal));
-      expect(read(f.root, staged.stagedRel)).toBe(next);
+      f.expectFile(staged.mirrorRel, pretty(staged.journal));
+      f.expectFile(staged.stagedRel, next);
       expect(staged.journal.entries[0]!.backupRelPath).toBeNull();
     } finally { sync.mockRestore(); syncBuiltinESMExports(); }
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(true);
-    expect(exists(f.root, bundleRel)).toBe(false);
-    expect(read(f.root, requestRel)).toBe(staged.raw);
+    await expect(f.recover()).resolves.toBe(true);
+    f.expectAbsent(bundleRel);
+    f.expectFile(requestRel, staged.raw);
     expect(fs.existsSync(staged.journalPath)).toBe(false);
-    expect(exists(f.root, staged.mirrorRel)).toBe(false);
-    expect(exists(f.root, staged.journal.stagingRelDir)).toBe(false);
+    f.expectAbsent(staged.mirrorRel);
+    f.expectAbsent(staged.journal.stagingRelDir);
   });
 
   it('retires a prepared absent bundle without creating its missing parent', async () => {
     const f = await fixture(), staged = stage(f, { phase: 'prepared' });
-    expect(exists(f.root, 'docs/qualification')).toBe(false);
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(true);
-    expect(exists(f.root, 'docs/qualification')).toBe(false);
-    expect(exists(f.root, bundleRel)).toBe(false);
-    expect(read(f.root, requestRel)).toBe(staged.raw);
+    f.expectAbsent('docs/qualification');
+    await expect(f.recover()).resolves.toBe(true);
+    f.expectAbsent('docs/qualification');
+    f.expectAbsent(bundleRel);
+    f.expectFile(requestRel, staged.raw);
     expect(fs.existsSync(staged.journalPath)).toBe(false);
-    expect(exists(f.root, staged.journal.stagingRelDir)).toBe(false);
+    f.expectAbsent(staged.journal.stagingRelDir);
   });
 
   it.each(['file', 'directory'] as const)('preserves a committing signature journal when the replacement bundle fails its %s flush', async (failure) => {
     const f = await fixture(), next = pretty(f.signed()), prior = pretty(f.signed(f.alternate));
     const staged = stage(f, { next, prior, live: prior });
-    const target = resolveSafeWorktreePath(f.root, bundleRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
+    const target = f.path(bundleRel), parent = path.dirname(target), real = fsDefault.fsyncSync;
     const code = failure === 'directory' && process.platform === 'win32' ? 'EBADF' : 'ENOTSUP';
     let failed = false;
     const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
@@ -864,24 +899,24 @@ describe('qualification signature recovery', () => {
     });
     syncBuiltinESMExports();
     try {
-      await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(code);
+      await expect(f.recover()).rejects.toThrow(code);
       expect(failed).toBe(true);
-      expect(read(f.root, bundleRel)).toBe(next);
-      expect(read(f.root, requestRel)).toBe(staged.raw);
+      f.expectFile(bundleRel, next);
+      f.expectFile(requestRel, staged.raw);
       expect(fs.readFileSync(staged.journalPath, 'utf8')).toBe(pretty(staged.journal));
-      expect(read(f.root, staged.mirrorRel)).toBe(pretty(staged.journal));
-      expect(read(f.root, staged.stagedRel)).toBe(next);
-      expect(read(f.root, staged.journal.entries[0]!.backupRelPath!)).toBe(prior);
+      f.expectFile(staged.mirrorRel, pretty(staged.journal));
+      f.expectFile(staged.stagedRel, next);
+      f.expectFile(staged.journal.entries[0]!.backupRelPath!, prior);
     } finally { sync.mockRestore(); syncBuiltinESMExports(); }
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(true);
-    expect(read(f.root, bundleRel)).toBe(next);
-    expect(exists(f.root, requestRel)).toBe(false);
+    await expect(f.recover()).resolves.toBe(true);
+    f.expectFile(bundleRel, next);
+    f.expectAbsent(requestRel);
     expect(fs.existsSync(staged.journalPath)).toBe(false);
-    expect(exists(f.root, staged.journal.stagingRelDir)).toBe(false);
+    f.expectAbsent(staged.journal.stagingRelDir);
   });
 
   it('flushes an installed bundle directory before retiring a committing journal', async () => {
-    const f = await fixture(), next = pretty(f.signed()), staged = stage(f, { next, live: next }), target = resolveSafeWorktreePath(f.root, 'docs/qualification');
+    const f = await fixture(), next = pretty(f.signed()), staged = stage(f, { next, live: next }), target = f.path('docs/qualification');
     const real = fsDefault.fsyncSync;
     let armed = false;
     const sync = vi.spyOn(fsDefault, 'fsyncSync').mockImplementation((fd) => {
@@ -890,14 +925,14 @@ describe('qualification signature recovery', () => {
     });
     syncBuiltinESMExports();
     try {
-      await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/EINVAL/);
-      expect(read(f.root, bundleRel)).toBe(next);
+      await expect(f.recover()).rejects.toThrow(/EINVAL/);
+      f.expectFile(bundleRel, next);
       expect(fs.existsSync(staged.journalPath)).toBe(true);
     } finally { sync.mockRestore(); syncBuiltinESMExports(); }
   });
 
   it('requires target-directory durability during normal signature installation', async () => {
-    const f = await fixture(), raw = pretty(f.request), target = resolveSafeWorktreePath(f.root, 'docs/qualification');
+    const f = await fixture(), raw = pretty(f.request), target = f.path('docs/qualification');
     put(f.root, requestRel, raw);
     const real = fsDefault.fsyncSync;
     let armed = false;
@@ -907,8 +942,8 @@ describe('qualification signature recovery', () => {
     });
     syncBuiltinESMExports();
     try {
-      await expect(applyQualificationSignatureWithTestKey(f.key, f.root, f.sign(f.request), sha(raw))).rejects.toThrow(/EINVAL/);
-      expect(exists(f.root, requestRel)).toBe(true);
+      await expect(f.apply(f.sign(f.request), sha(raw))).rejects.toThrow(/EINVAL/);
+      f.expectPresent(requestRel);
     } finally { sync.mockRestore(); syncBuiltinESMExports(); }
   });
 
@@ -932,9 +967,9 @@ describe('qualification signature recovery', () => {
   ] as const)('preserves the journal when %s cannot flush the new completed %s %s', async (operation, record, failure) => {
     const f = await fixture(), raw = `  ${JSON.stringify(f.request)}\t`, next = pretty(f.signed());
     const rel = record === 'request' ? completedRequestRel(sha(raw)) : completedReceiptRel(sha(raw)),
-      target = resolveSafeWorktreePath(f.root, rel), parent = path.dirname(target), runtime = resolveSafeWorktreePath(f.root, '.missionspec/.runtime');
+      target = f.path(rel), parent = path.dirname(target), runtime = f.path('.missionspec/.runtime');
     const staged = operation === 'recover' ? stage(f, { raw, next, canonical: true }) : (put(f.root, requestRel, raw), undefined);
-    const run = () => operation === 'recover' ? recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws) : applyQualificationSignatureWithTestKey(f.key, f.root, f.sign(f.request), sha(raw));
+    const run = () => operation === 'recover' ? f.recover() : f.apply(f.sign(f.request), sha(raw));
     let journalPath = staged?.journalPath;
     const fault = failFsync((fd) => {
       const stat = fs.fstatSync(fd);
@@ -950,19 +985,19 @@ describe('qualification signature recovery', () => {
     try {
       await expect(run()).rejects.toThrow(/EBADF/);
       expect(fault.failed()).toBe(true);
-      expect(read(f.root, requestRel)).toBe(raw);
-      expect(read(f.root, bundleRel)).toBe(next);
+      f.expectFile(requestRel, raw);
+      f.expectFile(bundleRel, next);
       expect(exists(f.root, rel)).toBe(failure !== 'file');
-      if (record === 'receipt') expect(read(f.root, completedRequestRel(sha(raw)))).toBe(raw);
+      if (record === 'receipt') f.expectFile(completedRequestRel(sha(raw)), raw);
       const active = staged ?? activeQualificationJournal(f);
       journalPath = active.journalPath;
       expect(fs.readFileSync(active.journalPath, 'utf8')).toBe(pretty(active.journal));
-      expect(read(f.root, active.mirrorRel)).toBe(pretty(active.journal));
+      f.expectFile(active.mirrorRel, pretty(active.journal));
     } finally { fault.restore(); }
     await run();
-    expect(exists(f.root, requestRel)).toBe(false);
-    expect(read(f.root, completedRequestRel(sha(raw)))).toBe(raw);
-    expect(read(f.root, completedReceiptRel(sha(raw)))).toBe(qualificationReceipt(f, raw, next));
+    f.expectAbsent(requestRel);
+    f.expectFile(completedRequestRel(sha(raw)), raw);
+    f.expectFile(completedReceiptRel(sha(raw)), qualificationReceipt(f, raw, next));
     expect(fs.existsSync(journalPath!)).toBe(false);
   });
 
@@ -984,9 +1019,9 @@ describe('qualification signature recovery', () => {
     put(f.root, completedRequestRel(sha(raw)), raw);
     put(f.root, completedReceiptRel(sha(raw)), qualificationReceipt(f, raw, next));
     const rel = record === 'request' ? completedRequestRel(sha(raw)) : completedReceiptRel(sha(raw)),
-      target = resolveSafeWorktreePath(f.root, rel), parent = path.dirname(target), runtime = resolveSafeWorktreePath(f.root, '.missionspec/.runtime');
+      target = f.path(rel), parent = path.dirname(target), runtime = f.path('.missionspec/.runtime');
     const staged = operation === 'recover' ? stage(f, { raw, next, canonical: true }) : (put(f.root, requestRel, raw), undefined);
-    const run = () => operation === 'recover' ? recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws) : applyQualificationSignatureWithTestKey(f.key, f.root, f.sign(f.request), sha(raw));
+    const run = () => operation === 'recover' ? f.recover() : f.apply(f.sign(f.request), sha(raw));
     let journalPath = staged?.journalPath;
     let fileFlushed = false;
     const fault = failFsync((fd) => {
@@ -1004,29 +1039,29 @@ describe('qualification signature recovery', () => {
     try {
       await expect(run()).rejects.toThrow(/EBADF/);
       expect(fault.failed()).toBe(true);
-      expect(read(f.root, requestRel)).toBe(raw);
-      expect(read(f.root, bundleRel)).toBe(next);
-      expect(read(f.root, completedRequestRel(sha(raw)))).toBe(raw);
-      expect(read(f.root, completedReceiptRel(sha(raw)))).toBe(qualificationReceipt(f, raw, next));
+      f.expectFile(requestRel, raw);
+      f.expectFile(bundleRel, next);
+      f.expectFile(completedRequestRel(sha(raw)), raw);
+      f.expectFile(completedReceiptRel(sha(raw)), qualificationReceipt(f, raw, next));
       const active = staged ?? activeQualificationJournal(f);
       journalPath = active.journalPath;
       expect(fs.readFileSync(active.journalPath, 'utf8')).toBe(pretty(active.journal));
-      expect(read(f.root, active.mirrorRel)).toBe(pretty(active.journal));
+      f.expectFile(active.mirrorRel, pretty(active.journal));
     } finally { fault.restore(); }
     await run();
-    expect(exists(f.root, requestRel)).toBe(false);
+    f.expectAbsent(requestRel);
     expect(fs.existsSync(journalPath!)).toBe(false);
   });
 
   it.each(['install', 'recover-live', 'recover-absent'] as const)('preserves the journal when %s cannot strictly flush signing-request removal', async (operation) => {
     const f = await fixture(), raw = `  ${JSON.stringify(f.request)}\t`, next = pretty(f.signed());
-    const request = resolveSafeWorktreePath(f.root, requestRel), runtime = path.dirname(request),
-      receipt = resolveSafeWorktreePath(f.root, completedReceiptRel(sha(raw))), receiptDir = path.dirname(receipt);
+    const request = f.path(requestRel), runtime = path.dirname(request),
+      receipt = f.path(completedReceiptRel(sha(raw))), receiptDir = path.dirname(receipt);
     put(f.root, completedRequestRel(sha(raw)), raw);
     put(f.root, completedReceiptRel(sha(raw)), qualificationReceipt(f, raw, next));
     const staged = operation === 'install' ? (put(f.root, requestRel, raw), undefined) : stage(f, { raw, next, canonical: true, ...(operation === 'recover-absent' ? { live: next } : {}) });
     if (operation === 'recover-absent') { remove(f.root, requestRel); remove(f.root, staged!.stagedRel); }
-    const run = () => operation === 'install' ? applyQualificationSignatureWithTestKey(f.key, f.root, f.sign(f.request), sha(raw)) : recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws);
+    const run = () => operation === 'install' ? f.apply(f.sign(f.request), sha(raw)) : f.recover();
     let journalPath = staged?.journalPath;
     let receiptFlushed = false;
     const fault = failFsync((fd) => {
@@ -1043,17 +1078,17 @@ describe('qualification signature recovery', () => {
     try {
       await expect(run()).rejects.toThrow(/EBADF/);
       expect(fault.failed()).toBe(true);
-      expect(exists(f.root, requestRel)).toBe(false);
-      expect(read(f.root, bundleRel)).toBe(next);
-      expect(read(f.root, completedRequestRel(sha(raw)))).toBe(raw);
-      expect(read(f.root, completedReceiptRel(sha(raw)))).toBe(qualificationReceipt(f, raw, next));
+      f.expectAbsent(requestRel);
+      f.expectFile(bundleRel, next);
+      f.expectFile(completedRequestRel(sha(raw)), raw);
+      f.expectFile(completedReceiptRel(sha(raw)), qualificationReceipt(f, raw, next));
       const active = staged ?? activeQualificationJournal(f);
       journalPath = active.journalPath;
       expect(fs.readFileSync(active.journalPath, 'utf8')).toBe(pretty(active.journal));
-      expect(read(f.root, active.mirrorRel)).toBe(pretty(active.journal));
+      f.expectFile(active.mirrorRel, pretty(active.journal));
     } finally { fault.restore(); }
     await run();
-    expect(exists(f.root, requestRel)).toBe(false);
+    f.expectAbsent(requestRel);
     expect(fs.existsSync(journalPath!)).toBe(false);
   });
 
@@ -1063,22 +1098,22 @@ describe('qualification signature recovery', () => {
       staged = stage(f, { next });
     const journalBytes = fs.readFileSync(staged.journalPath, 'utf8');
     expect(() => validateSignatureRequest(f.root, f.ws, staged.journal, f.harnessSha, f.key)).toThrow(/request payload or attestation mismatch/);
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/request payload or attestation mismatch/);
-    expect(exists(f.root, bundleRel)).toBe(false);
-    expect(read(f.root, requestRel)).toBe(staged.raw);
-    expect(read(f.root, staged.stagedRel)).toBe(next);
+    await expect(f.recover()).rejects.toThrow(/request payload or attestation mismatch/);
+    f.expectAbsent(bundleRel);
+    f.expectFile(requestRel, staged.raw);
+    f.expectFile(staged.stagedRel, next);
     expect(fs.readFileSync(staged.journalPath, 'utf8')).toBe(journalBytes);
-    expect(read(f.root, staged.mirrorRel)).toBe(journalBytes);
+    f.expectFile(staged.mirrorRel, journalBytes);
   });
 
   it('preserves an already-written mismatched bundle and rejects altered request attestation', async () => {
     const f = await fixture(),
       next = pretty(f.signed(f.alternate)),
       staged = stage(f, { next, live: next });
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/request payload or attestation mismatch/);
-    expect(read(f.root, bundleRel)).toBe(next);
+    await expect(f.recover()).rejects.toThrow(/request payload or attestation mismatch/);
+    f.expectFile(bundleRel, next);
     expect(fs.existsSync(staged.journalPath)).toBe(true);
-    expect(read(f.root, requestRel)).toBe(staged.raw);
+    f.expectFile(requestRel, staged.raw);
     const altered = {
       ...f.request,
       qualificationAttestation: { ...f.request.qualificationAttestation, extra: true },
@@ -1098,11 +1133,11 @@ describe('qualification signature recovery', () => {
     const f = await fixture(),
       staged = stage(f);
     expect(() => validateSignatureRequest(f.root, f.ws, staged.journal, f.harnessSha, f.key)).not.toThrow();
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(true);
-    expect(read(f.root, bundleRel)).toBe(staged.next);
-    expect(exists(f.root, requestRel)).toBe(false);
+    await expect(f.recover()).resolves.toBe(true);
+    f.expectFile(bundleRel, staged.next);
+    f.expectAbsent(requestRel);
     expect(fs.existsSync(staged.journalPath)).toBe(false);
-    expect(exists(f.root, staged.mirrorRel)).toBe(false);
+    f.expectAbsent(staged.mirrorRel);
   });
 
   it('recovers a missing legacy request only when the completed bundle reconstructs its raw hash', async () => {
@@ -1112,8 +1147,8 @@ describe('qualification signature recovery', () => {
     remove(f.root, requestRel);
     remove(f.root, staged.stagedRel);
     expect(() => validateSignatureRequest(f.root, f.ws, staged.journal, f.harnessSha, f.key)).not.toThrow();
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(true);
-    expect(read(f.root, bundleRel)).toBe(next);
+    await expect(f.recover()).resolves.toBe(true);
+    f.expectFile(bundleRel, next);
     expect(fs.existsSync(staged.journalPath)).toBe(false);
 
     const bad = stage(f, { next, live: next });
@@ -1121,8 +1156,8 @@ describe('qualification signature recovery', () => {
     const badJournal = { ...bad.journal, requestSha256: sha('wrong request') };
     put(f.root, bad.mirrorRel, pretty(badJournal));
     fs.writeFileSync(bad.journalPath, pretty(badJournal));
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/request SHA-256 mismatch for completed bundle/);
-    expect(read(f.root, bundleRel)).toBe(next);
+    await expect(f.recover()).rejects.toThrow(/request SHA-256 mismatch for completed bundle/);
+    f.expectFile(bundleRel, next);
     expect(fs.existsSync(bad.journalPath)).toBe(true);
   });
 
@@ -1130,10 +1165,10 @@ describe('qualification signature recovery', () => {
     const f = await fixture(),
       staged = stage(f);
     remove(f.root, requestRel);
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow(/absent before bundle completion/);
-    expect(exists(f.root, bundleRel)).toBe(false);
+    await expect(f.recover()).rejects.toThrow(/absent before bundle completion/);
+    f.expectAbsent(bundleRel);
     expect(fs.existsSync(staged.journalPath)).toBe(true);
-    expect(read(f.root, staged.stagedRel)).toBe(staged.next);
+    f.expectFile(staged.stagedRel, staged.next);
   });
 
   it('recovers compact and CRLF requests after removal without guessing their original bytes', async () => {
@@ -1143,7 +1178,7 @@ describe('qualification signature recovery', () => {
         staged = stage(f, { raw, next, live: next, canonical: true });
       remove(f.root, requestRel);
       remove(f.root, staged.stagedRel);
-      await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(true);
+      await expect(f.recover()).resolves.toBe(true);
       expect(fs.existsSync(staged.journalPath)).toBe(false);
     }
   });
@@ -1156,18 +1191,18 @@ describe('qualification signature recovery', () => {
         sig = f.sign(f.request),
         next = pretty(signed);
       put(f.root, requestRel, raw);
-      const applied = await applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(raw));
+      const applied = await f.apply(sig, sha(raw));
       expect(applied).toEqual(signed);
-      expect(exists(f.root, requestRel)).toBe(false);
-      await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(raw))).resolves.toEqual(signed);
+      f.expectAbsent(requestRel);
+      await expect(f.apply(sig, sha(raw))).resolves.toEqual(signed);
       remove(f.root, bundleRel);
       const staged = stage(f, { raw, next, canonical: true });
-      await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(raw))).resolves.toEqual(signed);
-      expect(read(f.root, bundleRel)).toBe(next);
-      expect(exists(f.root, requestRel)).toBe(false);
+      await expect(f.apply(sig, sha(raw))).resolves.toEqual(signed);
+      f.expectFile(bundleRel, next);
+      f.expectAbsent(requestRel);
       expect(fs.existsSync(staged.journalPath)).toBe(false);
-      await expect(applyQualificationSignatureWithTestKey(f.key, f.root, 'A'.repeat(86) + '==', sha(raw))).rejects.toThrow(/signature does not match recovered bundle|request SHA-256 mismatch/);
-      expect(read(f.root, bundleRel)).toBe(next);
+      await expect(f.apply('A'.repeat(86) + '==', sha(raw))).rejects.toThrow(/signature does not match recovered bundle|request SHA-256 mismatch/);
+      f.expectFile(bundleRel, next);
     }
   });
 
@@ -1176,30 +1211,30 @@ describe('qualification signature recovery', () => {
       next = pretty(f.signed()),
       sig = f.sign(f.request);
     put(f.root, bundleRel, next);
-    await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha('wrong'))).rejects.toThrow(/request SHA-256 mismatch/);
-    await expect(applyQualificationSignatureWithTestKey(f.key, f.root, 'A'.repeat(86) + '==', sha(pretty(f.request)))).rejects.toThrow(/signature does not match recovered bundle/);
-    await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(pretty(f.request)))).resolves.toEqual(f.signed());
+    await expect(f.apply(sig, sha('wrong'))).rejects.toThrow(/request SHA-256 mismatch/);
+    await expect(f.apply('A'.repeat(86) + '==', sha(pretty(f.request)))).rejects.toThrow(/signature does not match recovered bundle/);
+    await expect(f.apply(sig, sha(pretty(f.request)))).resolves.toEqual(f.signed());
     const crlf = `${JSON.stringify(f.request, null, 2).replace(/\n/g, '\r\n')}\r\n`;
-    await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha(crlf))).resolves.toEqual(f.signed());
-    expect(read(f.root, bundleRel)).toBe(next);
+    await expect(f.apply(sig, sha(crlf))).resolves.toEqual(f.signed());
+    f.expectFile(bundleRel, next);
   });
 
   it('ignores recognized orphan journal temp files without hiding invalid entries', async () => {
     const f = await fixture(),
       temp = path.join(f.gitDir, 'missionspec', 'journals', `.tmp-${process.pid}-${crypto.randomUUID()}`);
     fs.writeFileSync(temp, 'interrupted');
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).resolves.toBe(false);
+    await expect(f.recover()).resolves.toBe(false);
     fs.writeFileSync(path.join(path.dirname(temp), 'unexpected'), 'invalid');
-    await expect(recoverQualificationSignatureWithTestKey(f.key, f.root, f.ws)).rejects.toThrow();
+    await expect(f.recover()).rejects.toThrow();
   });
 
   it('rejects a mismatched hash after automatic recovery without undoing the valid journal completion', async () => {
     const f = await fixture(),
       staged = stage(f),
       sig = f.sign(f.request);
-    await expect(applyQualificationSignatureWithTestKey(f.key, f.root, sig, sha('wrong'))).rejects.toThrow(/request SHA-256 mismatch/);
-    expect(read(f.root, bundleRel)).toBe(staged.next);
-    expect(exists(f.root, requestRel)).toBe(false);
+    await expect(f.apply(sig, sha('wrong'))).rejects.toThrow(/request SHA-256 mismatch/);
+    f.expectFile(bundleRel, staged.next);
+    f.expectAbsent(requestRel);
     expect(fs.existsSync(staged.journalPath)).toBe(false);
   });
 });
@@ -1213,8 +1248,8 @@ describe('qualification plan recovery durability', () => {
     ] as const).map(([op, phase, state]) => [op, phase, state, failure] as const)),
     ...(['pop', 'seed'] as const).flatMap((op) => (['removal', 'absent'] as const).map((state) => [op, 'prepared', state, 'directory'] as const)),
   ] as const)('preserves %s %s recovery in the %s state when the target %s cannot be flushed', async (operation, phase, state, failure) => {
-    const f = await fixture(), plan = planFixture(f, operation, phase, state);
-    const target = resolveSafeWorktreePath(f.root, plan.target.path), parent = path.dirname(target), expected = phase === 'committing' ? plan.target.next : operation === 'amend' ? plan.target.prior : null;
+    const f = await fixture(), plan = await planFixture(f, operation, phase, state);
+    const target = f.path(plan.target.path), parent = path.dirname(target), expected = phase === 'committing' ? plan.target.next : operation === 'amend' ? plan.target.prior : null;
     const fault = failFsync((fd) => {
       if (process.cwd() !== parent) return false;
       if (failure === 'file') return fs.fstatSync(fd).isFile() && (state === 'replacement' ? !fileFd(fd, target) : fileFd(fd, target));
@@ -1222,22 +1257,25 @@ describe('qualification plan recovery durability', () => {
     });
     await assertPlanRecovery(f, plan, fault, () => {
       expect(exists(f.root, plan.staged.stagingRelPath) ? read(f.root, plan.staged.stagingRelPath) : null).toBe(state === 'installed-no-staging' ? null : plan.target.next);
-      if (plan.staged.backupRelPath !== null) expect(read(f.root, plan.staged.backupRelPath)).toBe(plan.target.prior);
+      if (plan.staged.backupRelPath !== null) {
+        expect(plan.target.prior).not.toBeNull();
+        f.expectFile(plan.staged.backupRelPath, plan.target.prior!);
+      }
       expect(exists(f.root, plan.target.path) ? read(f.root, plan.target.path) : null).toBe(state === 'replacement' && failure === 'file' ? plan.target.live ?? null : expected);
     });
     expect(exists(f.root, plan.target.path) ? read(f.root, plan.target.path) : null).toBe(expected);
   });
 
   it('strictly flushes the seed change directory as well as the specs directory', async () => {
-    const f = await fixture(), plan = planFixture(f, 'seed', 'committing', 'installed', `${planDir}/change.json`), parent = path.dirname(resolveSafeWorktreePath(f.root, plan.target.path));
+    const f = await fixture(), plan = await planFixture(f, 'seed', 'committing', 'installed', `${planDir}/change.json`), parent = path.dirname(f.path(plan.target.path));
     await assertPlanRecovery(f, plan, failFsync((fd) => process.cwd() === parent && directoryFd(fd, parent)));
   });
 
   it('flushes the nearest existing ancestor when a prepared seed target parent is already absent', async () => {
-    const f = await fixture(), plan = planFixture(f, 'seed', 'prepared', 'absent');
-    fs.rmdirSync(resolveSafeWorktreePath(f.root, '.missionspec/specs')); const parent = resolveSafeWorktreePath(f.root, '.missionspec');
+    const f = await fixture(), plan = await planFixture(f, 'seed', 'prepared', 'absent');
+    fs.rmdirSync(f.path('.missionspec/specs')); const parent = f.path('.missionspec');
     await assertPlanRecovery(f, plan, failFsync((fd) => process.cwd() === parent && directoryFd(fd, parent)), () => expect(exists(f.root, '.missionspec/specs')).toBe(false));
-    expect(exists(f.root, '.missionspec/specs')).toBe(false);
+    f.expectAbsent('.missionspec/specs');
   });
 });
 

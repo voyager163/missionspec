@@ -1963,9 +1963,8 @@ async function detectSubmoduleGitlinkDriftWithinScope(
       { disallowedRoots: subDisallowed },
     );
     if (membership) registerDirectoryMembership(subDir, membership, subStatus.stdout, subDisallowed, ignored);
-    const metadata = (rel: string): boolean => rel === '.missionspec' || rel.startsWith('.missionspec/');
     const records = parseGitStatusV1(subStatus.stdout).filter((record) =>
-      !metadata(record.path) || !!record.original && !metadata(record.original),
+      !isMissionSpecMetadata(record.path) || !!record.original && !isMissionSpecMetadata(record.original),
     );
     const cleanLfs = await findCleanLfsWorkingPaths(
       subDir,
@@ -1976,7 +1975,7 @@ async function detectSubmoduleGitlinkDriftWithinScope(
       if (cleanLfs.has(record.path) || record.xy === '??' && isCleanManagedSkillPath(subDir, record.path, managed.hashes, managedObservations)) continue;
       dirty = true;
     }
-    const nested = nestedDrift.dirtyPaths.filter((p) => !metadata(p));
+    const nested = nestedDrift.dirtyPaths.filter((p) => !isMissionSpecMetadata(p));
     verifyManagedSkills(subDir, managed);
     verifyManagedPaths(subDir, managedObservations);
     if (dirty || nested.length > 0) working.add(subRelPath);
@@ -2088,6 +2087,21 @@ export function workingPathStamp(absPath: string): string | null {
 
 function gitAdminObservationChecks(state: InspectedRepoGitState): Map<string, () => void> {
   const checks = new Map<string, () => void>();
+  const marker = path.join(state.worktreeRoot, '.git');
+  const binding = () => {
+    const id = directoryIdentityStamp(marker);
+    if (!id || !fs.lstatSync(marker).isFile()) return id;
+    const file = readPinnedRegularFileInRootSync(state.worktreeRoot, '.git', { required: true, hashOnly: true });
+    const { gitAdminDir, gitCommonDir } = resolveVerifiedGitConfigRootsSync(state.worktreeRoot);
+    if (gitAdminDir !== state.gitAdminDir || gitCommonDir !== state.gitCommonDir) {
+      throw new MissionSpecError('OPERATION_FAILED', 'Git administrative binding changed during observation.');
+    }
+    return `${id}:${file!.sha256}:${directoryIdentityStamp(gitAdminDir)}`;
+  };
+  const initial = binding();
+  checks.set(`marker:${marker}`, () => {
+    if (!initial || binding() !== initial) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule marker changed during observation.');
+  });
   const index = gitIndexStampSync(state.gitAdminDir);
   checks.set(`index:${state.gitAdminDir}`, () => {
     if (gitIndexStampSync(state.gitAdminDir) !== index) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule index changed during Git observation.');
@@ -2125,8 +2139,12 @@ function registerGitAdminObservations(state: InspectedRepoGitState): void {
   for (const [key, check] of gitAdminObservationChecks(state)) registerGitObservation(key, check);
 }
 
-export function captureGitAdminObservationsSync(worktreeRoot: string): () => void {
-  const checks = gitAdminObservationChecks(inspectRepositoryGitConfigSync(worktreeRoot));
+export function captureGitAdminObservationsSync(worktreeRoot: string, expectedAdmin: string): () => void {
+  const state = inspectRepositoryGitConfigSync(worktreeRoot);
+  if (state.worktreeRoot !== worktreeRoot || state.gitAdminDir !== expectedAdmin) {
+    throw new MissionSpecError('OPERATION_FAILED', 'Git submodule binding changed during snapshot.');
+  }
+  const checks = gitAdminObservationChecks(state);
   return () => { for (const check of checks.values()) check(); };
 }
 
@@ -2150,7 +2168,7 @@ function registerDirectoryIdentity(abs: string): void {
 function registerTrackedWorkingPaths(worktreeRoot: string, paths: Set<string>): void {
   registerDirectoryIdentity(worktreeRoot);
   for (const rel of paths) {
-    if (rel === '.missionspec' || rel.startsWith('.missionspec/')) continue;
+    if (isMissionSpecMetadata(rel)) continue;
     const abs = resolveWorktreeObservationPath(worktreeRoot, rel);
     if (!abs) continue;
     const parts = rel.split('/');
@@ -2168,6 +2186,10 @@ export async function listIgnoredGitDirectories(worktreeRoot: string, disallowed
   return new Set(result.stdout.split('\0').filter((p) => p.endsWith('/')).map((p) => p.slice(0, -1)));
 }
 
+export function isMissionSpecMetadata(rel: string): boolean {
+  return rel === '.missionspec' || rel.startsWith('.missionspec/');
+}
+
 export function directoryMembership(worktreeRoot: string, ignored = new Set<string>()): Map<string, string[]> {
   const result = new Map<string, string[]>();
   const hasGitMarker = (abs: string): boolean => {
@@ -2181,7 +2203,7 @@ export function directoryMembership(worktreeRoot: string, ignored = new Set<stri
     const abs = rel ? resolveSafeWorktreePath(worktreeRoot, rel) : worktreeRoot;
     const entries = fs.readdirSync(abs, { withFileTypes: true, encoding: 'buffer' })
       .map((entry) => ({ name: decodeGitPathname(entry.name), kind: entry.isSymbolicLink() ? 'l' : entry.isDirectory() ? 'd' : 'f' }))
-      .filter((entry) => entry.name !== '.git' && entry.name !== '.missionspec' &&
+      .filter((entry) => entry.name !== '.git' && !isMissionSpecMetadata(rel ? `${rel}/${entry.name}` : entry.name) &&
         !(entry.kind === 'd' && ignored.has(rel ? `${rel}/${entry.name}` : entry.name)))
       .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     result.set(rel, entries.map((entry) => `${entry.kind}:${entry.name}`));
@@ -2203,8 +2225,7 @@ export function sameDirectoryMembership(a: Map<string, string[]>, b: Map<string,
 
 export function relevantGitStatusV1(stdout: string): string {
   return parseGitStatusV1(stdout)
-    .filter((record) => (!record.path || record.path !== '.missionspec' && !record.path.startsWith('.missionspec/')) ||
-      !!record.original && record.original !== '.missionspec' && !record.original.startsWith('.missionspec/'))
+    .filter((record) => !isMissionSpecMetadata(record.path) || !!record.original && !isMissionSpecMetadata(record.original))
     .map((record) => JSON.stringify([record.xy, record.path, record.original ?? null]))
     .sort()
     .join('\0');

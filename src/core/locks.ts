@@ -38,6 +38,7 @@ type LockContext = {
   dependents: Map<string, Set<LockContext>>;
   held: HeldLockMap;
   handles: Map<HeldLockHandle, string>;
+  deferred: Set<HeldLockHandle>;
   entered: boolean;
   // Callback exit cancels pending acquisitions immediately; retained handles can outlive it.
   closed: boolean;
@@ -101,11 +102,9 @@ function unregisterDependents(context: LockContext): void {
 }
 
 function releaseAvailableHandles(context: LockContext, directory?: string): void {
-  if (!context.closed) return;
   for (const [handle, handleDirectory] of Array.from(context.handles).reverse()) {
     if (directory !== undefined && directory !== handleDirectory) continue;
-    if (context.dependents.get(handleDirectory)?.size) continue;
-    handle.release();
+    if (context.closed || context.deferred.has(handle)) handle.release();
   }
 }
 
@@ -231,6 +230,11 @@ export async function acquireSingleLock(
         lockId,
         release: () => {
           if (released) return;
+          if (lockContext.dependents.get(missionSpecGitDir)?.size) {
+            lockContext.deferred.add(handle);
+            return;
+          }
+          lockContext.deferred.delete(handle);
           released = true;
           entry.active = false;
           lockContext.handles.delete(handle);
@@ -324,6 +328,7 @@ export async function withOrderedLocks<T>(
     dependents: new Map(),
     held: new Map(),
     handles: new Map(),
+    deferred: new Set(),
     entered: false,
     closed: false,
   };

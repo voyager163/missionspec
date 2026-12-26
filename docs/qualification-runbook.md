@@ -32,6 +32,7 @@ This runbook defines the step-by-step operator procedure and automated bundle ve
 4. Use a real TTY for approvals. The harness verifies dependency-closed snapshots via private `fd 3` before imports and binds `sourceWorktreeId`, `sourceCheckout`, `headOid`, `packageJsonSha256`, and `harnessScriptSha256` to qualification requests and recovery. Run `node scripts/run-qualification.mjs --incorporate-signature <base64> --request-sha256 <hex>` to apply external Ed25519 signing; `pnpm qualify:verify` verifies it in headless CI.
 5. The signed bundle's `headOid` must be an ancestor of the protected release commit. Preserve it with a merge commit; squash/rebase can remove ancestry. Before tagging, run `git merge-base --is-ancestor <qualified-head> <release-head>`; otherwise requalify and sign the candidate.
 6. If populate, amend, or seed recovery reports a flush failure, preserve the journal and staging directory. Resolve the storage error and retry recovery; even an already-installed file or completed removal needs a successful durability check before journal retirement.
+7. The harness disables automatic Git maintenance for fixture commands and retries `ENOTEMPTY` twice on the same verified temporary directory. If cleanup still fails, check for concurrent writers before rerunning `pnpm qualify`. Do not remove the checkout's `.git/objects` or sign evidence from a failed run.
 
 ---
 
