@@ -2145,7 +2145,6 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
         dr = rel.draft,
         m = miss(byId(id, dr));
       assertB();
-      if (!dr && !m.length) return out(A_VE);
       for (const [n, b, sh, starterId] of m) {
         assertB();
         const current = byId(id);
@@ -2172,15 +2171,16 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
         assertB();
         byId(id, dr);
       }
-      must(!miss(byId(id, dr)).length, 'Assets');
-      assertB();
-      if (dr) {
-        byId(id, true);
-        chkR(pJson(gh(sp(`api --method PATCH ${relP}/${id} -F draft=false`)), tag), false, id);
+      const verifyAssets = (draft) => {
         assertB();
-        byId(id, false);
+        must(!miss(byId(id, draft)).length, 'Assets');
+      };
+      verifyAssets(dr);
+      if (dr) {
+        chkR(pJson(gh(sp(`api --method PATCH ${relP}/${id} -F draft=false`)), tag), false, id);
+        verifyAssets(false);
       }
-      return out(cr ? 'created' : 'updated');
+      return out(!dr && !m.length ? A_VE : cr ? 'created' : 'updated');
     });
   },
   readStageManifestSync = (sd, iOrR, mR) => {

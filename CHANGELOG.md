@@ -8,7 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- Separate automated fixture checks (`pnpm qualify:test`) from interactive release qualification. Declining a prompt now reports cancellation instead of a stack trace.
+- Stop automated preflight at headless approval rejection. Declining interactive qualification reports cancellation instead of a stack trace.
+- Cancel pending nested locks on inherited release, check local Git rules without rejecting unrelated fetches, and verify release assets before and after publication.
 - Normalize lock directories, validate Git marker paths, detect late parent file changes, flush restored stages before journal retirement, and recheck release identity between asset mutations.
 - Retain ancestor locks until active nested work finishes, even after explicit release or sibling failure.
 - Detect detached submodule markers and late additions under application paths such as `src/.missionspec/`.

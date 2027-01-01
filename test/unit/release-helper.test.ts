@@ -2510,7 +2510,7 @@ describe('release-helper', { timeout: 120000 }, () => {
         });
       },
     });
-    eq([bigR.pGh({ env: bEnv, ex: bigEx }), realN], [ghRes('created'), 3]);
+    eq([bigR.pGh({ env: bEnv, ex: bigEx }), realN], [ghRes('created'), 6]);
     extra = 1;
     th(() => bigR.pGh({ env: bEnv, ex: bigEx }), aRe);
   });
@@ -2543,6 +2543,17 @@ describe('release-helper', { timeout: 120000 }, () => {
       be(st.ghPt | 0, duplicate ? 0 : 1);
     }
   });
+  it.each([2, 3])('rejects an asset disappearing at release read %i', (at) => {
+    const r = getRepo(), st: Opts = { ghDr: T }, ex = r.mEx(st);
+    let reads = 0;
+    const drift = asEx((b, a, o) => {
+      if (isGh(b) && a[1] === `repos/${SLUG}/releases/42` && ++reads === at) st.ghAs.pop();
+      return ex(b, a, o);
+    });
+    th(() => r.pGh({ sd: r.mStg(), ex: drift }), /Assets/);
+    be(st.ghPt | 0, at === 2 ? 0 : 1);
+  });
+
   it('recovers a retained starter asset on retry without deleting other release assets', () => {
     const r = getRepo(),
       sd = r.mStg(),

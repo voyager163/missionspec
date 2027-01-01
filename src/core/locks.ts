@@ -50,6 +50,19 @@ function closedContextError(): MissionSpecError {
   return new MissionSpecError('OPERATION_FAILED', 'Cannot acquire locks from an ordered lock context that has exited.');
 }
 
+function inheritedGuard(ancestors: readonly LockContext[], dir: string): () => void {
+  const inherited = ancestors.flatMap(scope => [...scope.handles]
+    .filter(([, root]) => root === dir)
+    .map(([handle]) => ({ scope, handle, deferred: scope.deferred.has(handle) })));
+  return () => {
+    for (const { scope, handle, deferred } of inherited) {
+      if (!scope.handles.has(handle) || (!deferred && scope.deferred.has(handle))) {
+        throw new MissionSpecError('OPERATION_FAILED', 'Inherited lock released during nested acquisition.');
+      }
+    }
+  };
+}
+
 function getLockContext(): LockContext {
   const context = lockContextStorage.getStore();
   if (!context) throw new MissionSpecError('OPERATION_FAILED', 'Standalone locks require an ordered lock context.');
@@ -187,6 +200,7 @@ export async function acquireSingleLock(
   const reqRank = LOCK_RANK[req.kind];
   const reqKey = `${req.kind}:${req.targetId ?? ''}`;
   const scopes = [lockContext, ...lockContext.ancestors];
+  const checkInherited = inheritedGuard(lockContext.ancestors, missionSpecGitDir);
   // A scope that exits while this acquisition waits still cancels it, even if a different lock protects it.
   const openAtStart = new Set(scopes.filter((scope) => !scope.closed));
   const assertOrder = () => {
@@ -195,6 +209,7 @@ export async function acquireSingleLock(
     ))) {
       throw closedContextError();
     }
+    checkInherited();
     for (const scope of scopes) {
       for (const h of scope.held.get(missionSpecGitDir) ?? []) {
         if (h.active && (h.rank > reqRank || (h.rank === reqRank && h.key >= reqKey))) {
@@ -345,9 +360,11 @@ export async function withOrderedLocks<T>(
   };
 
   return await lockContextStorage.run(scopedContext, async () => {
+    const checkInherited = inheritedGuard(scopedContext.ancestors, missionSpecGitDir);
     try {
       for (const req of requests) {
         await acquireSingleLock(missionSpecGitDir, req, options);
+        checkInherited();
       }
       if (scopedContext.ancestors.some((scope) => scope.closed && !scopedContext.inheritedClosed.get(missionSpecGitDir)?.has(scope))) {
         throw closedContextError();

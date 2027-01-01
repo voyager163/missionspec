@@ -94,7 +94,7 @@ export function relevantStatus(stdout: string): string {
 function inspectWorkingPath(worktreeRoot: string, relPosixPath: string, stamps?: Map<string, string | null>): WorkingPathObservation {
   const absPath = resolveWorktreeObservationPath(worktreeRoot, relPosixPath);
   if (!absPath) return { kind: 'absent' };
-  if (stamps) stamps.set(absPath, workingPathStamp(absPath));
+  if (stamps && !stamps.has(absPath)) stamps.set(absPath, workingPathStamp(absPath));
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(absPath);
@@ -167,6 +167,13 @@ async function captureGitTwoLayerSnapshotWithinScope(
   const admin = observeMembership ? captureGitAdminObservationsSync(dirs.worktreeRoot, dirs.gitAdminDir) : null;
   const ignored = observeMembership ? await listIgnoredGitDirectories(dirs.worktreeRoot, disallowedRoots) : new Set<string>();
   const membership = observeMembership ? directoryMembership(dirs.worktreeRoot, ignored) : null;
+  // Ignored rule files can affect classification even when absent from both Git layers.
+  if (membership) for (const dir of membership.keys()) {
+    for (const name of ['.gitignore', '.gitattributes']) {
+      const file = resolveWorktreeObservationPath(dirs.worktreeRoot, dir ? `${dir}/${name}` : name);
+      if (file) stamps.set(file, workingPathStamp(file));
+    }
+  }
   const [headSha, sourceCheckout] = await Promise.all([
     resolveHeadSha(worktreeRoot, disallowedRoots),
     resolveSourceCheckout(worktreeRoot, disallowedRoots),
@@ -298,7 +305,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
     statusTouchedPaths.delete(p);
     const abs = resolveWorktreeObservationPath(worktreeRoot, p);
     if (!abs || workingPathStamp(abs) !== observation.stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git LFS working tree changed during snapshot.');
-    stamps.set(abs, observation.stamp);
+    if (!stamps.has(abs)) stamps.set(abs, observation.stamp);
   }
 
   // All relevant paths = union of tracked files and dirty/untracked paths

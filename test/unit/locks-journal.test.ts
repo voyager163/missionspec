@@ -282,6 +282,19 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
     return { dir, gate, state, run, busy, cleanup };
   }
 
+  it('cancels pending children when a parent explicitly releases its writer', async () => {
+    const { dir, run, busy, state } = nestedLocks();
+    await run('', async () => {
+      const writer = await acquireSingleLock(dir, { kind: 'writer' });
+      busy('c/n');
+      const pending = run('c', async () => {}, 'n', 500);
+      writer.release();
+      fs.unlinkSync(path.join(dir, 'locks/changes/n.lock'));
+      await expect(pending).rejects.toThrow(/Inherited lock released/);
+      state('!w !c/n');
+    });
+  });
+
   it('defers explicit writer release until its active child exits, not until parent exit', async () => {
     const { dir, gate, state, run } = nestedLocks();
     await run('', async () => {

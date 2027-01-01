@@ -2173,7 +2173,7 @@ In scope.
       const st = ls0(b);
       return st ? (fIo(st, null), true) : false;
     }),
-  rqT = () => must(testOnly || TTS.every((s) => !!s.isTTY), 'Release qualification requires a terminal. For automated checks run pnpm qualify:test.'),
+  rqT = () => must(TTS.every((s) => !!s.isTTY), 'Release qualification requires a terminal. For automated checks run pnpm qualify:test.'),
   mSD = (p, t, n = 'sym-git') => {
     const s = pj_(p, n);
     fs.symlinkSync(t, s, SYD);
@@ -2185,7 +2185,7 @@ In scope.
       code;
     const full = args.includes('--json') ? args : [...args, '--json'],
       fixturePrompt = !o.headless && (args[0] === 'approve' || args.includes('--takeover') || (args[0] === 'archive' && args[1] === 'recover')),
-      prompt = fixturePrompt ? (testOnly ? new dMd.FakePromptAdapter() : new dMd.NodeTtyPromptAdapter()) : undefined,
+      prompt = fixturePrompt && !testOnly ? new dMd.NodeTtyPromptAdapter() : undefined,
       run = () =>
         rCF(
           [
@@ -2213,11 +2213,6 @@ pec',
     if (prompt) {
       const confirm = prompt.confirm.bind(prompt);
       prompt.confirm = async (...params) => {
-        if (testOnly) {
-          const binding = TMM.get(cwd);
-          must(binding?.outRoot === WTR, 'Test prompts require a disposable qualification repository.');
-          vDr(cwd, binding.dExp);
-        }
         const accepted = await confirm(...params);
         declined = !accepted;
         return accepted;
@@ -2231,7 +2226,7 @@ pec',
         if (d) Object.defineProperty(s, 'isTTY', d);
         else delete s.isTTY;
     }
-    if (declined && !testOnly) throw new QualificationCancelled();
+    if (declined) throw new QualificationCancelled();
     const envelope = out.trim() ? JSON.parse(out) : null;
     if (envelope && isA(envelope.errors)) envelope.error = envelope.errors[0] ?? null;
     must(o.expectCode === void 0 || code === o.expectCode, `CLI ${args[0]} exited ${code}: ${out || err}`);
@@ -2294,10 +2289,9 @@ pec',
   wWL = (r, ws, locks, fn) => wLk(mGt(ws), locks, () => fn(rLW(r, ws)));
 let cH1 = false,
   cL1 = false;
-const apT = async (wt0, id, expRev, ex0 = []) => {
+const checkHeadlessApproval = async (wt0, id, expRev, ex0 = []) => {
     cCI(id);
     must(h6P(expRev));
-    rqT();
     const args = ['approve', id, '--revision', expRev, ...ex0.map(String)];
     if (!cH1) {
       await wTA('ms-neg-', async (neg) => {
@@ -2314,11 +2308,15 @@ const apT = async (wt0, id, expRev, ex0 = []) => {
       });
     }
     const cDir = cgR(id),
-      appRel = `${cDir}/approval.json`,
       snap = fSn(wt0, cDir),
       { result: hRes, writeAttempts: wAt } = await wTg(wtP(rlD(wt0), cDir), 'approval.json', () => ivC(wt0, args, { headless: true }));
     must(hRes.code === 2 && sp0('NON_INTERACTIVE_CONFIRMATION_REQUIRED APPROVAL_TTY_REQUIRED').includes(hRes.envelope?.error?.code) && wAt === 0 && sDf(snap, fSn(wt0, cDir)) === 0);
+    return args;
+  },
+  apT = async (wt0, id, expRev, ex0 = []) => {
+    must(!testOnly);
     rqT();
+    const args = await checkHeadlessApproval(wt0, id, expRev, ex0), appRel = `${cgR(id)}/approval.json`;
     const res = await cOk(wt0, args);
     must(hRl(wt0, appRel) && rJR(wt0, appRel).revision === expRev);
     return res;
@@ -3253,6 +3251,7 @@ ed\nunstaged\n',
         }),
       );
       const rv0 = await stR(wt0, chg);
+      if (testOnly) return checkHeadlessApproval(wt0, chg, rv0);
       await apT(wt0, chg, rv0);
       const { fc: fc1 } = await rp.claim(chg, rv0, S1, clId);
       await fc1.done(t1);
@@ -3523,6 +3522,7 @@ otes',
         }),
       );
       const rv0 = await stR(wt0, chg);
+      if (testOnly) return checkHeadlessApproval(wt0, chg, rv0);
       await apT(wt0, chg, rv0);
       const { fc } = await rp.claim(chg, rv0, S3, clId),
         { result: preRes, launches: preL } = await oLn(() => fc.cli(chkCmd));
@@ -4995,12 +4995,11 @@ tion package identity mismatch.',
     process.stderr.write(`[qualify] ${s}
 `),
   runQualificationSuite = async () => {
-    rqT();
+    if (!testOnly) rqT();
     must(FSN === true && ok6(HRS) && SNM?.measuredHarnessSha256 === HRS && HRA === pj_(SND, HRF));
     verifyEntireSnapshotAgainstManifestSync(SND, SNM);
     rFd(HRA, null, null, HRS);
     const pre = testOnly ? null : await rPr(WTR),
-      { packageName, packageVersion } = pre ?? { packageName: PKN, packageVersion: PKV },
       npmTool = resolveQualificationNpm(),
       sameSnap = (a, b, compareMode = true) => sDf(fSn(a), fSn(b), { compareMtime: false, compareMode }) === 0;
     await wTA('ms-pack-', async (pkT) => {
@@ -5043,6 +5042,13 @@ tion package identity mismatch.',
         cfgSup = mod.configureAdapterSupervisor ?? cfgSup;
         aFi = mod.faultInjector ?? aFi;
         must(dOf(await cOk(pf0, ['--version']))?.version === PKV);
+        if (testOnly) {
+          await mSq(CLS, runE2e1);
+          await mSq(CLS, runE2e2);
+          lgQ('Preflight passed for all six adapters. Approval-dependent journeys and signing were not run.');
+          return;
+        }
+        const { packageName, packageVersion } = pre;
         const results = wMd(v1({
               qualifiedAt: new Date().toISOString(),
               packageName,
@@ -5061,12 +5067,6 @@ tion package identity mismatch.',
               roundTripA34: await runA34(),
               reapprovalAndArchiveRecovery: await runReapproval(),
             }));
-        if (testOnly) {
-          const errors = vMd.verifyFixtureJourneys(results);
-          must(!errors.length, errors.join('; '));
-          lgQ('Automated fixture journeys passed. No release signing request was created.');
-          return;
-        }
         const reqSha = await wSR(pre, results);
         lgQ(`Wrote unsigned signing request to ${wtP(WTR, RQF)} (sha256: ${reqSha})`);
       } finally {

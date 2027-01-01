@@ -1587,6 +1587,7 @@ function resolvePinnedRefOidSync(
   gitAdminDir: string,
   gitCommonDir: string,
   startRef: string,
+  chain?: string[],
 ): { leafRef: string; oid: string | null } {
   let curRef = startRef;
   const packedOid = (ref: string): string | null => {
@@ -1604,6 +1605,7 @@ function resolvePinnedRefOidSync(
     if (!isValidGitSymbolicRef(curRef)) {
       throw new MissionSpecError('OPERATION_FAILED', `Invalid symbolic ref "${curRef}" in HEAD.`);
     }
+    chain?.push(curRef);
     const adminRef = readPinnedRegularFileInRootSync(gitAdminDir, curRef, { required: false });
     const commonRef = gitCommonDir !== gitAdminDir ? readPinnedRegularFileInRootSync(gitCommonDir, curRef, { required: false }) : adminRef;
     const privateRef = /^refs\/(?:bisect|worktree|rewritten)(?:\/|$)/.test(curRef);
@@ -1866,7 +1868,7 @@ async function detectSubmoduleGitlinkDriftWithinScope(
       : Promise.resolve([]),
   ]);
   if (trackedPaths) {
-    if (nested) registerGitAdminObservations(state);
+    registerGitAdminObservations(state);
     registerTrackedWorkingPaths(state.worktreeRoot, trackedPaths, nested);
   }
   if (indexGitlinks.length === 0 && headGitlinks.length === 0) return { stagedPaths: [], workingPaths: [], dirtyPaths: [], gitPaths: [], skipWorktreePaths: [] };
@@ -2104,32 +2106,27 @@ function gitAdminObservationChecks(state: InspectedRepoGitState): Map<string, ()
   });
   const index = gitIndexStampSync(state.gitAdminDir);
   checks.set(`index:${state.gitAdminDir}`, () => {
-    if (gitIndexStampSync(state.gitAdminDir) !== index) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule index changed during Git observation.');
+    if (gitIndexStampSync(state.gitAdminDir) !== index) throw new MissionSpecError('OPERATION_FAILED', 'Git index or working tree changed during Git observation.');
   });
-  const registerPath = (abs: string): void => {
-    const stamp = workingPathStamp(abs);
-    checks.set(`admin:${abs}`, () => {
-      if (workingPathStamp(abs) !== stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule checkout changed during Git observation.');
-    });
+  const checkout = () => {
+    const { headRef, headOid } = readGitHeadSync(state.gitAdminDir);
+    const chain: string[] = [];
+    const oid = headRef === null ? headOid : resolvePinnedRefOidSync(state.gitAdminDir, state.gitCommonDir, headRef, chain).oid;
+    return JSON.stringify([chain, oid]);
   };
-  registerPath(path.join(state.gitAdminDir, 'HEAD'));
+  const baseline = checkout();
+  checks.set(`checkout:${state.gitAdminDir}`, () => {
+    if (checkout() !== baseline) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule checkout changed during Git observation.');
+  });
   for (const gitDir of new Set([state.gitAdminDir, state.gitCommonDir])) {
-    registerPath(path.join(gitDir, 'packed-refs'));
-    const walkRefs = (dir: string): void => {
-      registerPath(dir);
-      let entries: fs.Dirent[];
-      try { entries = fs.readdirSync(dir, { withFileTypes: true }); }
-      catch (err: unknown) {
-        if (err && typeof err === 'object' && 'code' in err && err.code === 'ENOENT') return;
-        throw err;
-      }
-      for (const entry of entries) {
-        const abs = path.join(dir, entry.name);
-        if (entry.isDirectory()) walkRefs(abs);
-        else registerPath(abs);
-      }
-    };
-    walkRefs(path.join(gitDir, 'refs'));
+    checks.set(`layout:${gitDir}`, () => verifyNoSymlinkUnderRefsSync(gitDir));
+    for (const name of ['info/exclude', 'info/attributes']) {
+      const digest = () => readPinnedRegularFileInRootSync(gitDir, name, { required: false, hashOnly: true })?.sha256;
+      const initialDigest = digest();
+      checks.set(`${name}:${gitDir}`, () => {
+        if (digest() !== initialDigest) throw new MissionSpecError('OPERATION_FAILED', `Git submodule ${name} changed during observation.`);
+      });
+    }
   }
   checks.set(`config:${state.gitAdminDir}`, () => verifyConfigStampsUnchangedSync(state.configStamps));
   return checks;

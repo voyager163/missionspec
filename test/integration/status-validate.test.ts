@@ -1596,18 +1596,24 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(await findCleanLfsWorkingPaths(repo, [bom])).toEqual(new Set([bom]));
   });
 
-  it('rejects a same-size LFS change between classification and working-layer capture', async () => {
+  function lfsFixture() {
     const repo = makeInitializedRepo();
     fs.writeFileSync(safePath(repo, '.gitattributes'), '*.bin filter=lfs\n');
     git(repo, ['add', '.gitattributes']);
-    const asset = Buffer.from([1, 2, 3, 4]);
-    const hash = (await import('node:crypto')).createHash('sha256').update(asset).digest('hex');
-    const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${hash}\nsize ${asset.length}\n`;
-    const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: pointer, encoding: 'utf8' }).trim();
-    git(repo, ['update-index', '--add', '--cacheinfo', `100644,${oid},asset.bin`]);
+    const asset = Buffer.from([1, 2, 3, 4]), changed = Buffer.from([9, 8, 7, 6]);
+    const oid = (bytes: Buffer) => {
+      const input = `version https://git-lfs.github.com/spec/v1\noid sha256:${createHash('sha256').update(bytes).digest('hex')}\nsize ${bytes.length}\n`;
+      return execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input, encoding: 'utf8' }).trim();
+    };
+    git(repo, ['update-index', '--add', '--cacheinfo', `100644,${oid(asset)},asset.bin`]);
     git(repo, ['commit', '-m', 'seed LFS pointer']);
     const file = safePath(repo, 'asset.bin');
     fs.writeFileSync(file, asset);
+    return { repo, file, changed, oid };
+  }
+
+  it('rejects a same-size LFS change between classification and working-layer capture', async () => {
+    const { repo, file } = lfsFixture();
     const real = fsDefault.openSync;
     let opens = 0, changed = false;
     const spy = vi.spyOn(fsDefault, 'openSync').mockImplementation((...args) => {
@@ -1626,17 +1632,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
   });
 
   it('rejects an index change during LFS dirty-path classification', async () => {
-    const repo = makeInitializedRepo();
-    fs.writeFileSync(safePath(repo, '.gitattributes'), '*.bin filter=lfs\n');
-    git(repo, ['add', '.gitattributes']);
-    const asset = Buffer.from([1, 2, 3, 4]), changed = Buffer.from([9, 8, 7, 6]);
-    const crypto = await import('node:crypto');
-    const pointer = (bytes: Buffer): string => `version https://git-lfs.github.com/spec/v1\noid sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}\nsize ${bytes.length}\n`;
-    const oid = (bytes: Buffer): string => execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: pointer(bytes), encoding: 'utf8' }).trim();
-    const oldOid = oid(asset), newOid = oid(changed);
-    git(repo, ['update-index', '--add', '--cacheinfo', `100644,${oldOid},asset.bin`]);
-    git(repo, ['commit', '-m', 'seed LFS pointer']);
-    const file = safePath(repo, 'asset.bin');
+    const { repo, file, changed, oid } = lfsFixture(), newOid = oid(changed);
     fs.writeFileSync(file, changed);
     const real = fsDefault.openSync;
     let staged = false;
@@ -1655,29 +1651,16 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
   });
 
   it('rejects a same-size LFS mutation after dirty-path classification', async () => {
-    const repo = makeInitializedRepo();
-    fs.writeFileSync(safePath(repo, '.gitattributes'), '*.bin filter=lfs\n');
-    git(repo, ['add', '.gitattributes']);
-    const asset = Buffer.from([1, 2, 3, 4]);
-    const hash = (await import('node:crypto')).createHash('sha256').update(asset).digest('hex');
-    const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${hash}\nsize ${asset.length}\n`;
-    const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: pointer, encoding: 'utf8' }).trim();
-    git(repo, ['update-index', '--add', '--cacheinfo', `100644,${oid},asset.bin`]);
-    git(repo, ['commit', '-m', 'seed LFS pointer']);
-    const file = safePath(repo, 'asset.bin'), index = safePath(repo, '.git/index', '.git');
-    fs.writeFileSync(file, asset);
-    const real = fsDefault.lstatSync;
-    let indexStamps = 0, changed = false;
-    const spy = vi.spyOn(fsDefault, 'lstatSync').mockImplementation((...args) => {
-      if (samePath(args[0], index) && (new Error().stack ?? '').includes('gitIndexStampSync') && ++indexStamps === 2 && !changed) {
+    const { repo, file } = lfsFixture();
+    let statuses = 0, changed = false;
+    const spy = observeGit((matches) => {
+      if (matches(repo, 'status') && ++statuses === 2) {
         changed = true;
         fs.writeFileSync(file, Buffer.from([9, 8, 7, 6]));
         const future = new Date(Date.now() + 5000);
         fs.utimesSync(file, future, future);
       }
-      return Reflect.apply(real, fsDefault, args);
     });
-    syncBuiltinESMExports();
     try {
       await expect(dirtyPathsOf(repo)).rejects.toThrow(/LFS working tree changed/);
       expect(changed).toBe(true);
@@ -1832,17 +1815,14 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       const writeManifest = installManagedSkill(repo, skill);
       const dirty = async () => operation === 'dirty' ? dirtyPathsOf(repo) : (await snapshotOf(repo)).dirtyPaths;
       expect(await dirty()).toEqual([]);
-      const index = safePath(repo, '.git/index', '.git'), real = fsDefault.lstatSync;
-      let indexStamps = 0, changed = false;
-      const spy = vi.spyOn(fsDefault, 'lstatSync').mockImplementation((...args) => {
-        if (samePath(args[0], index) && (new Error().stack ?? '').includes('gitIndexStampSync') && ++indexStamps === (operation === 'snapshot' ? 3 : 2) && !changed) {
+      let statuses = 0, changed = false;
+      const spy = observeGit((matches) => {
+        if (matches(repo, 'status') && ++statuses === 2) {
           changed = true;
           if (target === 'skill') fs.writeFileSync(safePath(repo, skill), 'two\n');
           else writeManifest([]);
         }
-        return Reflect.apply(real, fsDefault, args);
       });
-      syncBuiltinESMExports();
       try {
         await expect(dirty()).rejects.toThrow(/managed.*changed/i);
         expect(changed).toBe(true);
@@ -1954,11 +1934,17 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
   });
 
   it('rechecks nested administration, managed paths, and membership after the final parent snapshot status', async () => {
-    for (const target of ['index', 'checkout', 'marker', 'nested-metadata', 'untracked', 'ignored', 'ignored-repeated', 'managed', 'managed-file']) {
+    for (const target of ['index', 'checkout', 'marker', 'nested-metadata', 'untracked', 'ignored', 'ignored-repeated', 'managed', 'managed-file', 'exclude', 'attributes', 'fetch']) {
       const parent = makeSubmoduleRepo({ ignore: '*.log\n' });
       const sub = safePath(parent, 'vendor/sub'), skill = '.github/skills/missionspec/SKILL.md';
       const writeManifest = target.startsWith('managed') ? installManagedSkill(sub, skill) : undefined;
       if (target === 'checkout') git(sub, ['branch', 'sibling']);
+      const info = safePath(parent, '.git/modules/vendor/sub/info');
+      if (target === 'exclude' || target === 'attributes') fs.mkdirSync(info, { recursive: true });
+      if (target === 'exclude') {
+        fs.writeFileSync(path.join(info, 'exclude'), 'hidden.txt\n');
+        fs.writeFileSync(path.join(sub, 'hidden.txt'), 'hidden');
+      }
       const nested = path.join(sub, 'src', '.missionspec');
       if (target === 'nested-metadata') fs.mkdirSync(nested, { recursive: true });
       expect((await snapshotOf(parent)).dirtyPaths).toEqual([]);
@@ -1971,6 +1957,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
           lastMutationQuery = ignoredQueries;
           if (target === 'index') git(sub, ['update-index', '--assume-unchanged', 'seed.txt']);
           if (target === 'checkout') git(sub, ['switch', 'sibling']);
+          if (target === 'exclude' || target === 'attributes') fs.writeFileSync(path.join(info, target), '# updated\n');
+          if (target === 'fetch') git(sub, ['update-ref', 'refs/remotes/origin/other', 'HEAD']);
           if (target === 'marker') fs.unlinkSync(path.join(sub, '.git'));
           if (target === 'nested-metadata') fs.writeFileSync(path.join(nested, 'app.txt'), 'new');
           if (target === 'untracked') fs.writeFileSync(path.join(sub, 'new.txt'), 'new\n');
@@ -1981,7 +1969,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
         }
       });
       try {
-        if (target === 'ignored') expect((await snapshotOf(parent)).dirtyPaths).toEqual([]);
+        if (target === 'ignored' || target === 'fetch') expect((await snapshotOf(parent)).dirtyPaths).toEqual([]);
         else await expect(snapshotOf(parent)).rejects.toThrow(/submodule.*changed|checkout or index|working tree changed|managed.*changed/i);
         expect(changed).toBe(true);
         if (target === 'ignored-repeated') expect(lastMutationQuery).toBe(7);
