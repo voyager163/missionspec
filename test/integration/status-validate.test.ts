@@ -900,6 +900,8 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     try {
       process.env.HOME = helperDir;
       expect(await resolveGitUserName(parentRepo)).toBe('Global Operator');
+      git(parentRepo, ['config', 'user.name', '']);
+      expect(await resolveGitUserName(parentRepo)).toBe('developer');
     } finally {
       if (prevHome === undefined) delete process.env.HOME;
       else process.env.HOME = prevHome;
@@ -1934,6 +1936,20 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect((await snapshotOf(parent)).dirtyPaths).toEqual(['vendor/sub']);
   });
 
+  it('checks a stable snapshot twice without requiring a temporary directory', async () => {
+    const repo = makeInitializedRepo(), missing = path.join(repo, 'missing');
+    for (const name of ['TMPDIR', 'TMP', 'TEMP']) vi.stubEnv(name, missing);
+    let statuses = 0, ignored = 0;
+    const spy = observeGit(matches => {
+      if (matches(repo, 'status')) statuses++;
+      if (matches(repo, '--ignored')) ignored++;
+    });
+    try {
+      expect((await snapshotOf(repo)).dirtyPaths).toEqual([]);
+      expect([statuses, ignored, fs.existsSync(missing)]).toEqual([2, 1, false]);
+    } finally { restoreSpy(spy); vi.unstubAllEnvs(); }
+  });
+
   it('rechecks nested administration, managed paths, and membership after the final parent snapshot status', async () => {
     for (const target of ['index', 'checkout', 'marker', 'nested-metadata', 'untracked', 'ignored', 'ignored-repeated', 'managed', 'managed-file', 'exclude', 'attributes', 'fetch']) {
       const parent = makeSubmoduleRepo({ ignore: '*.log\n' });
@@ -1949,13 +1965,10 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       const nested = path.join(sub, 'src', '.missionspec');
       if (target === 'nested-metadata') fs.mkdirSync(nested, { recursive: true });
       expect((await snapshotOf(parent)).dirtyPaths).toEqual([]);
-      let ignoredQueries = 0, changed = false, lastMutationQuery = 0;
+      let statuses = 0, changed = false;
       const spy = observeGit((matches) => {
-        if (matches(sub, '--ignored')) ignoredQueries++;
-        if (matches(parent, 'status') && ignoredQueries >= 3 &&
-          (target === 'ignored-repeated' ? ignoredQueries % 2 === 1 && lastMutationQuery !== ignoredQueries : !changed)) {
+        if (matches(parent, 'status') && ++statuses >= 2 && (target === 'ignored-repeated' || !changed)) {
           changed = true;
-          lastMutationQuery = ignoredQueries;
           if (target === 'index') git(sub, ['update-index', '--assume-unchanged', 'seed.txt']);
           if (target === 'checkout') git(sub, ['switch', 'sibling']);
           if (target === 'exclude' || target === 'attributes') fs.writeFileSync(path.join(info, target), '# updated\n');
@@ -1964,7 +1977,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
           if (target === 'nested-metadata') fs.writeFileSync(path.join(nested, 'app.txt'), 'new');
           if (target === 'untracked') fs.writeFileSync(path.join(sub, 'new.txt'), 'new\n');
           if (target === 'ignored') fs.writeFileSync(path.join(sub, 'ignored.log'), 'ignored\n');
-          if (target === 'ignored-repeated') fs.writeFileSync(path.join(sub, `ignored-${ignoredQueries}.log`), 'ignored\n');
+          if (target === 'ignored-repeated') fs.writeFileSync(path.join(sub, `ignored-${statuses}.log`), 'ignored\n');
           if (target === 'managed') writeManifest!([]);
           if (target === 'managed-file') fs.writeFileSync(safePath(sub, skill), 'two\n');
         }
@@ -1973,7 +1986,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
         if (target === 'ignored' || target === 'fetch') expect((await snapshotOf(parent)).dirtyPaths).toEqual([]);
         else await expect(snapshotOf(parent)).rejects.toThrow(/submodule.*changed|checkout or index|working tree changed|managed.*changed/i);
         expect(changed).toBe(true);
-        if (target === 'ignored-repeated') expect(lastMutationQuery).toBe(7);
+        if (target === 'ignored-repeated') expect(statuses).toBe(4);
       } finally { restoreSpy(spy); }
       if (target === 'untracked') expect((await snapshotOf(parent)).dirtyPaths).toEqual(['vendor/sub']);
     }
@@ -1983,9 +1996,9 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     for (const target of ['index', 'untracked']) {
       const parent = makeSubmoduleRepo({ parentFile: 'seed.txt' });
       const sub = safePath(parent, 'vendor/sub');
-      let ignoredQueries = 0, changed = false;
+      let statuses = 0, changed = false;
       const spy = observeGit((matches) => {
-        if (matches(sub, '--ignored') && ++ignoredQueries === 2 && !changed) {
+        if (matches(sub, 'status') && ++statuses === 2 && !changed) {
           changed = true;
           if (target === 'index') git(parent, ['update-index', '--assume-unchanged', 'seed.txt']);
           else fs.writeFileSync(safePath(parent, 'new.txt'), 'new\n');

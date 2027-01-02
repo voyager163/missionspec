@@ -57,7 +57,6 @@ interface SnapshotMembershipObservation {
   worktreeRoot: string;
   ignored: Set<string>;
   baseline: Map<string, string[]>;
-  status: string;
   disallowed: readonly string[];
   admin: () => void;
   managed: ManagedSkillState;
@@ -163,12 +162,11 @@ async function captureGitTwoLayerSnapshotWithinScope(
     new Set([...inheritedDisallowedRoots, dirs.worktreeRoot, dirs.gitAdminDir]),
   );
   const managed = observeManagedSkills(worktreeRoot), managedObservations = new Map<string, ManagedPathObservation>();
-  const observeMembership = !!expectedWorktreeRoot || verify;
-  const admin = observeMembership ? captureGitAdminObservationsSync(dirs.worktreeRoot, dirs.gitAdminDir) : null;
-  const ignored = observeMembership ? await listIgnoredGitDirectories(dirs.worktreeRoot, disallowedRoots) : new Set<string>();
-  const membership = observeMembership ? directoryMembership(dirs.worktreeRoot, ignored) : null;
+  const admin = captureGitAdminObservationsSync(dirs.worktreeRoot, dirs.gitAdminDir);
+  const ignored = await listIgnoredGitDirectories(dirs.worktreeRoot, disallowedRoots);
+  const membership = directoryMembership(dirs.worktreeRoot, ignored);
   // Ignored rule files can affect classification even when absent from both Git layers.
-  if (membership) for (const dir of membership.keys()) {
+  for (const dir of membership.keys()) {
     for (const name of ['.gitignore', '.gitattributes']) {
       const file = resolveWorktreeObservationPath(dirs.worktreeRoot, dir ? `${dir}/${name}` : name);
       if (file) stamps.set(file, workingPathStamp(file));
@@ -190,11 +188,10 @@ async function captureGitTwoLayerSnapshotWithinScope(
     detectSubmoduleGitlinkDrift(worktreeRoot, disallowedRoots, true),
   ]);
 
-  if (membership && admin) memberships.set(dirs.worktreeRoot, {
+  memberships.set(dirs.worktreeRoot, {
     worktreeRoot: dirs.worktreeRoot,
     ignored,
     baseline: membership,
-    status: statusRes.stdout,
     disallowed: disallowedRoots,
     admin,
     managed,
@@ -453,42 +450,25 @@ async function captureGitTwoLayerSnapshotWithinScope(
     if (endHead !== headSha || JSON.stringify(endCheckout) !== JSON.stringify(sourceCheckout) || indexStamp() !== beforeIndex) {
       throw new MissionSpecError('OPERATION_FAILED', 'Git checkout or index changed during snapshot.');
     }
-    verifyManagedSkills(worktreeRoot, managed);
-    verifyManagedPaths(worktreeRoot, managedObservations);
   };
-  if (!verify) await verifyRepository();
+  // Postorder puts the outer checkout last, after all nested Git subprocesses.
   verifications.push(verifyRepository);
   if (verify) {
-    const verifyMembership = async (observation: SnapshotMembershipObservation): Promise<void> => {
-      observation.ignored = await listIgnoredGitDirectories(observation.worktreeRoot, observation.disallowed);
-      const current = directoryMembership(observation.worktreeRoot, observation.ignored);
-      if (sameDirectoryMembership(observation.baseline, current)) return;
-      const final = await runGit(observation.worktreeRoot, ['status', '-z', '--porcelain=v2', '--untracked-files=all', '--ignore-submodules=all'], { disallowedRoots: observation.disallowed });
-      if (relevantStatus(observation.status) !== relevantStatus(final.stdout)) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule working tree changed during snapshot.');
-      observation.baseline = current;
-    };
-    const verifyAdminAndManaged = (): void => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      for (const check of verifications) await check();
+      const changed: SnapshotMembershipObservation[] = [];
       for (const observation of memberships.values()) {
         observation.admin();
         verifyManagedSkills(observation.worktreeRoot, observation.managed);
         verifyManagedPaths(observation.worktreeRoot, observation.managedPaths);
+        if (!sameDirectoryMembership(observation.baseline, directoryMembership(observation.worktreeRoot, observation.ignored))) changed.push(observation);
       }
-    };
-    for (let attempt = 0; attempt < 3; attempt++) {
-      for (const check of verifications) await check();
-      for (const observation of memberships.values()) await verifyMembership(observation);
-      await verifyRepository();
-      verifyAdminAndManaged();
-      for (const observation of memberships.values()) await verifyMembership(observation);
-      await verifyRepository();
-      verifyAdminAndManaged();
-      // Membership drift during the final parent Git command needs another full pass to classify ignored entries.
-      let membershipStable = true;
-      for (const observation of memberships.values()) {
-        if (!sameDirectoryMembership(observation.baseline, directoryMembership(observation.worktreeRoot, observation.ignored))) membershipStable = false;
-      }
-      if (!membershipStable) {
+      if (changed.length) {
         if (attempt === 2) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule working tree changed during snapshot.');
+        for (const observation of changed) {
+          observation.ignored = await listIgnoredGitDirectories(observation.worktreeRoot, observation.disallowed);
+          observation.baseline = directoryMembership(observation.worktreeRoot, observation.ignored);
+        }
         continue;
       }
       for (const [abs, observation] of directories) {

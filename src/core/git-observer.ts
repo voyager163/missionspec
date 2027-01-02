@@ -678,8 +678,10 @@ function resolveTrustedGitExecutableSync(
   disallowedRoots: readonly string[],
   sourceEnv: NodeJS.ProcessEnv = process.env,
 ): { gitExecutablePath: string; safePathEnv: string } {
-  const tmpRoot = fs.realpathSync.native(os.tmpdir());
-  const blocked = [...disallowedRoots, tmpRoot];
+  const tmp = path.resolve(os.tmpdir());
+  const blocked = [...disallowedRoots, tmp];
+  try { blocked.push(fs.realpathSync.native(tmp)); }
+  catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err; }
   const isWin = process.platform === 'win32';
   const rawEntries = (sourceEnv.PATH ?? '').split(path.delimiter);
   const safePathDirs: string[] = [];
@@ -1365,7 +1367,7 @@ function inspectRepositoryGitConfigSync(startCwd: string): InspectedRepoGitState
       } else if (allowEffectiveValues && qualifiedKey === 'core.autocrlf') {
         hasLocalAutoCrlf = true;
       } else if (allowEffectiveValues && qualifiedKey === 'user.name' && !/[\0\r\n]/.test(rawVal)) {
-        userName = rawVal.trim() || null;
+        userName = rawVal.trim();
       }
 
       const inlineDriverMatch = /^(filter|diff)\.(.+)\.([A-Za-z0-9-]+)$/.exec(
@@ -2517,7 +2519,7 @@ export async function resolveHeadSha(
 
 export async function resolveGitUserName(worktreeRoot: string): Promise<string> {
   const state = inspectRepositoryGitConfigSync(worktreeRoot);
-  if (state.userName) return state.userName;
+  if (state.userName !== null) return state.userName || 'developer';
   const globalName = readGlobalGitUserNamePureFsSync(process.env, { gitDir: state.gitAdminDir, gitCommonDir: state.gitCommonDir });
   if (globalName) return globalName;
   const envAuthor = process.env.GIT_AUTHOR_NAME?.trim();

@@ -1130,6 +1130,12 @@ describe('qualification signature recovery', () => {
     f.expectFile(bundleRel, next);
   });
 
+  it('reports only one recovery when two callers select the same journal', async () => {
+    const f = await fixture();
+    stage(f);
+    expect((await Promise.all([f.recover(), f.recover()])).sort()).toEqual([false, true]);
+  });
+
   it('ignores recognized orphan journal temp files without hiding invalid entries', async () => {
     const f = await fixture(),
       temp = path.join(f.gitDir, 'missionspec', 'journals', `.tmp-${process.pid}-${crypto.randomUUID()}`);

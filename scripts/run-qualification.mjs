@@ -2718,12 +2718,17 @@ const checkHeadlessApproval = async (wt0, id, expRev, ex0 = []) => {
     }
     const txId = pre.txId,
       sg0 = sDO(txId);
-    await wWL(r, ws, cTL(tid, txId, scoped), async (lw) => {
+    return wWL(r, ws, cTL(tid, txId, scoped), async (lw) => {
       cCp0(lw);
       const cand = pkR(mGt(lw), tid, pred, mErr);
-      if (!cand.txId) nCH(cand.ents, txId, tid);
-      const j = hGJ(mGt(lw), txId) ? rJR(mGt(lw), gJR(txId)) : (rmJ(r, mJR(txId), RTD), null);
-      if (!j) return;
+      if (!cand.txId) {
+        nCH(cand.ents, txId, tid);
+        must(!hGJ(mGt(lw), txId), mErr);
+        rmJ(r, mJR(txId), RTD);
+        return false;
+      }
+      must(cand.txId === txId, mErr);
+      const j = cand.ents.find(e => e.txId === txId).journal;
       must(
         j.stagingRelDir === sg0 && j.schemaVersion === 1 && j.transactionFormatVersion === 1 && j.transactionId === txId && j.changeId === tid && sWC(j, lw) && sp0('committing prepared').includes(j.phase),
         'Bad stagingRelDir or precondition.',
@@ -2735,8 +2740,8 @@ const checkHeadlessApproval = async (wt0, id, expRev, ex0 = []) => {
       });
       recFn({ r, lw, txId, stgDir: sg0, j });
       rtJ_(r, lw, txId, sg0);
+      return true;
     });
-    return true;
   },
   rcCJ = async (wt0, id, op, recFn) => {
     must(!!op);
