@@ -957,6 +957,13 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
     );
   }
 
+  const start = cur;
+  const roots = (worktreeRoot: string, gitAdminDir: string, gitCommonDir = gitAdminDir) => {
+    if (isInsideOrEqualDir(gitAdminDir, start) || isInsideOrEqualDir(gitCommonDir, start)) {
+      throw new MissionSpecError('NOT_INITIALIZED', 'Git administrative directories are not working directories.');
+    }
+    return { worktreeRoot, gitAdminDir, gitCommonDir };
+  };
   let worktreeRoot: string | null = null;
   let invalidStandalone: { candidate: string; issue: string } | null = null;
   for (;;) {
@@ -1042,7 +1049,7 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
     }
     assertNoSymlinkInAbsoluteChainSync(dotGitAbs, '.git');
     const gitAdminDir = fs.realpathSync.native(dotGitAbs);
-    return { worktreeRoot, gitAdminDir, gitCommonDir: gitAdminDir };
+    return roots(worktreeRoot, gitAdminDir);
   }
 
   if (!dotGitStat.isFile()) {
@@ -1105,7 +1112,7 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
       );
     }
     verifyGitAdminLayoutSync(gitAdminDir, gitAdminDir);
-    return { worktreeRoot, gitAdminDir, gitCommonDir: gitAdminDir };
+    return roots(worktreeRoot, gitAdminDir);
   }
   const rawCommonDir = resolveRawMarkerPathNoSymlinkSync(
     gitAdminDir,
@@ -1149,7 +1156,7 @@ function resolveVerifiedGitConfigRootsSync(startCwd: string): {
   }
 
   verifyGitAdminLayoutSync(gitAdminDir, gitCommonDir);
-  return { worktreeRoot, gitAdminDir, gitCommonDir };
+  return roots(worktreeRoot, gitAdminDir, gitCommonDir);
 }
 
 interface InspectedConfigStamp {
@@ -2240,13 +2247,12 @@ export function registerDirectoryMembership(worktreeRoot: string, baseline: Map<
     const current = directoryMembership(worktreeRoot, ignored);
     if (sameDirectoryMembership(baseline, current)) return;
     return (async () => {
-      const refreshed = await listIgnoredGitDirectories(worktreeRoot, disallowed);
-      const finalMembership = directoryMembership(worktreeRoot, refreshed);
+      ignored = await listIgnoredGitDirectories(worktreeRoot, disallowed);
+      const finalMembership = directoryMembership(worktreeRoot, ignored);
       if (sameDirectoryMembership(baseline, finalMembership)) return;
       const final = await runGit(worktreeRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all'], { disallowedRoots: disallowed });
       if (relevantGitStatusV1(baselineStatus) !== relevantGitStatusV1(final.stdout)) throw new MissionSpecError('OPERATION_FAILED', 'Git submodule working tree changed during dirty-path observation.');
       baseline = finalMembership;
-      ignored = refreshed;
     })();
   });
 }

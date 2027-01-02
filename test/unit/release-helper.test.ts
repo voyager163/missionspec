@@ -2518,12 +2518,12 @@ describe('release-helper', { timeout: 120000 }, () => {
     const r = getRepo(),
       sd = r.mStg(),
       relP = `repos/${SLUG}/releases`;
-    for (const [total, targets, duplicate] of [[1000, [0], F], [1001, [1000], F], [1201, [5, 1100], T]] as const) {
-      const st: Opts = { ghOk: T, ghDr: T },
+    for (const [total, targets, duplicate, draft] of [[1000, [0], F, T], [1001, [1000], F, T], [1201, [5, 1100], T, T], [101, [0, 100], T, F]] as const) {
+      const st: Opts = { ghOk: T, ghDr: draft },
         ex = r.mEx(st),
         releases = Array.from({ length: total }, (_, i) => ({ id: 1000 + i, tag_name: `v9.0.${i}`, draft: F, assets: [] as Opts[] })),
         requested: number[] = [];
-      for (const [i, index] of targets.entries()) releases[index] = { id: i ? 43 : 42, tag_name: TAG, draft: T, assets: [] };
+      for (const [i, index] of targets.entries()) releases[index] = { id: i ? 43 : 42, tag_name: TAG, draft: i ? T : draft, assets: [] };
       const paged = asEx((b, a, o) => {
         if (isGh(b) && a[0] === 'api' && a[1]?.startsWith(`${relP}?per_page=100`)) {
           hasArgs(a, ['--include']);

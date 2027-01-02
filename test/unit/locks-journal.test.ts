@@ -219,47 +219,41 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
   });
 
   it('rejects a contended nested acquisition when its parent exits but allows fresh work after exit', async () => {
-    const dir = makeTempDir();
-    const writerPath = path.join(dir, 'locks', 'writer.lock');
-    const changePath = path.join(dir, 'locks', 'changes', 'nested.lock');
-    fs.mkdirSync(path.dirname(changePath), { recursive: true });
-    fs.writeFileSync(changePath, JSON.stringify({ pid: process.pid }));
-
-    const started = createBarrier();
-    const parentExit = createBarrier();
-    const freshGate = createBarrier();
+    const { run, busy, file, gate, state } = nestedLocks();
+    busy('c/nested');
+    const started = gate(), parentExit = gate(), freshGate = gate();
     let nested!: Promise<string>;
     let fresh!: Promise<string>;
     let nestedEntered = false;
 
-    const parent = withOrderedLocks(dir, [{ kind: 'writer' }], async () => {
-      nested = withOrderedLocks(dir, [{ kind: 'change', targetId: 'nested' }], async () => {
+    const parent = run('w', async () => {
+      nested = run('c', async () => {
         nestedEntered = true;
         return 'nested';
-      }, { timeoutMs: 2000, pollIntervalMs: 5 });
-      fresh = freshGate.reached.then(() => withOrderedLocks(dir, [{ kind: 'change', targetId: 'nested' }], async () => 'fresh'));
+      }, 'nested', 2000);
+      fresh = freshGate.reached.then(() => run('c', async () => 'fresh', 'nested'));
       started.release();
       await parentExit.reached;
     });
 
     await started.reached;
     expect(nestedEntered).toBe(false);
-    expect(fs.existsSync(writerPath)).toBe(true);
+    state('w');
     const rejection = expect(nested).rejects.toMatchObject({
       code: 'OPERATION_FAILED',
       message: expect.stringMatching(/ordered lock context.*exited/i),
     });
     parentExit.release();
     await parent;
-    expect(fs.existsSync(writerPath)).toBe(false);
-    fs.unlinkSync(changePath);
+    state('!w');
+    fs.unlinkSync(file('c/nested'));
     await rejection;
     expect(nestedEntered).toBe(false);
-    expect(fs.existsSync(changePath)).toBe(false);
+    state('!c/nested');
 
     freshGate.release();
     await expect(fresh).resolves.toBe('fresh');
-    expect(fs.existsSync(changePath)).toBe(false);
+    state('!c/nested');
   });
 
   function nestedLocks() {
@@ -279,7 +273,7 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
     const cleanup = (...jobs: (Promise<unknown> | undefined)[]) => {
       for (const b of gates) b.release(); return Promise.allSettled(jobs);
     };
-    return { dir, gate, state, run, busy, cleanup };
+    return { dir, gate, state, run, busy, cleanup, file };
   }
 
   it('cancels pending children when a parent explicitly releases its writer', async () => {
@@ -292,6 +286,19 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
       fs.unlinkSync(path.join(dir, 'locks/changes/n.lock'));
       await expect(pending).rejects.toThrow(/Inherited lock released/);
       state('!w !c/n');
+    });
+  });
+
+  it('immediately releases a parent lock acquired after child entry', async () => {
+    const { dir, run, gate, state } = nestedLocks();
+    await run('', async () => {
+      const entered = gate(), finish = gate();
+      const child = run('c', async () => { entered.release(); await finish.reached; }, 'n');
+      await entered.reached;
+      try {
+        (await acquireSingleLock(dir, { kind: 'archive' })).release();
+        state('!a c/n');
+      } finally { finish.release(); await child; }
     });
   });
 
@@ -372,27 +379,18 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
   });
 
   it('tracks live grandparents without inheriting an intermediate scope that already exited', async () => {
-    const dir = makeTempDir();
-    const archivePath = path.join(dir, 'locks', 'archive.lock');
-    const writerPath = path.join(dir, 'locks', 'writer.lock');
-    const changePath = path.join(dir, 'locks', 'changes', 'nested.lock');
-    fs.mkdirSync(path.dirname(changePath), { recursive: true });
-    fs.writeFileSync(changePath, JSON.stringify({ pid: process.pid }));
-
-    const middleStarted = createBarrier();
-    const middleExit = createBarrier();
-    const outerExit = createBarrier();
-    const innerStart = createBarrier();
-    const innerExit = createBarrier();
-    const freshStarted = createBarrier();
+    const { dir, gate, run, busy, file, state } = nestedLocks();
+    busy('c/nested');
+    const middleStarted = gate(), middleExit = gate(), outerExit = gate();
+    const innerStart = gate(), innerExit = gate(), freshStarted = gate();
     let middle!: Promise<void>;
     let inner!: Promise<void>;
     let fresh!: Promise<void>;
     let freshEntered = false;
 
-    const outer = withOrderedLocks(dir, [{ kind: 'archive' }], async () => {
-      middle = withOrderedLocks(dir, [{ kind: 'writer' }], async () => {
-        inner = withOrderedLocks(dir, [], async () => {
+    const outer = run('a', async () => {
+      middle = run('w', async () => {
+        inner = run('', async () => {
           await innerStart.reached;
           fresh = withOrderedLocks(dir, [{ kind: 'writer' }, { kind: 'change', targetId: 'nested' }], async () => {
             freshEntered = true;
@@ -411,11 +409,11 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
     await middleStarted.reached;
     middleExit.release();
     await middle;
-    expect(fs.existsSync(writerPath)).toBe(false);
+    state('!w');
 
     innerStart.release();
     await freshStarted.reached;
-    expect(fs.existsSync(writerPath)).toBe(true);
+    state('w');
     expect(freshEntered).toBe(false);
     const rejection = expect(fresh).rejects.toMatchObject({
       code: 'OPERATION_FAILED',
@@ -424,10 +422,10 @@ describe('Ordered OS Locks, Atomic Record Store & Journal Engine (P1-T3)', () =>
 
     outerExit.release();
     await outer;
-    expect(fs.existsSync(archivePath)).toBe(false);
-    fs.unlinkSync(changePath);
+    state('!a');
+    fs.unlinkSync(file('c/nested'));
     await rejection;
-    expect(fs.existsSync(writerPath)).toBe(false);
+    state('!w');
     expect(freshEntered).toBe(false);
     innerExit.release();
     await inner;

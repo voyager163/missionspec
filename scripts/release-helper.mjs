@@ -2132,8 +2132,9 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
           });
         };
       chkRem();
-      let rel = tagR() ?? findR(),
-        cr = 0;
+      const published = tagR();
+      let rel = findR(), cr = 0;
+      must(published ? rel?.id === published.id && !rel.draft : !rel || rel.draft, `Conflicting releases for ${tag}`);
       if (!rel) {
         assertB();
         const tt = `MissionSpec ${tag}`;

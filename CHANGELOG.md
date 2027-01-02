@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stop automated preflight at headless approval rejection. Declining interactive qualification reports cancellation instead of a stack trace.
 - Cancel pending nested locks on inherited release, check local Git rules without rejecting unrelated fetches, and verify release assets before and after publication.
 - Normalize lock directories, validate Git marker paths, detect late parent file changes, flush restored stages before journal retirement, and recheck release identity between asset mutations.
-- Retain ancestor locks until active nested work finishes, even after explicit release or sibling failure.
+- Retain only inherited locks during nested work. Reject Git administrative directories as workspaces, refresh ignored directories after changes, and check published tags for duplicate drafts before mutating releases.
 - Detect detached submodule markers and late additions under application paths such as `src/.missionspec/`.
 - Flush recovered release renames before retiring backups and journals. Release a newly published staging lock if temporary cleanup fails.
 - Use the interactive test prompt for amendment recovery fixtures and retry transient cleanup races in disposable Git repositories.

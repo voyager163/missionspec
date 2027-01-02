@@ -1776,14 +1776,15 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
   });
 
   it('revalidates empty submodule directory membership without treating ignored files as dirty', async () => {
-    const parent = makeSubmoduleRepo({ ignore: '*.log\n' });
+    const parent = makeSubmoduleRepo({ ignore: '*.log\ncache/\n' });
     const empty = safePath(parent, 'vendor/sub/empty');
     fs.mkdirSync(empty);
-    for (const name of ['new.txt', 'ignored.log']) {
+    for (const name of ['new.txt', 'ignored.log', 'cache/data']) {
       let statuses = 0, changed = false;
       const spy = observeGit((matches) => {
         if (matches(parent, 'status') && ++statuses === 2 && !changed) {
           changed = true;
+          if (name === 'cache/data') fs.mkdirSync(path.join(empty, 'cache'));
           fs.writeFileSync(path.join(empty, name), 'new\n');
         }
       });

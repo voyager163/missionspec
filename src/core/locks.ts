@@ -35,9 +35,8 @@ type LockContext = {
   ancestors: readonly LockContext[];
   inheritedClosed: Map<string, Set<LockContext>>;
   protectedAncestors: Map<string, Set<LockContext>>;
-  dependents: Map<string, Set<LockContext>>;
   held: HeldLockMap;
-  handles: Map<HeldLockHandle, string>;
+  handles: Map<HeldLockHandle, { directory: string; users: Set<LockContext> }>;
   deferred: Set<HeldLockHandle>;
   entered: boolean;
   // Callback exit cancels pending acquisitions immediately; retained handles can outlive it.
@@ -52,7 +51,7 @@ function closedContextError(): MissionSpecError {
 
 function inheritedGuard(ancestors: readonly LockContext[], dir: string): () => void {
   const inherited = ancestors.flatMap(scope => [...scope.handles]
-    .filter(([, root]) => root === dir)
+    .filter(([, lock]) => lock.directory === dir)
     .map(([handle]) => ({ scope, handle, deferred: scope.deferred.has(handle) })));
   return () => {
     for (const { scope, handle, deferred } of inherited) {
@@ -97,26 +96,23 @@ function registerDependents(context: LockContext, directory: string): void {
     if (ancestor.closed && !isProtected(context, directory, ancestor)) continue;
     if (context.protectedAncestors.get(directory)?.has(ancestor)) continue;
     addContext(context.protectedAncestors, directory, ancestor);
-    addContext(ancestor.dependents, directory, context);
+    for (const lock of ancestor.handles.values()) {
+      if (lock.directory === directory) lock.users.add(context);
+    }
   }
 }
 
 function unregisterDependents(context: LockContext): void {
   for (const [directory, ancestors] of context.protectedAncestors) {
     for (const ancestor of ancestors) {
-      const dependents = ancestor.dependents.get(directory);
-      dependents?.delete(context);
-      if (dependents?.size === 0) {
-        ancestor.dependents.delete(directory);
-        releaseAvailableHandles(ancestor, directory);
-      }
+      releaseAvailableHandles(ancestor, context, directory);
     }
   }
 }
 
-function releaseAvailableHandles(context: LockContext, directory?: string): void {
-  for (const [handle, handleDirectory] of Array.from(context.handles).reverse()) {
-    if (directory !== undefined && directory !== handleDirectory) continue;
+function releaseAvailableHandles(context: LockContext, exiting?: LockContext, directory?: string): void {
+  for (const [handle, lock] of Array.from(context.handles).reverse()) {
+    if (exiting && (lock.directory !== directory || !lock.users.delete(exiting))) continue;
     if (context.closed || context.deferred.has(handle)) handle.release();
   }
 }
@@ -249,13 +245,14 @@ export async function acquireSingleLock(
       const nextHeld = [...(activeLocksPerDir.get(missionSpecGitDir) ?? []), entry];
       activeLocksPerDir.set(missionSpecGitDir, nextHeld);
 
+      const users = new Set<LockContext>();
       let released = false;
       const handle: HeldLockHandle = {
         lockPath,
         lockId,
         release: () => {
           if (released) return;
-          if (lockContext.dependents.get(missionSpecGitDir)?.size) {
+          if (users.size) {
             lockContext.deferred.add(handle);
             return;
           }
@@ -281,7 +278,7 @@ export async function acquireSingleLock(
           }
         },
       };
-      lockContext.handles.set(handle, missionSpecGitDir);
+      lockContext.handles.set(handle, { directory: missionSpecGitDir, users });
       if (lockContext.entered) registerDependents(lockContext, missionSpecGitDir);
       return handle;
     } catch (err: unknown) {
@@ -351,7 +348,6 @@ export async function withOrderedLocks<T>(
     ancestors: parent ? [parent, ...parent.ancestors].filter((scope) => !scope.closed || inheritedScopes.has(scope)) : [],
     inheritedClosed: inherited,
     protectedAncestors: new Map(),
-    dependents: new Map(),
     held: new Map(),
     handles: new Map(),
     deferred: new Set(),

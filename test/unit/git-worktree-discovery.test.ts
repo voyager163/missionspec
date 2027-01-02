@@ -214,15 +214,23 @@ describe('Git worktree discovery', () => {
     });
   });
 
-  it('accepts detached and unborn linked worktrees without admin-local objects or refs', async () => {
+  function linkedRepo(nested = false) {
     const holder = makeTempDir();
     const main = path.join(holder, 'main');
-    const linked = path.join(holder, 'linked');
+    const linked = path.join(nested ? main : holder, 'linked');
     initRepo(main);
     const oid = commit(main);
     git(main, ['worktree', 'add', '--detach', linked, 'HEAD']);
+    return { main, linked, oid };
+  }
+
+  it('accepts detached and unborn linked worktrees without admin-local objects or refs', async () => {
+    const { main, linked, oid } = linkedRepo();
     const admin = gitAdminDir(linked);
     expect(admin).not.toBe(path.join(main, '.git'));
+    for (const dir of [path.join(main, '.git'), path.join(main, '.git/objects'), admin]) {
+      await expect(resolveGitWorktreeDirs(dir)).rejects.toMatchObject({ code: 'NOT_INITIALIZED' });
+    }
     expect(fs.existsSync(path.join(admin, 'objects'))).toBe(false);
     fs.rmSync(path.join(admin, 'refs'), { recursive: true, force: true });
 
@@ -236,12 +244,7 @@ describe('Git worktree discovery', () => {
   });
 
   it.each(['objects', 'refs'] as const)('rejects a linked worktree when the common %s directory is missing', async (entry) => {
-    const holder = makeTempDir();
-    const main = path.join(holder, 'main');
-    const linked = path.join(holder, 'linked');
-    initRepo(main);
-    commit(main);
-    git(main, ['worktree', 'add', '--detach', linked, 'HEAD']);
+    const { main, linked } = linkedRepo();
     const target = path.join(main, '.git', entry);
     fs.rmSync(target, { recursive: true });
 
@@ -253,12 +256,7 @@ describe('Git worktree discovery', () => {
   });
 
   it('rejects malformed HEAD in a linked admin directory without falling back', async () => {
-    const holder = makeTempDir();
-    const main = path.join(holder, 'main');
-    const linked = path.join(main, 'linked');
-    initRepo(main);
-    commit(main);
-    git(main, ['worktree', 'add', '--detach', linked, 'HEAD']);
+    const { linked } = linkedRepo(true);
     fs.writeFileSync(path.join(gitAdminDir(linked), 'HEAD'), 'not-a-head\n');
 
     await expect(resolveGitWorktreeDirs(linked)).rejects.toMatchObject({
