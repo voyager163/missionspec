@@ -2203,7 +2203,7 @@ export function gitMarkerPath(root: string, relative = ''): string {
   return marker;
 }
 
-export function directoryMembership(worktreeRoot: string, ignored = new Set<string>()): Map<string, string[]> {
+export function directoryMembership(worktreeRoot: string, ignored = new Set<string>(), stamps?: Map<string, string | null>): Map<string, string[]> {
   const result = new Map<string, string[]>();
   const hasGitMarker = (child: string): boolean => {
     try { fs.lstatSync(gitMarkerPath(worktreeRoot, child)); return true; }
@@ -2214,6 +2214,15 @@ export function directoryMembership(worktreeRoot: string, ignored = new Set<stri
   };
   const walk = (rel: string): void => {
     const abs = rel ? resolveSafeWorktreePath(worktreeRoot, rel) : worktreeRoot;
+    if (stamps || dirtyPathVerifications.getStore()) for (const name of ['.gitignore', '.gitattributes']) {
+      const file = resolveWorktreeObservationPath(worktreeRoot, rel ? `${rel}/${name}` : name);
+      if (!file) continue;
+      const stamp = workingPathStamp(file);
+      if (stamps) stamps.set(file, stamp);
+      else registerGitObservation(`rule:${file}`, () => {
+        if (workingPathStamp(file) !== stamp) throw new MissionSpecError('OPERATION_FAILED', 'Git working tree changed during rule observation.');
+      });
+    }
     const entries = fs.readdirSync(abs, { withFileTypes: true, encoding: 'buffer' })
       .map((entry) => ({ name: decodeGitPathname(entry.name), kind: entry.isSymbolicLink() ? 'l' : entry.isDirectory() ? 'd' : 'f' }))
       .filter((entry) => entry.name !== '.git' && !isMissionSpecMetadata(rel ? `${rel}/${entry.name}` : entry.name) &&

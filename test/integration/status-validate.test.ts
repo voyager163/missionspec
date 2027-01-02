@@ -57,6 +57,24 @@ function git(cwd: string, args: string[]): Buffer {
   return execFileSync('git', args, { cwd });
 }
 
+function hashObject(cwd: string, input: string | Buffer) {
+  return execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd, input, encoding: 'utf8' }).trim();
+}
+
+function seededRepo(content = 'seed\n') {
+  const repo = makeInitializedRepo();
+  fs.writeFileSync(safePath(repo, 'seed.txt'), content);
+  git(repo, ['add', 'seed.txt']);
+  git(repo, ['commit', '-m', 'seed']);
+  return repo;
+}
+
+function nestedRepo() {
+  const parent = makeSubmoduleRepo({ deep: seededRepo('deep\n') });
+  git(parent, ['-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '--recursive']);
+  return parent;
+}
+
 function observeGit(before: (matches: (cwd: string, arg: string) => boolean, args: Parameters<typeof realExecFile>) => void) {
   const spy = vi.spyOn(childProcessDefault, 'execFile').mockImplementation((...args) => {
     before((cwd, arg) => samePath(args[2]?.cwd, cwd) && Array.isArray(args[1]) && args[1].includes(arg), args);
@@ -880,7 +898,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const lfsBytes = Buffer.from([1, 2, 3]);
     const lfsHash = (await import('node:crypto')).createHash('sha256').update(lfsBytes).digest('hex');
     const lfsPointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${lfsHash}\nsize ${lfsBytes.length}\n`;
-    const lfsOid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: shaCheckout, input: lfsPointer, encoding: 'utf8' }).trim();
+    const lfsOid = hashObject(shaCheckout, lfsPointer);
     git(shaCheckout, ['update-index', '--add', '--cacheinfo', `100644,${lfsOid},asset.bin`]);
     git(shaCheckout, ['-c', 'user.name=T', '-c', 'user.email=t@e.com', 'commit', '-m', 'sub LFS']);
     git(shaMain, ['add', 'sub']);
@@ -964,7 +982,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     fs.writeFileSync(safePath(repo, 'tracked.txt'), 'tracked\n', 'utf8');
     git(repo, ['add', '.']);
     git(repo, ['commit', '-m', 'seed']);
-    const headOid = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
+    const headOid = git(repo, ['rev-parse', 'HEAD']).toString().trim();
     const gitDir = safePath(repo, '.git', '.git');
     const info = safePath(repo, '.git/info', '.git');
     fs.writeFileSync(path.join(info, 'exclude'), 'hidden.txt\n', 'utf8');
@@ -1050,10 +1068,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
   });
 
   it('uses active conditional includes and only the linked checkout private configuration', async () => {
-    const repo = makeInitializedRepo();
-    fs.writeFileSync(safePath(repo, 'seed.txt'), 'seed\n', 'utf8');
-    git(repo, ['add', 'seed.txt']);
-    git(repo, ['commit', '-m', 'seed']);
+    const repo = seededRepo();
     const common = safePath(repo, '.git', '.git');
     const config = path.join(common, 'config');
     fs.writeFileSync(path.join(common, 'active.cfg'), '[user]\n\tname = Active Branch User\n', 'utf8');
@@ -1063,13 +1078,13 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     tempDirs.push(parent);
     const linked = path.join(parent, 'linked');
     git(repo, ['worktree', 'add', '--detach', linked, 'HEAD']);
-    const linkedAdmin = path.resolve(linked, execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-dir'], { cwd: linked, encoding: 'utf8' }).trim());
+    const linkedAdmin = path.resolve(linked, git(linked, ['rev-parse', '--path-format=absolute', '--git-dir']).toString().trim());
     fs.writeFileSync(path.join(linkedAdmin, 'config'), '[user]\nname = Private Admin\n[core]\nbare = true\n');
-    expect(execFileSync('git', ['config', '--get', 'user.name'], { cwd: linked, encoding: 'utf8' }).trim()).toBe('Tester');
+    expect(git(linked, ['config', '--get', 'user.name']).toString().trim()).toBe('Tester');
     expect(await resolveGitUserName(linked)).toBe('Tester');
     const relative = path.relative(linkedAdmin, linked).split(path.sep).join('/');
     git(linked, ['config', '--worktree', 'core.worktree', relative]);
-    expect(path.resolve(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: linked, encoding: 'utf8' }).trim())).toBe(path.resolve(linked));
+    expect(path.resolve(git(linked, ['rev-parse', '--show-toplevel']).toString().trim())).toBe(path.resolve(linked));
     expect(await dirtyPathsOf(linked)).toEqual([]);
     git(repo, ['config', '--worktree', 'user.name', 'Main Only']);
     git(repo, ['config', '--worktree', 'core.worktree', repo]);
@@ -1093,11 +1108,11 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(await dirtyPathsOf(repo)).toEqual([]);
     git(repo, ['pack-refs', '--all', '--prune']);
     git(repo, ['commit', '--allow-empty', '-m', 'advance packed branch']);
-    expect(await resolveHeadSha(repo)).toBe(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim());
+    expect(await resolveHeadSha(repo)).toBe(git(repo, ['rev-parse', 'HEAD']).toString().trim());
     fs.mkdirSync(path.join(linkedAdmin, 'refs', 'heads'), { recursive: true });
     fs.writeFileSync(path.join(linkedAdmin, 'refs', 'heads', 'main'), `${'f'.repeat(40)}\n`);
     fs.writeFileSync(path.join(linkedAdmin, 'HEAD'), 'ref: refs/heads/main\n');
-    expect(await resolveHeadSha(linked)).toBe(execFileSync('git', ['rev-parse', 'main'], { cwd: repo, encoding: 'utf8' }).trim());
+    expect(await resolveHeadSha(linked)).toBe(git(repo, ['rev-parse', 'main']).toString().trim());
     fs.writeFileSync(path.join(linkedAdmin, 'refs', 'heads', 'private-only'), `${'e'.repeat(40)}\n`);
     fs.writeFileSync(path.join(linkedAdmin, 'HEAD'), 'ref: refs/heads/private-only\n');
     expect(await resolveHeadSha(linked)).toBeNull();
@@ -1116,7 +1131,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     tempDirs.push(holder);
     const linked = path.join(holder, 'linked');
     git(parent, ['worktree', 'add', '--detach', linked, 'HEAD']);
-    const admin = path.resolve(linked, execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-dir'], { cwd: linked, encoding: 'utf8' }).trim());
+    const admin = path.resolve(linked, git(linked, ['rev-parse', '--path-format=absolute', '--git-dir']).toString().trim());
     const sub = safePath(linked, 'vendor/sub');
     fs.rmSync(sub, { recursive: true, force: true });
     const subAdmin = path.join(admin, 'modules', 'vendor', 'sub');
@@ -1476,7 +1491,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     tempDirs.push(holder);
     const linked = path.join(holder, 'linked');
     git(repo, ['worktree', 'add', '--detach', linked, 'HEAD']);
-    const admin = path.resolve(linked, execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-dir'], { cwd: linked, encoding: 'utf8' }).trim());
+    const admin = path.resolve(linked, git(linked, ['rev-parse', '--path-format=absolute', '--git-dir']).toString().trim());
     fs.writeFileSync(path.join(admin, 'config'), '[remote "private"]\nurl = https://private.example/repo.git\n');
     fs.writeFileSync(config, '[includeIf "hasconfig:remote.*.url:https://private.example/**"]\npath = shared.cfg\n');
     expect(readGlobalGitUserNamePureFsSync(env, { gitDir: admin, gitCommonDir: path.join(repo, '.git') })).toBeNull();
@@ -1514,10 +1529,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
   });
 
   it('observes and snapshots without changing process cwd, including worker-thread operation', async () => {
-    const repo = makeInitializedRepo();
-    fs.writeFileSync(safePath(repo, 'seed.txt'), 'seed\n', 'utf8');
-    git(repo, ['add', 'seed.txt']);
-    git(repo, ['commit', '-m', 'seed']);
+    const repo = seededRepo();
     const cwd = process.cwd();
     const chdir = vi.spyOn(process, 'chdir').mockImplementation(() => {
       throw Object.assign(new Error('Worker threads cannot change cwd'), { code: 'ERR_WORKER_UNSUPPORTED_OPERATION' });
@@ -1539,12 +1551,12 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const asset = Buffer.from([0, 1, 2, 3, 255]);
     const hash = (await import('node:crypto')).createHash('sha256').update(asset).digest('hex');
     const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${hash}\nsize ${asset.length}\n`;
-    const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: pointer, encoding: 'utf8' }).trim();
+    const oid = hashObject(repo, pointer);
     git(repo, ['update-index', '--add', '--cacheinfo', `100644,${oid},asset.bin`]);
     const second = Buffer.from([7, 8, 9]);
     const secondHash = (await import('node:crypto')).createHash('sha256').update(second).digest('hex');
     const secondPointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${secondHash}\nsize ${second.length}\n`;
-    const secondOid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: secondPointer, encoding: 'utf8' }).trim();
+    const secondOid = hashObject(repo, secondPointer);
     git(repo, ['update-index', '--add', '--cacheinfo', `100644,${secondOid},second asset.bin`]);
     git(repo, ['commit', '-m', 'seed LFS pointer']);
     const marker = safePath(repo, 'filter.marker');
@@ -1565,7 +1577,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect(baseline.workingLayer['asset.bin']).toEqual({ kind: 'regular', mode: '100644', sha256: hash });
     expect(fs.existsSync(marker)).toBe(false);
     for (const bad of [pointer.replace('size 5', 'size 05'), pointer.replace(`oid sha256:${hash}\nsize 5`, `size 5\noid sha256:${hash}`), `${pointer}extra field\n`, pointer.slice(0, -1), pointer.replace(/\n/g, '\r\n')]) {
-      const badOid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: bad, encoding: 'utf8' }).trim();
+      const badOid = hashObject(repo, bad);
       git(repo, ['update-index', '--cacheinfo', `100644,${badOid},asset.bin`]);
       git(repo, ['commit', '-m', 'malformed LFS pointer']);
       expect(await dirtyPathsOf(repo)).toContain('asset.bin');
@@ -1589,7 +1601,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     expect((await snapshotOf(repo)).dirtyPaths).toEqual(['asset.bin']);
     expect(fs.existsSync(marker)).toBe(false);
     const binary = Buffer.from([0, 255, 1]);
-    const binaryOid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: binary, encoding: 'utf8' }).trim();
+    const binaryOid = hashObject(repo, binary);
     expect((await runGit(repo, ['cat-file', 'blob', binaryOid], { binary: true })).stdout).toEqual(binary);
     expect((await runGit(repo, ['cat-file', '--batch'], { input: '' })).stdout).toBe('');
     const bom = '\uFEFFasset.bin';
@@ -1605,7 +1617,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     const asset = Buffer.from([1, 2, 3, 4]), changed = Buffer.from([9, 8, 7, 6]);
     const oid = (bytes: Buffer) => {
       const input = `version https://git-lfs.github.com/spec/v1\noid sha256:${createHash('sha256').update(bytes).digest('hex')}\nsize ${bytes.length}\n`;
-      return execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input, encoding: 'utf8' }).trim();
+      return hashObject(repo, input);
     };
     git(repo, ['update-index', '--add', '--cacheinfo', `100644,${oid(asset)},asset.bin`]);
     git(repo, ['commit', '-m', 'seed LFS pointer']);
@@ -1671,12 +1683,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
   });
 
   it('rejects a nested submodule change after the initial dirty-path traversal', async () => {
-    const deep = makeInitializedRepo();
-    fs.writeFileSync(safePath(deep, 'seed.txt'), 'deep\n');
-    git(deep, ['add', 'seed.txt']);
-    git(deep, ['commit', '-m', 'deep seed']);
-    const parent = makeSubmoduleRepo({ deep });
-    git(parent, ['-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '--recursive']);
+    const parent = nestedRepo();
     const sub = safePath(parent, 'vendor/sub');
     let traversals = 0, changed = false;
     const spy = observeGit((matches) => {
@@ -1711,17 +1718,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
   });
 
   it('revalidates nested working files after the final parent status', async () => {
-    const deep = makeInitializedRepo();
-    fs.writeFileSync(safePath(deep, 'seed.txt'), 'deep\n');
-    git(deep, ['add', 'seed.txt']);
-    git(deep, ['commit', '-m', 'deep seed']);
-    const origin = makeInitializedRepo();
-    git(origin, ['-c', 'protocol.file.allow=always', 'submodule', 'add', deep, 'vendor/deep']);
-    git(origin, ['commit', '-m', 'submodule seed']);
-    const parent = makeInitializedRepo();
-    git(parent, ['-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'vendor/sub']);
-    git(parent, ['commit', '-m', 'register submodule']);
-    git(parent, ['-c', 'protocol.file.allow=always', 'submodule', 'update', '--init', '--recursive']);
+    const parent = nestedRepo();
     const file = safePath(parent, 'vendor/sub/vendor/deep/seed.txt');
     let statuses = 0, changed = false;
     const spy = observeGit((matches) => {
@@ -1757,10 +1754,15 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
     } finally { restoreSpy(spy); }
   });
 
-  it.each(['nested', 'parent', 'untracked'])('rejects %s drift at status callback delivery', async (target) => {
+  it.each(['nested', 'parent', 'untracked', 'rules'])('rejects %s drift at status callback delivery', async (target) => {
     const parent = makeSubmoduleRepo();
     const sub = target === 'nested' ? safePath(parent, 'vendor/sub') : parent;
-    const file = path.join(sub, target === 'untracked' ? 'new.txt' : target === 'parent' ? '.gitmodules' : 'seed.txt');
+    const file = path.join(sub, target === 'untracked' ? 'new.txt' : target === 'parent' ? '.gitmodules' : target === 'rules' ? 'vendor/sub/.gitignore' : 'seed.txt');
+    if (target === 'rules') {
+      fs.writeFileSync(file, '.gitignore\nhidden.txt\n');
+      fs.writeFileSync(path.join(parent, 'vendor/sub/hidden.txt'), 'hidden');
+      expect(await dirtyPathsOf(parent)).toEqual([]);
+    }
     let statuses = 0, changed = false;
     const spy = observeGit((matches, args) => {
       if (matches(sub, 'status') && ++statuses === 2 && typeof args[3] === 'function') {
@@ -1810,10 +1812,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
 
   it('revalidates managed skill contents and manifests for dirty paths and snapshots', async () => {
     for (const operation of ['dirty', 'snapshot']) for (const target of ['skill', 'manifest']) {
-      const repo = makeInitializedRepo();
-      fs.writeFileSync(safePath(repo, 'seed.txt'), 'seed\n');
-      git(repo, ['add', 'seed.txt']);
-      git(repo, ['commit', '-m', 'seed']);
+      const repo = seededRepo();
       const skill = '.github/skills/missionspec/SKILL.md';
       const writeManifest = installManagedSkill(repo, skill);
       const dirty = async () => operation === 'dirty' ? dirtyPathsOf(repo) : (await snapshotOf(repo)).dirtyPaths;
@@ -1938,6 +1937,12 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
 
   it('checks a stable snapshot twice without requiring a temporary directory', async () => {
     const repo = makeInitializedRepo(), missing = path.join(repo, 'missing');
+    const nested = safePath(repo, 'nested');
+    fs.mkdirSync(nested);
+    fs.writeFileSync(safePath(repo, 'app.txt'), 'app');
+    git(repo, ['add', 'app.txt']);
+    git(repo, ['commit', '-m', 'seed']);
+    const baseline = await snapshotOf(repo);
     for (const name of ['TMPDIR', 'TMP', 'TEMP']) vi.stubEnv(name, missing);
     let statuses = 0, ignored = 0;
     const spy = observeGit(matches => {
@@ -1945,7 +1950,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
       if (matches(repo, '--ignored')) ignored++;
     });
     try {
-      expect((await snapshotOf(repo)).dirtyPaths).toEqual([]);
+      expect(await snapshotOf(nested)).toEqual(baseline);
       expect([statuses, ignored, fs.existsSync(missing)]).toEqual([2, 1, false]);
     } finally { restoreSpy(spy); vi.unstubAllEnvs(); }
   });
@@ -2071,10 +2076,7 @@ describe('Pure Validation Engine (validate) & Read-Only status (P1-T6, A5, A6)',
   });
 
   it('scans each object store once before and once after a single observation scope', async () => {
-    const repo = makeInitializedRepo();
-    fs.writeFileSync(safePath(repo, 'seed.txt'), 'seed\n', 'utf8');
-    git(repo, ['add', 'seed.txt']);
-    git(repo, ['commit', '-m', 'seed']);
+    const repo = seededRepo();
     const objects = path.join(repo, '.git', 'objects');
     const original = fsDefault.readdirSync;
     let scans = 0;

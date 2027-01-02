@@ -45,6 +45,10 @@ jobs:
       - name: Build CLI
         run: pnpm build
 
+      - name: Check packed CLI without approvals
+        if: runner.os == 'Linux' && matrix.node == 24
+        run: pnpm qualify:test
+
       - name: Run ESLint
         run: pnpm lint
 

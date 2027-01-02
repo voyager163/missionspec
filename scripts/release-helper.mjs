@@ -1380,28 +1380,40 @@ ithub.com repository',
     const e = new Set([m[K_FN], m[K_CF], BF, MF]);
     return ns.length === 4 && ns.every((n) => e.has(n));
   },
-  assertStageEmptyOrAbsentSync = (x, l, ep, allowRecovered = false) => {
+  assertStageEmptyOrAbsentSync = (x, l, ep, existing) => {
     const s0 = lOpt(l);
     if (!s0) return null;
     chkPrv(s0, ep);
     const s = x.inD(
       l,
-      (_f, st) => (lsS('.').length && !allowRecovered ? fail(`Stage dir "${ep}" must be absent or empty`) : st),
+      (_f, st) => {
+        const entries = lsS('.');
+        if (entries.length) {
+          must(existing && entries.includes(MF), `Stage dir "${ep}" must be absent or empty`);
+          existing();
+        }
+        return st;
+      },
       () => badDir(ep),
     );
     x.mS(lOpt(l), s);
     return s;
   },
-  prepareStageTargetSync = (dIn, wt, allowExisting = false) => {
+  prepareStageTargetSync = (dIn, wt) => {
     const rF = chkBound(dIn, wt),
       pR = dn(rF),
       fL = chkB(bn(rF)),
       jL = jNm(fL);
     const had = lsS(pR).some((e) => e === jL || e.startsWith(`${jL}.tmp-`));
-    const recovered = had ? recoverStageJournalSync(rF, wt) : null;
-    const pSt = pinD(pR),
-      fSt0 = inPar(pR, pSt.dev, pSt.ino, rF, (x) => assertStageEmptyOrAbsentSync(x, fL, rF, !!recovered || allowExisting));
-    return { rF, fL, pR, pSt, fSt0, recovered: !!recovered && !!fSt0 && lsS(rF).length > 0 };
+    if (had) recoverStageJournalSync(rF, wt);
+    const pSt = pinD(pR);
+    let recovered = false;
+    const fSt0 = inPar(pR, pSt.dev, pSt.ino, rF, (x) => assertStageEmptyOrAbsentSync(x, fL, rF, () => { recovered = true; }));
+    if (recovered) {
+      bindDir(rF, wt, pSt);
+      must(sameD(lOpt(rF), fSt0), `Stage dir "${rF}" identity changed`);
+    }
+    return { rF, fL, pR, pSt, fSt0, recovered };
   },
   okRec = (n) => n === KOWN || n === KSTL || n.startsWith(`${KOWN}.tmp-`),
   isDeadLk = (l, ep, s) =>
@@ -1987,13 +1999,8 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
     const { manifest: m, files: fs0 } = readDownloadedStageFiles(src);
     for (const k of [KC, KB]) if (isDef(env?.[k])) must(m[HEAD_COMMIT_KEY] === reqSha(env[k], k), `${HEAD_COMMIT_KEY}!=${k}`);
     must(m[HEAD_COMMIT_KEY] === hdSha(ex, rt, gitCtx(rt, env)), `${HEAD_COMMIT_KEY}!=HEAD`);
-    const loc = prepareStageTargetSync(sd, rt, true);
-    if (loc.recovered || (loc.fSt0 && lsS(loc.rF).length > 0)) {
-      if (!loc.recovered) {
-        if (!lsS(loc.rF).includes(MF)) fail(`Stage dir "${loc.rF}" must be absent or empty`);
-        bindDir(loc.rF, rt, loc.pSt);
-        must(sameD(lOpt(loc.rF), loc.fSt0), `Stage dir "${loc.rF}" identity changed`);
-      }
+    const loc = prepareStageTargetSync(sd, rt);
+    if (loc.recovered) {
       const recoveredManifest = readStageManifestSync(loc.rF, m, rt);
       must(jcs(recoveredManifest) === jcs(m), 'Recovered release stage mismatch');
       verifyStagedCheckoutSync({ ...m, [K_RR]: rt, [K_SD]: loc.rF, env, [K_EX]: ex }, 'Drifted');
@@ -2173,8 +2180,12 @@ b:void 0)}).listen(0,'127.0.0.1',function(){p.postMessage(this.address().port)})
         byId(id, dr);
       }
       const verifyAssets = (draft) => {
+        const identity = r => jcs(assetList(r).map(({ id, name, size, state, digest }) => [id, name, size ?? null, state ?? null, digest ?? null]));
         assertB();
-        must(!miss(byId(id, draft)).length, 'Assets');
+        const before = byId(id, draft);
+        must(!miss(before).length, 'Assets');
+        assertB();
+        must(identity(byId(id, draft)) === identity(before), 'Assets');
       };
       verifyAssets(dr);
       if (dr) {

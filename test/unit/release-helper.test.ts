@@ -574,7 +574,7 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
           goneAll([backup, `${sd}${JSFX}`, `${sd}.lock`]);
           mutation.restore();
           be(rdMan(sd, r.vt(), r.root).headCommit, r.head);
-          be(prepDl(downloadFixture(r), sd, r.root, r.tagEnv, {}, ex), rp(sd));
+          await stageCheckout(rh, r, mode, sd, ex);
           be(inoOf(sd), nextIno);
         }
   });
@@ -1317,7 +1317,7 @@ describe('release-helper security regressions', { timeout: 120000 }, () => {
         isGone(j2);
         isHere(pj(second, MF));
         be(h.recoverStageReplaceJournalSync(second, r.root), null);
-        await rj(packStage(h, r, second), EMP_RE);
+        be((await packStage(h, r, second)).stageDir, rp(second));
       },
     );
   });
@@ -2543,7 +2543,7 @@ describe('release-helper', { timeout: 120000 }, () => {
       be(st.ghPt | 0, duplicate ? 0 : 1);
     }
   });
-  it.each([2, 3])('rejects an asset disappearing at release read %i', (at) => {
+  it.each([2, 3, 4])('rejects an asset disappearing at release read %i', (at) => {
     const r = getRepo(), st: Opts = { ghDr: T }, ex = r.mEx(st);
     let reads = 0;
     const drift = asEx((b, a, o) => {
@@ -2551,7 +2551,19 @@ describe('release-helper', { timeout: 120000 }, () => {
       return ex(b, a, o);
     });
     th(() => r.pGh({ sd: r.mStg(), ex: drift }), /Assets/);
-    be(st.ghPt | 0, at === 2 ? 0 : 1);
+    be(st.ghPt | 0, at === 4 ? 1 : 0);
+  });
+
+  it('stops publication on tag drift during final asset downloads', () => {
+    const r = getRepo(), st: Opts = { ghDr: T }, ex = r.mEx(st);
+    let downloads = 0;
+    const drift = asEx((b, a, o) => {
+      const result = ex(b, a, o);
+      if (isGh(b) && a[1]?.includes('/assets/') && ++downloads === 6) st.remSha = 'e'.repeat(40);
+      return result;
+    });
+    th(() => r.pGh({ sd: r.mStg(), ex: drift }), /GitHub tag/);
+    be(st.ghPt | 0, 0);
   });
 
   it('recovers a retained starter asset on retry without deleting other release assets', () => {

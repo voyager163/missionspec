@@ -138,14 +138,15 @@ function inspectWorkingPath(worktreeRoot: string, relPosixPath: string, stamps?:
  * Excludes `.missionspec/**` metadata and unmodified untracked managed skill files.
  */
 export async function captureGitTwoLayerSnapshot(
-  worktreeRoot: string,
+  startCwd: string,
   inheritedDisallowedRoots: readonly string[] = [],
 ): Promise<GitTwoLayerSnapshot> {
-  return withGitObservationScope(() => captureGitTwoLayerSnapshotWithinScope(worktreeRoot, inheritedDisallowedRoots), worktreeRoot, true);
+  const dirs = await resolveGitWorktreeDirs(startCwd);
+  return withGitObservationScope(() => captureGitTwoLayerSnapshotWithinScope(dirs, inheritedDisallowedRoots), dirs.worktreeRoot, true);
 }
 
 async function captureGitTwoLayerSnapshotWithinScope(
-  worktreeRoot: string,
+  dirs: Awaited<ReturnType<typeof resolveGitWorktreeDirs>>,
   inheritedDisallowedRoots: readonly string[],
   stamps = new Map<string, string | null>(),
   verify = true,
@@ -154,7 +155,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
   expectedWorktreeRoot?: string,
   memberships = new Map<string, SnapshotMembershipObservation>(),
 ): Promise<GitTwoLayerSnapshot> {
-  const dirs = await resolveGitWorktreeDirs(worktreeRoot);
+  const { worktreeRoot } = dirs;
   if (expectedWorktreeRoot && !sameGitWorktreeRoot(dirs.worktreeRoot, expectedWorktreeRoot)) {
     throw new MissionSpecError('OPERATION_FAILED', `Incomplete Git worktree marker in submodule "${expectedWorktreeRoot}".`);
   }
@@ -164,14 +165,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
   const managed = observeManagedSkills(worktreeRoot), managedObservations = new Map<string, ManagedPathObservation>();
   const admin = captureGitAdminObservationsSync(dirs.worktreeRoot, dirs.gitAdminDir);
   const ignored = await listIgnoredGitDirectories(dirs.worktreeRoot, disallowedRoots);
-  const membership = directoryMembership(dirs.worktreeRoot, ignored);
-  // Ignored rule files can affect classification even when absent from both Git layers.
-  for (const dir of membership.keys()) {
-    for (const name of ['.gitignore', '.gitattributes']) {
-      const file = resolveWorktreeObservationPath(dirs.worktreeRoot, dir ? `${dir}/${name}` : name);
-      if (file) stamps.set(file, workingPathStamp(file));
-    }
-  }
+  const membership = directoryMembership(worktreeRoot, ignored, stamps);
   const [headSha, sourceCheckout] = await Promise.all([
     resolveHeadSha(worktreeRoot, disallowedRoots),
     resolveSourceCheckout(worktreeRoot, disallowedRoots),
@@ -366,7 +360,7 @@ async function captureGitTwoLayerSnapshotWithinScope(
           if (code !== 'ENOENT') throw err;
         }
         if (dotGitStat) {
-          const subSnap = await captureGitTwoLayerSnapshotWithinScope(subDir, disallowedRoots, stamps, false, verifications, directories, subDir, memberships);
+          const subSnap = await captureGitTwoLayerSnapshotWithinScope(await resolveGitWorktreeDirs(subDir), disallowedRoots, stamps, false, verifications, directories, subDir, memberships);
           recursivelyObservedGitlinks.add(p);
           const gitlink = entries?.find((entry) => entry.stage === 0 && entry.mode === '160000');
           if (subSnap.dirtyPaths.length > 0 || (gitlink && gitlink.oid !== subSnap.headSha)) statusTouchedPaths.add(p);

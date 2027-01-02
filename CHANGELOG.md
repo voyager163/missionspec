@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Check ignored Git rules and resolve snapshots from the checkout root. Reverify existing pack stages on retry and recheck release identity after asset downloads.
 - Report recovery only for the transaction completed by this caller. Avoid duplicate Git snapshot checks, tolerate missing temporary directories, and respect empty local author names.
 - Stop automated preflight at headless approval rejection. Declining interactive qualification reports cancellation instead of a stack trace.
 - Cancel pending nested locks on inherited release, check local Git rules without rejecting unrelated fetches, and verify release assets before and after publication.
